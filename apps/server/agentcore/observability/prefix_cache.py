@@ -200,14 +200,6 @@ def record_prompt_sections(
     if not conv:
         return
     turn = turn_id if turn_id is not None else get_log_value("trace_id")
-    record = ScopeRecord(
-        scope=scope,
-        sections=tuple(
-            SectionFingerprint(key=key, chars=len(text), digest=digest_text(text))
-            for key, text in sections
-        ),
-        render_digest=digest_text("\n".join(text for _, text in sections)),
-    )
     entry = _conversation_sections.get(conv)
     if entry is None:
         entry = _ConversationSections(turn_id=turn, scopes=OrderedDict(), previous_leaves=())
@@ -221,7 +213,15 @@ def record_prompt_sections(
             entry.previous_leaves = flatten_sections(entry.scopes) or entry.previous_leaves
             entry.scopes = OrderedDict()
             entry.turn_id = turn
-    entry.scopes.setdefault(scope, record)
+    if scope not in entry.scopes:
+        entry.scopes[scope] = ScopeRecord(
+            scope=scope,
+            sections=tuple(
+                SectionFingerprint(key=key, chars=len(text), digest=digest_text(text))
+                for key, text in sections
+            ),
+            render_digest=digest_text("\n".join(text for _, text in sections)),
+        )
     _lru_put(_conversation_sections, conv, entry, _MAX_CONVERSATIONS)
 
 

@@ -1,6 +1,13 @@
 """Unit tests for run_redirect salvage (热续写门槛) + cancel terminal honesty."""
 
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
 from agentcore.llm.provider.protocol import LLMMessage, TokenUsage, ToolCall, ToolCallFunction
+from agentcore.runtime.events import EventSink, EventType
+from agentcore.runtime.runs.executor.terminal import handle_agent_node_cancel
 from agentcore.runtime.runs.salvage import (
     cancelled_state_from_salvage,
     freeze_partial_transcript,
@@ -147,3 +154,117 @@ def test_cancelled_state_without_spend_keeps_empty_usage():
     assert state.usage == {}
     assert state.cost == {}
     assert state.escalations == []
+
+
+def _cancel(messages, chunks, reason="redirect", **kwargs):
+    sink = EventSink()
+    state = handle_agent_node_cancel(
+        SimpleNamespace(sink=sink, execution_id="cancel-draft-test"),
+        _spec(),
+        "r1",
+        asyncio.CancelledError(reason),
+        messages=messages,
+        streamed_content=chunks,
+        **kwargs,
+    )
+    cancelled = [e for e in sink._history if e.type is EventType.RUN_CANCELLED]
+    assert [e.payload["reason"] for e in cancelled] == [reason]
+    return state
+
+
+@pytest.mark.parametrize("reason", ["redirect", "worker_timeout"])
+def test_cancel_after_tool_turn_keeps_latest_draft_and_spend(reason):
+    messages = [
+        LLMMessage(role="user", content="task"),
+        _escalate_msg("c1", "Which scope?"),
+        LLMMessage(role="tool", content="recorded", tool_call_id="c1"),
+    ]
+    state = _cancel(
+        messages,
+        ["Latest ", "draft"],
+        reason,
+        run_usage=TokenUsage(input_tokens=10, output_tokens=2),
+        inflight=[TokenUsage(input_tokens=20, output_tokens=3)],
+        run_rounds=2,
+        priced_model="deepseek-v4-flash",
+    )
+    assert state is not None
+    assert state.phase is RunPhase.CANCELLED
+    assert state.error == ("redirected" if reason == "redirect" else "worker_timeout")
+    assert state.content == "Latest draft"
+    assert state.transcript[:-1] == messages
+    assert state.transcript[-1] == LLMMessage(role="assistant", content="Latest draft")
+    assert len(messages) == 3  # Salvage must not mutate the live transcript.
+    assert state.escalations[0]["question"] == "Which scope?"
+    assert state.usage["input"] == 30
+    assert state.usage["output"] == 5
+    assert state.cost
+    assert state.rounds == 2
+
+
+@pytest.mark.parametrize("reason", ["redirect", "worker_timeout"])
+def test_cancel_does_not_repeat_an_already_committed_draft(reason):
+    messages = [
+        LLMMessage(role="user", content="task"),
+        LLMMessage(role="assistant", content="Latest draft"),
+    ]
+    state = _cancel(messages, [" Latest draft\n"], reason)
+    assert state is not None
+    assert state.content == "Latest draft"
+    assert state.transcript == messages
+
+
+@pytest.mark.parametrize("reason", ["redirect", "worker_timeout"])
+def test_cancel_new_draft_can_match_older_text_before_a_tool_turn(reason):
+    messages = [
+        LLMMessage(role="user", content="task"),
+        LLMMessage(role="assistant", content="Latest draft"),
+        _escalate_msg("c1", "Which scope?"),
+        LLMMessage(role="tool", content="recorded", tool_call_id="c1"),
+    ]
+    state = _cancel(messages, ["Latest draft"], reason)
+    assert state is not None
+    assert state.transcript[:-1] == messages
+    assert state.transcript[-1] == LLMMessage(role="assistant", content="Latest draft")
+
+
+@pytest.mark.parametrize("reason", ["redirect", "worker_timeout"])
+def test_cancel_drops_unfinished_tool_call_before_appending_draft(reason):
+    opening = LLMMessage(role="user", content="task")
+    messages = [opening, _escalate_msg("pending", "Not executed")]
+    state = _cancel(messages, ["Latest draft"], reason)
+    assert state is not None
+    assert state.transcript == [opening, LLMMessage(role="assistant", content="Latest draft")]
+    assert state.escalations == []
+    assert len(messages) == 2
+
+
+@pytest.mark.parametrize("chunks", [[], [" \n\t"]])
+def test_cancel_without_live_draft_preserves_history(chunks):
+    messages = [LLMMessage(role="user", content="task")]
+    state = _cancel(messages, chunks)
+    assert state is not None
+    assert state.transcript == []
+    messages.append(LLMMessage(role="assistant", content="Saved draft"))
+    state = _cancel(messages, chunks)
+    assert state is not None
+    assert state.transcript == messages
+    assert state.content == "Saved draft"
+
+
+def test_user_stop_does_not_enable_hot_resume():
+    state = _cancel(
+        [LLMMessage(role="assistant", content="Saved draft")],
+        ["Latest draft"],
+        "user_stop",
+        run_usage=TokenUsage(input_tokens=10, output_tokens=2),
+    )
+    assert state is not None
+    assert state.phase is RunPhase.CANCELLED
+    assert state.error == "user_stopped"
+    assert state.transcript == []
+    assert state.usage["input"] == 10
+
+
+def test_plain_stop_is_left_for_the_executor_to_reraise():
+    assert _cancel([], ["Latest draft"], "stop") is None

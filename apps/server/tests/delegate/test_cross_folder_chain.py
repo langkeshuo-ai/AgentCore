@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import json
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -62,8 +61,9 @@ async def test_resolve_delegate_target_desk_and_memory(
 
     listed = await FoldersTool().execute({"action": "list"}, ceo_ctx)
     assert listed.success
-    roster = json.loads(listed.output.split("\n", 1)[1])
-    assert {f["id"] for f in roster["folders"]} >= {"folder_alpha", "folder_beta"}
+    assert listed.display == {"count": 3}
+    for folder_id in ("folder_alpha", "folder_beta"):
+        assert f"`{folder_id}`" in listed.output
 
     # Nested roster: the full path resolves, and so does the unambiguous suffix.
     resolved = await FoldersTool().execute({"action": "resolve", "path": "产品/Alpha App"}, ceo_ctx)
