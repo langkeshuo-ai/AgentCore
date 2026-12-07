@@ -20,6 +20,7 @@ import { useInteractionStore } from "@/stores/interactions";
 import {
   CHANGES_TAB_ID,
   WORKSPACE_TAB_ID,
+  sidePanelConversationId,
   useSidePanelStore,
 } from "@/stores/sidePanel";
 import { useEffect, useRef } from "react";
@@ -35,50 +36,71 @@ export function DesktopFloatWindowBridge() {
   const tabs = useSidePanelStore((s) => s.tabs);
   const focusSurface = useSidePanelStore((s) => s.focusSurface);
   const conversationId = useConversationStore((s) => s.currentConversationId);
-  const openedRef = useRef(new Set<string>());
+  const workspaceOwner = useSidePanelStore((s) => s.workspaceConversationId);
+  const changesOwner = useSidePanelStore((s) => s.changesConversationId);
+  const openedRef = useRef(new Map<string, string>());
 
-  // Open OS windows only for newly Move'd tabs — never re-open/focus the whole
-  // set on floats identity changes (zIndex). Re-focusing all windows on every
-  // bump caused a dual-float focus ping-pong with BroadcastChannel focus.
+  // Dedupe by tab AND captured owner; zIndex-only churn must not open peers.
   useEffect(() => {
-    if (!enabled || !conversationId) return;
+    if (!enabled) return;
     const live = new Set(floats.map((f) => f.tabId));
-    for (const id of [...openedRef.current]) {
+    for (const id of openedRef.current.keys()) {
       if (!live.has(id)) openedRef.current.delete(id);
     }
+    const side = {
+      tabs,
+      workspaceConversationId: workspaceOwner,
+      changesConversationId: changesOwner,
+    };
     for (const f of floats) {
-      if (openedRef.current.has(f.tabId)) continue;
-      // Optimistic mark so a concurrent floats re-render doesn't double-open.
-      openedRef.current.add(f.tabId);
-      const title = sidePanelFloatTitle(f.tabId, tabs);
+      const owner = sidePanelConversationId(side, f.tabId, conversationId);
+      if (!owner) {
+        if (openedRef.current.delete(f.tabId))
+          closeOsFloatWindowsForTabs([f.tabId]);
+        continue;
+      }
+      if (openedRef.current.get(f.tabId) === owner) continue;
+      openedRef.current.set(f.tabId, owner);
       void floatWindowOpen({
         tabId: f.tabId,
-        conversationId,
-        title,
+        conversationId: owner,
+        title: sidePanelFloatTitle(f.tabId, tabs),
       }).then((ok) => {
-        if (!ok) openedRef.current.delete(f.tabId);
+        if (!ok && openedRef.current.get(f.tabId) === owner)
+          openedRef.current.delete(f.tabId);
       });
     }
-  }, [enabled, floats, tabs, conversationId]);
+  }, [enabled, floats, tabs, conversationId, workspaceOwner, changesOwner]);
 
-  // Re-focus OS window when focusSurface moves to a float (not on zIndex churn).
   const focusFloatTabId =
     focusSurface.type === "float" ? focusSurface.tabId : null;
   useEffect(() => {
-    if (!enabled || !conversationId || !focusFloatTabId) return;
-    if (
-      !useSidePanelStore
-        .getState()
-        .floats.some((f) => f.tabId === focusFloatTabId)
-    ) {
-      return;
-    }
+    if (!enabled || !focusFloatTabId) return;
+    const side = useSidePanelStore.getState();
+    if (!side.floats.some((f) => f.tabId === focusFloatTabId)) return;
+    const owner = sidePanelConversationId(
+      {
+        tabs,
+        workspaceConversationId: workspaceOwner,
+        changesConversationId: changesOwner,
+      },
+      focusFloatTabId,
+      conversationId,
+    );
+    if (!owner) return;
     void floatWindowOpen({
       tabId: focusFloatTabId,
-      conversationId,
+      conversationId: owner,
       title: sidePanelFloatTitle(focusFloatTabId, tabs),
     });
-  }, [enabled, focusFloatTabId, conversationId, tabs]);
+  }, [
+    enabled,
+    focusFloatTabId,
+    conversationId,
+    tabs,
+    workspaceOwner,
+    changesOwner,
+  ]);
 
   // closed → dock / destroyFloat (user/dock → 钉回；destroy → 销毁可关 kind).
   useEffect(() => {
@@ -96,16 +118,17 @@ export function DesktopFloatWindowBridge() {
 
   // Publish snapshots + answer float requests / focus pings.
   useEffect(() => {
-    if (!enabled || !conversationId) return;
+    if (!enabled) return;
     const channel = openFloatSyncChannel();
     if (!channel) return;
 
     let raf = 0;
     const publishAll = () => {
-      const cid = useConversationStore.getState().currentConversationId;
-      if (!cid) return;
-      const floating = useSidePanelStore.getState().floats;
-      for (const f of floating) {
+      const fallback = useConversationStore.getState().currentConversationId;
+      const side = useSidePanelStore.getState();
+      for (const f of side.floats) {
+        const cid = sidePanelConversationId(side, f.tabId, fallback);
+        if (!cid) continue;
         const snapshot = buildFloatProjectionSnapshot(cid, f.tabId);
         postFloatSync(channel, {
           type: "snapshot",
@@ -127,7 +150,14 @@ export function DesktopFloatWindowBridge() {
       const data = ev.data;
       if (!isFloatSyncMessage(data)) return;
       if (data.type === "request") {
-        if (data.conversationId !== conversationId) return;
+        const side = useSidePanelStore.getState();
+        if (!side.floats.some((f) => f.tabId === data.tabId)) return;
+        const owner = sidePanelConversationId(
+          side,
+          data.tabId,
+          useConversationStore.getState().currentConversationId,
+        );
+        if (!owner || data.conversationId !== owner) return;
         const snapshot = buildFloatProjectionSnapshot(
           data.conversationId,
           data.tabId,
@@ -162,8 +192,8 @@ export function DesktopFloatWindowBridge() {
     };
     // `floats` must NOT be a dep: zIndex-only changes would tear down the
     // BroadcastChannel and republish full snapshots (flash). sidePanel
-    // subscribe already covers membership / projection updates.
-  }, [enabled, conversationId]);
+    // subscriptions already cover membership, conversation and projection updates.
+  }, [enabled]);
 
   return null;
 }

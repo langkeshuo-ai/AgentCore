@@ -91,7 +91,8 @@ DEBATE_PARAMETERS = {
                     "model": {
                         "type": "string",
                         "description": (
-                            "辩手模型：目录身份 @platform/{id} 或 @byok/{provider_id}/{id}，或可读提及。"
+                            "辩手模型：目录身份 @platform/{id}、@byok/{provider_id}/{id}"
+                            "或本地 @magpie/{完整id}，或可读提及。"
                             "空=跟主模型。勿写未加 @ 的 platform/{id} 路由键。"
                         ),
                     },
@@ -201,10 +202,10 @@ def parse_sides(raw: Any) -> tuple[list[DebateSide], str]:
             # 提及；库存/旧调用若仍带 origin/provider_id 则作消歧偏好（不在 schema 里）。
             origin = str(item.get("origin") or "").strip().lower()
             provider_id = str(item.get("provider_id") or "").strip()
-            if origin and origin not in ("platform", "byok"):
+            if origin and origin not in ("platform", "byok", "magpie"):
                 return (
                     [],
-                    f"sides[`{key}`].origin 须为 platform|byok（收到 `{origin}`）。",
+                    f"sides[`{key}`].origin 须为 platform|byok|magpie（收到 `{origin}`）。",
                 )
             if origin == "platform":
                 provider_id = ""
@@ -214,7 +215,7 @@ def parse_sides(raw: Any) -> tuple[list[DebateSide], str]:
                 name=name,
                 stance=stance,
                 model=model,
-                origin=origin if origin in ("platform", "byok") else "",
+                origin=origin if origin in ("platform", "byok", "magpie") else "",
                 provider_id=provider_id if origin == "byok" else "",
                 run_id=str(item.get("run_id") or "").strip(),
             )
@@ -243,18 +244,18 @@ def parse_moderator_fields(
         return parsed.model, parsed.origin, parsed.provider_id, ""
     origin = str(raw_origin or "").strip().lower()
     provider_id = str(raw_provider_id or "").strip()
-    if origin and origin not in ("platform", "byok"):
+    if origin and origin not in ("platform", "byok", "magpie"):
         return (
             "",
             "",
             "",
-            f"moderator_origin 须为 platform|byok（收到 `{origin}`）。",
+            f"moderator_origin 须为 platform|byok|magpie（收到 `{origin}`）。",
         )
     if origin == "platform":
         provider_id = ""
     return (
         model,
-        origin if origin in ("platform", "byok") else "",
+        origin if origin in ("platform", "byok", "magpie") else "",
         provider_id if origin == "byok" else "",
         "",
     )

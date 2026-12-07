@@ -8,9 +8,12 @@ vi.mock("@/hooks/useConversations", () => ({
   restoreConversationCache: vi.fn(),
   syncConversationListPreview: vi.fn(),
 }));
-vi.mock("@/services/sidecarRouting", () => {
+vi.mock("@/services/sidecarRouting", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/services/sidecarRouting")>();
   const resolveSidecarRoot = vi.fn();
   return {
+    ...actual,
     resolveSidecarRoot,
     resolveConversationLocalTarget: vi.fn(() => Promise.resolve(null)),
     resolveNewTurnBind: vi.fn(async (conversationId: string) => {
@@ -119,7 +122,86 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   useConversationStore.setState({ currentConversationId: null, byId: {} });
+});
+
+describe("sendTurn accepted local delivery", () => {
+  it("preserves the accepted assistant and trace on the normal local send", async () => {
+    resolveRootMock.mockResolvedValue({
+      rootId: "root-owned",
+      subpath: "conversations/target",
+    });
+    probeMock.mockResolvedValue({ healthy: true, probed: true, detail: null });
+    sidecarStreamMock.mockImplementation(async (opts) => {
+      if (opts.turnCommit) opts.turnCommit.committed = true;
+      return {} as never;
+    });
+    await sendTurn({
+      ...spec(),
+      acceptedLocalTurn: {
+        rootId: "root-owned",
+        subpath: "conversations/target",
+        messageId: "accepted-assistant",
+        traceId: "a".repeat(32),
+      },
+    });
+    expect(sidecarStreamMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: CID,
+        optimisticUserId: "opt-u2",
+        messageId: "accepted-assistant",
+        traceId: "a".repeat(32),
+      }),
+    );
+    expect(streamMock).not.toHaveBeenCalled();
+  });
+
+  it("does not pretend a failed busy FIFO submission is still streaming", async () => {
+    resolveRootMock.mockResolvedValue({
+      rootId: "root-owned",
+      subpath: "target",
+    });
+    probeMock.mockResolvedValue({ healthy: true, probed: true, detail: null });
+    sidecarStreamMock.mockRejectedValue(
+      new StreamError("sidecar", undefined, { code: "sidecar_turn_busy" }),
+    );
+    const deliverMessage = vi
+      .fn()
+      .mockRejectedValue(new Error("fixture: receipt unavailable"));
+    vi.stubGlobal("window", { sidecarApi: { deliverMessage } });
+    await sendTurn({
+      ...spec(),
+      acceptedLocalTurn: {
+        rootId: "root-owned",
+        subpath: "target",
+        messageId: "accepted-assistant",
+        traceId: "a".repeat(32),
+      },
+    });
+    expect(getRuntime(CID).turnPhase).not.toBe("streaming");
+    expect(getRuntime(CID).error).toBeTruthy();
+    expect(streamMock).not.toHaveBeenCalled();
+  });
+
+  it("does not dispatch to a different root or silently fall back to cloud", async () => {
+    resolveRootMock.mockResolvedValue({
+      rootId: "changed-root",
+      subpath: "elsewhere",
+    });
+    await sendTurn({
+      ...spec(),
+      acceptedLocalTurn: {
+        rootId: "root-owned",
+        subpath: "conversations/target",
+        messageId: "accepted-assistant",
+        traceId: "a".repeat(32),
+      },
+    });
+    expect(sidecarStreamMock).not.toHaveBeenCalled();
+    expect(streamMock).not.toHaveBeenCalled();
+    expect(probeMock).not.toHaveBeenCalled();
+  });
 });
 
 describe("sendTurn — 发送即有流（无 202 / 无守望）", () => {

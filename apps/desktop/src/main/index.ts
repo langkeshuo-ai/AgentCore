@@ -1,3 +1,4 @@
+import { localRuntimeEnabled, localRuntimeRoot } from "./local-runtime/startup";
 import { join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { is } from "@electron-toolkit/utils";
@@ -11,6 +12,9 @@ import {
   nativeTheme,
   protocol,
   shell,
+  safeStorage,
+  session,
+  dialog,
 } from "electron";
 import iconBeta from "../../resources/icon-beta.png?asset";
 // `?asset` 让 electron-vite 把图标拷入产物并解析为运行时绝对路径；用作窗口/任务栏图标
@@ -23,7 +27,9 @@ import {
   decodeAppRelativePath,
   frameSrcForCsp,
 } from "./app-protocol-csp";
-import { installAuthCookieFlushOnQuit } from "./auth-client";
+import { authenticateLocalInstall, installAuthCookieFlushOnQuit } from "./auth-client";
+import { LOCAL_API_BASE, usesRendererDevServer } from "./local-runtime/constants";
+import { LocalRuntime } from "./local-runtime/owner";
 import { registerBrowserIpc, startDesktopBrowserBridge } from "./browser";
 import { WORKSPACE_SCHEME } from "./browser/workspace-paths";
 import { registerDeviceIdentityIpc } from "./device-identity";
@@ -46,7 +52,7 @@ import {
   configureNotificationService,
   registerNotificationIpc,
 } from "./notification-service";
-import { registerOutboxIpc } from "./outbox-writeback";
+import { registerOutboxIpc, stopOutboxPolling, stopOutboxProjectionWatch } from "./outbox-writeback";
 // 主进程安全网须最先加载：拦截 updater/net 层未捕获的网络瞬态，避免 Electron 默认错误框。
 // （模块加载时已自注册；此处再调一次幂等，保证入口显式依赖。）
 import { installProcessSafetyNet } from "./process-safety-net";
@@ -66,6 +72,9 @@ import { loadWindowState, manageWindowState } from "./window-state";
 /** 主 BrowserWindow（真窗 closed 事件目标；窗控按 sender 路由后不再闭包绑死它）。 */
 let mainWindowRef: BrowserWindow | null = null;
 let windowChromeIpcRegistered = false;
+let localRuntime: LocalRuntime | undefined;
+let localRuntimeStopped = false;
+let localRuntimeStopping: Promise<void> | undefined;
 
 function preloadPath(): string {
   return join(__dirname, "../preload/index.js");
@@ -75,6 +84,7 @@ function rendererLoadBase(): string {
   if (is.dev && process.env.ELECTRON_RENDERER_URL) {
     return process.env.ELECTRON_RENDERER_URL;
   }
+  if (localRuntimeEnabled) return `${LOCAL_API_BASE}/index.html`;
   return `${APP_ORIGIN}/index.html`;
 }
 
@@ -82,6 +92,7 @@ function allowedNavigationBase(): string {
   if (is.dev && process.env.ELECTRON_RENDERER_URL) {
     return process.env.ELECTRON_RENDERER_URL;
   }
+  if (localRuntimeEnabled) return `${LOCAL_API_BASE}/index.html`;
   return APP_ORIGIN;
 }
 
@@ -343,7 +354,10 @@ function createWindow(): BrowserWindow {
   // links go through setWindowOpenHandler above, not here.
   mainWindow.webContents.on("will-navigate", (event, url) => {
     const allowedBase = allowedNavigationBase();
-    if (!url.startsWith(allowedBase)) {
+    const allowed = localRuntimeEnabled
+      ? new URL(url).origin === new URL(allowedBase).origin && ["/", "/index.html"].includes(new URL(url).pathname)
+      : url.startsWith(allowedBase);
+    if (!allowed) {
       event.preventDefault();
       console.warn(`[security] blocked in-page navigation to: ${url}`);
     }
@@ -355,6 +369,24 @@ function createWindow(): BrowserWindow {
 }
 
 app.whenReady().then(async () => {
+  if (localRuntimeEnabled) {
+    if (__API_BASE_URL__ !== LOCAL_API_BASE) throw new Error("Local API build origin mismatch");
+    // HTTP-served packaged renderer retains the app:// CSP and navigation guards.
+    session.defaultSession.webRequest.onHeadersReceived({ urls: [`${LOCAL_API_BASE}/*`] }, (details, callback) => {
+      callback({ responseHeaders: { ...details.responseHeaders, "Content-Security-Policy": [CONTENT_SECURITY_POLICY] } });
+    });
+    const serverDir = app.isPackaged ? join(process.resourcesPath, "api-runtime") : join(app.getAppPath(), "..", "server");
+    localRuntime = new LocalRuntime({
+      root: localRuntimeRoot, storage: safeStorage,
+      serverDir,
+      python: app.isPackaged ? join(serverDir, "python", "python.exe") : join(serverDir, ".venv", "Scripts", "python.exe"),
+      ...(app.isPackaged ? { pythonPath: join(serverDir, "site-packages") } : {}),
+      ...(!usesRendererDevServer(is.dev, process.env.ELECTRON_RENDERER_URL) ? { rendererDir: app.isPackaged ? join(process.resourcesPath, "local-renderer") : RENDERER_ROOT } : {}),
+      authenticate: authenticateLocalInstall,
+      onUnexpectedExit: () => { dialog.showErrorBox("Local runtime stopped", "The local API exited. Your data was preserved. Restart AgentCore to reconnect."); app.quit(); },
+    });
+    await localRuntime.start();
+  }
   // Windows 通知中心：AUMID 必须等于安装器 appId（NSIS 快捷方式），否则 toast 静默失败。
   if (process.platform === "win32") {
     app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
@@ -401,7 +433,7 @@ app.whenReady().then(async () => {
   const mainWindow = createWindow();
   // 自动更新随首个窗口创建后初始化一次（IPC 句柄全局唯一，不在 createWindow 内调用，
   // 以免 macOS 上 activate 重建窗口时重复注册）。
-  initUpdater(mainWindow);
+  initUpdater(mainWindow, !localRuntimeEnabled);
   // 清理上次会话遗留的孤儿会话文件（写盘后 meta 未落即退出）。内部走 meta 锁，
   // 与渲染进程的缓存写入串行，故不 await、不阻塞首屏。
   void sweepOrphanLocalStoreFiles();
@@ -413,11 +445,28 @@ app.whenReady().then(async () => {
     // 只看主窗：真 OS 浮窗存活时仍应能重建主窗。
     if (!mainWindowRef || mainWindowRef.isDestroyed()) createWindow();
   });
+}).catch((error: unknown) => {
+  if (!localRuntimeEnabled) throw error;
+  dialog.showErrorBox("Local startup failed", error instanceof Error ? error.message : "Local runtime failed; data was preserved");
+  app.quit();
 });
 
-app.on("before-quit", () => {
+app.on("before-quit", (event) => {
   destroyAllFloatWindows();
   void shutdownAllMcpSessions();
+  if (!localRuntime || localRuntimeStopped) return;
+  event.preventDefault();
+  // Existing sidecar before-quit hooks run synchronously before this microtask.
+  localRuntimeStopping ??= Promise.resolve().then(async () => {
+    stopOutboxPolling();
+    stopOutboxProjectionWatch();
+    await localRuntime!.stop();
+    localRuntimeStopped = true;
+    app.quit();
+  }).catch(() => {
+    localRuntimeStopping = undefined;
+    dialog.showErrorBox("Local shutdown blocked", "The local API or database could not stop cleanly. Data was preserved; no unrelated process was stopped.");
+  });
 });
 
 app.on("window-all-closed", () => {

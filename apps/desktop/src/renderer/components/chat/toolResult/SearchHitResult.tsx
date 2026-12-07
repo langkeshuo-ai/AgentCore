@@ -1,3 +1,4 @@
+import { useChatPaneScope } from "@/lib/chatPaneContext";
 import { useSidePanelStore } from "@/stores/sidePanel";
 import {
   type SearchHitKind,
@@ -22,6 +23,7 @@ export function SearchHitResult({
   kind: SearchHitKind;
 }) {
   const showFile = useSidePanelStore((s) => s.showFile);
+  const conversationId = useChatPaneScope();
   const segments = parseSearchHits(result, kind);
 
   if (!hasSearchHits(segments)) {
@@ -39,7 +41,16 @@ export function SearchHitResult({
           // biome-ignore lint/suspicious/noArrayIndexKey: stable positional tool-output lines
           key={i}
           segment={seg}
-          onOpen={(path) => showFile(path, searchHitFileName(path))}
+          onOpen={(path) =>
+            conversationId === undefined
+              ? showFile(path, searchHitFileName(path))
+              : showFile(
+                  path,
+                  searchHitFileName(path),
+                  undefined,
+                  conversationId,
+                )
+          }
         />
       ))}
     </pre>

@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui";
+import { useRunDetailOpener } from "@/hooks/useRunDetailOpener";
 import type { Execution } from "@/stores/execution";
-import { useSidePanelStore } from "@/stores/sidePanel";
 import { type DebateModel, stopLabel } from "../model";
 import { finaleAnchorId } from "./anchors";
 import { DebateBrief } from "./brief";
@@ -14,7 +14,7 @@ export function FinaleStage({
   execution: Execution;
   messageId: string;
 }) {
-  const showRunDetail = useSidePanelStore((s) => s.showRunDetail);
+  const showRunDetail = useRunDetailOpener();
   const moderatorRun = model.moderatorRunId
     ? execution.runs.find((r) => r.id === model.moderatorRunId)
     : undefined;

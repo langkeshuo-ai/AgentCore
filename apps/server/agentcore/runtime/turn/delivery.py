@@ -190,6 +190,10 @@ async def deliver_queued_item_to_captain(
         item = turn_queue.find_pending(conversation_id, queue_id)
         if item is None:
             return QueuedToCaptain("missing")
+        if queue_id.startswith("delivery:"):
+            from agentcore.core.errors import ConflictError
+
+            raise ConflictError("已确认的投递须独立排队，不能改为主管插话。")
         coord = active_coordination_for_conversation(conversation_id)
         if coord is None or not getattr(coord, "active", False):
             return QueuedToCaptain("no_captain")
@@ -263,6 +267,10 @@ async def edit_queued_item(
         item = turn_queue.find_pending(conversation_id, queue_id)
         if item is None:
             return None
+        if queue_id.startswith("delivery:"):
+            from agentcore.core.errors import ConflictError
+
+            raise ConflictError("已确认的投递不可编辑；请撤回后重新预览。")
         if item.user_message_id:
             wrote = await update_midflight_user_message(
                 conversation_id=conversation_id,

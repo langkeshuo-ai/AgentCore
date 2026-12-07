@@ -591,6 +591,8 @@ async def _start_queued_turn(conversation_id: str, item: QueuedTurn) -> None:
                 x_client_platform=item.x_client_platform,
                 agent_mentions=item.agent_mentions,
                 existing_user_message_id=item.user_message_id,
+                **({"message_id": item.message_id} if item.message_id else {}),
+                **({"trace_id": item.trace_id} if item.trace_id else {}),
             )
         )
     turn_runs.register(

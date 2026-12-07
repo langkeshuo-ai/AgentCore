@@ -103,7 +103,12 @@ vi.mock("@/components/layout/SidePanelFloatHost", () => ({
   SidePanelFloatHost: () => <div data-testid="side-panel-float-host" />,
 }));
 
+vi.mock("@/services/localDeliveryConsumer", () => ({
+  startLocalDeliveryConsumer: vi.fn(() => vi.fn()),
+}));
 import { AppShell } from "@/components/layout/AppShell";
+import { startLocalDeliveryConsumer } from "@/services/localDeliveryConsumer";
+import { useAuthStore } from "@/stores/auth";
 import { WORKSPACE_TAB_ID, useSidePanelStore } from "@/stores/sidePanel";
 
 function stubMatchMedia(matches: boolean): void {
@@ -153,6 +158,30 @@ afterEach(() => {
     floats: [],
     focusSurface: { type: "dock" },
   });
+});
+
+it("starts the owning-device inbox at the authenticated native shell and releases it on unmount", () => {
+  stubMatchMedia(false);
+  vi.stubGlobal("sidecarApi", {});
+  useAuthStore.getState().setAuthenticated({
+    id: "delivery-account",
+    username: "a",
+    displayName: "a",
+    email: null,
+    emailVerifiedAt: null,
+    role: "user",
+    avatarUrl: null,
+  });
+  const release = vi.fn();
+  vi.mocked(startLocalDeliveryConsumer).mockReturnValueOnce(release);
+  try {
+    renderMore();
+    expect(startLocalDeliveryConsumer).toHaveBeenCalledWith("delivery-account");
+    cleanup();
+    expect(release).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 describe("AppShell SidePanelFloatHost mount", () => {

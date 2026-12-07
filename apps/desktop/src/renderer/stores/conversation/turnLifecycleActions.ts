@@ -14,8 +14,8 @@ import { createPatchConversation } from "./patchConversation";
 import {
   DRAFT_KEY,
   EMPTY_RUNTIME,
-  activeRuntime,
   lastAssistantProjectionId,
+  runtimeOf,
 } from "./runtime";
 import type {
   ConversationGet,
@@ -92,17 +92,21 @@ export function createTurnLifecycleActions(
         waitingForDeskProvision: waiting,
       })),
 
-    stopGeneration: () => {
-      const conversationId = get().currentConversationId;
+    stopGeneration: (targetConversationId) => {
+      const conversationId =
+        targetConversationId === undefined
+          ? get().currentConversationId
+          : targetConversationId;
       const key = conversationId ?? DRAFT_KEY;
-      const phase = activeRuntime(get()).turnPhase;
+      const runtime = runtimeOf(get(), key);
+      const phase = runtime.turnPhase;
 
       // GAP A：CEO 已收口（terminal）但 execution 仍可停（含 detached）→ 冻图 +
       // 硬取消，不进入 stopping 等第二次 message_end。
       if (isTerminalPhase(phase)) {
         if (
           !conversationId ||
-          !canStopCurrentExecution(activeRuntime(get()).messages)
+          !canStopCurrentExecution(runtime.messages)
         ) {
           return;
         }
@@ -110,7 +114,7 @@ export function createTurnLifecycleActions(
         void stopConversation(conversationId).catch(() => {
           get().setError(
             "停止请求失败，引擎可能仍在运行",
-            () => get().stopGeneration(),
+            () => get().stopGeneration(conversationId),
             conversationId,
           );
         });
@@ -118,11 +122,11 @@ export function createTurnLifecycleActions(
       }
 
       if (phase !== "stopping") {
-        get().setTurnPhase("stopping", conversationId);
+        get().setTurnPhase("stopping", key);
       }
 
       // stopping 不再适用 wait 心跳；清掉 stamp，避免条上冻着 n/m 假「进行中」。
-      const waitMid = lastAssistantProjectionId(activeRuntime(get()).messages);
+      const waitMid = lastAssistantProjectionId(runtime.messages);
       if (waitMid) {
         useExecutionStore.getState().setCoordinationWait(null, waitMid);
       }
@@ -146,7 +150,7 @@ export function createTurnLifecycleActions(
           if (rt.turnPhase !== "stopping") return;
           get().setError(
             "停止请求失败，引擎可能仍在运行",
-            () => get().stopGeneration(),
+            () => get().stopGeneration(conversationId),
             conversationId,
           );
         });

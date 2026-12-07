@@ -1,3 +1,4 @@
+import { isLocalDeployment } from "@/lib/deployment";
 import {
   type RecoveryMomentFields,
   withRecoveryMoment,
@@ -172,6 +173,8 @@ export function formatAssistantErrorMessage(error: {
   code?: string;
   context?: DescribedError["context"];
 }): string {
+  const magpie = magpieErrorMessage(error.code, error.message);
+  if (magpie) return magpie;
   const selected = selectedModelOutageFace({
     code: error.code,
     message: error.message,
@@ -681,6 +684,9 @@ export function errorActionForCode(
     message?: string | null;
   },
 ): ErrorAction | null {
+  if (code?.startsWith("MAGPIE_")) {
+    return { label: "查看 Magpie 状态", href: "/more/providers" };
+  }
   // Inference JWT ≠ BYOK key — never push「去服务商」.
   if (code === "INFERENCE_TOKEN_EXPIRED") {
     return null;
@@ -710,7 +716,9 @@ export function errorActionForCode(
   // 平台额度耗尽 (QUOTA_EXCEEDED, 成本配额与计费 §〇·六 F6): 主文案是等重置；
   // 低于旗舰才说开通更高档；按钮仍去订阅。BYOK 仍是信封里的次级出口（不查配额）。
   if (code === "QUOTA_EXCEEDED") {
-    return { label: "去订阅", href: "/more/subscription" };
+    return isLocalDeployment()
+      ? { label: "去服务商", href: "/more/providers" }
+      : { label: "去订阅", href: "/more/subscription" };
   }
   // Always-entry write gate (常驻用户规则配额闸在写侧): create / promote past the cap —
   // send the user to the file rail to shrink or demote always entries.
@@ -789,7 +797,27 @@ function isRetriableFromFacts(f: ErrorFacts): boolean {
   return true;
 }
 
+/** Dependency failures are not product JWT expiry or an outdated client. */
+export function magpieErrorMessage(
+  code: string | undefined,
+  message?: string | null,
+): string | null {
+  if (!code?.startsWith("MAGPIE_")) return null;
+  if (message?.trim()) return message;
+  const copy: Record<string, string> = {
+    MAGPIE_UNAVAILABLE: "无法连接 Magpie，请确认 Magpie 已运行后重试",
+    MAGPIE_INCOMPATIBLE: "Magpie 版本不兼容，请在 Magpie 中检查更新",
+    MAGPIE_AUTH_REQUIRED: "Magpie 需要授权，请在 Magpie 中完成授权",
+    MAGPIE_EMPTY_CATALOG: "Magpie 暂无可用模型，请在 Magpie 中管理模型",
+    MAGPIE_POLICY_BLOCKED: "当前 Magpie 路由不满足本地网络策略，已阻止推理",
+    MAGPIE_DISABLED: "当前部署未启用 Magpie",
+  };
+  return copy[code] ?? "Magpie 暂不可用，请检查 Magpie 连接状态";
+}
+
 function resolveMessage(f: ErrorFacts): string {
+  const magpie = magpieErrorMessage(f.code, f.serverMessage);
+  if (magpie) return magpie;
   if (f.transport) return "网络连接中断，请检查网络后重试";
   // Force-update floor: CLIENT_TOO_OLD or HTTP 426 Upgrade Required.
   if (f.code === "CLIENT_TOO_OLD" || f.status === 426) {
@@ -886,7 +914,11 @@ function resolveMessage(f: ErrorFacts): string {
  * outages (transient, worth a retry).
  */
 export function isFeatureUnavailable(err: unknown): boolean {
-  return err instanceof ApiError && (err.status === 404 || err.status === 501);
+  return (
+    err instanceof ApiError &&
+    !err.code?.startsWith("MAGPIE_") &&
+    (err.status === 404 || err.status === 501)
+  );
 }
 
 /**

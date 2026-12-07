@@ -222,7 +222,13 @@ export function useRenameConversation() {
 
 /** Soft-delete 成功后的本地收敛：列表 / UI blob / scratch / runtime。 */
 export function applyDeletedConversationLocally(id: string): void {
-  removeConversationFromCache(id);
+  writeConversations((list) =>
+    list
+      .filter((row) => row.id !== id)
+      .map((row) =>
+        row.sideChatOwnerId === id ? { ...row, sideChatSaved: true } : row,
+      ),
+  );
   // Purge this conversation's persisted UI prefs (disclosure / drafts /
   // views / canvas-turn / graph-fold) so blob maps don't leak keys for gone
   // conversations (守「表恒收敛不膨胀」).

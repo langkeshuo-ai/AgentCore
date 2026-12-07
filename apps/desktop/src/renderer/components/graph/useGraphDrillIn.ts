@@ -1,3 +1,4 @@
+import { useChatPaneId } from "@/lib/chatPane";
 import {
   useActiveMessageHasVisibleText,
   useConversationStore,
@@ -38,7 +39,7 @@ export function useGraphDrillIn(
 ) {
   const showRunDetail = useSidePanelStore((s) => s.showRunDetail);
   const focusMessage = useConversationStore((s) => s.focusMessage);
-  const conversationId = useConversationStore((s) => s.currentConversationId);
+  const conversationId = useChatPaneId();
   const taskMessageId = usePrecedingUserMessageId(messageId);
   const hasAnswerText = useActiveMessageHasVisibleText(messageId);
   const finalAnswerId = hasAnswerText ? messageId : null;
@@ -48,9 +49,9 @@ export function useGraphDrillIn(
       if (!messageId) return;
       const run = execution?.runs.find((r) => r.id === runId);
       const role = execution?.agents.find((a) => a.id === run?.agentId)?.role;
-      showRunDetail(messageId, runId, role);
+      showRunDetail(messageId, runId, role, conversationId);
     },
-    [execution, messageId, showRunDetail],
+    [execution, messageId, showRunDetail, conversationId],
   );
 
   // Highlight follows focusSurface (dock active OR a float) — closing the dock

@@ -45,6 +45,7 @@ export function catalogItemRef(
   },
 ): string {
   if (typeof item.ref === "string" && item.ref.trim()) return item.ref.trim();
+  if (item.origin === "magpie") return `@magpie/${item.id}`;
   if (item.origin === "platform" || !item.provider_id) {
     return `@platform/${item.id}`;
   }

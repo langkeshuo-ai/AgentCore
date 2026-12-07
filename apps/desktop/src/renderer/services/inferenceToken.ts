@@ -116,7 +116,10 @@ export async function resolveSidecarInference(
     // 撤。吞成 `null` 会让调用方报 `INFERENCE_TOKEN_EXPIRED`，用户读到「推理凭证失效」——
     // 照着这句去重登、去查服务商配置都修不好它。原样上抛，交给统一错误映射说出真因（可自愈
     // 的那种 403 已在 api 层自动重放过一次，能到这里的是后端拒绝补票的那种）。
-    if (err instanceof ApiError && err.code === "CSRF_FAILED") {
+    if (
+      err instanceof ApiError &&
+      (err.code === "CSRF_FAILED" || err.code?.startsWith("MAGPIE_"))
+    ) {
       throw err;
     }
     console.error("[sidecar] 取推理令牌失败", err);

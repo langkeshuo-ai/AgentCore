@@ -4267,6 +4267,36 @@
         "title": "Citation",
         "type": "object"
       },
+      "ClaimLocalDeliveryRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "local_root_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Local Root Id",
+            "type": "string"
+          },
+          "local_subpath": {
+            "maxLength": 4000,
+            "title": "Local Subpath",
+            "type": "string"
+          },
+          "payload_hash": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Payload Hash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payload_hash",
+          "local_root_id",
+          "local_subpath"
+        ],
+        "title": "ClaimLocalDeliveryRequest",
+        "type": "object"
+      },
       "CloneRepoRequest": {
         "description": "Clone an http(s) git repository into the conversation's workspace (G3).",
         "properties": {
@@ -4337,6 +4367,65 @@
           }
         },
         "title": "ComposerModelKnobs",
+        "type": "object"
+      },
+      "ConfirmDeliveryRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "const": true,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "preview_hash": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Preview Hash",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "source_message_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Source Message Ids",
+            "type": "array"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "maxLength": 30000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "target_conversation_id": {
+            "format": "uuid",
+            "title": "Target Conversation Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_conversation_id",
+          "source_message_ids",
+          "request_id",
+          "preview_hash",
+          "confirmed"
+        ],
+        "title": "ConfirmDeliveryRequest",
         "type": "object"
       },
       "ContextCutCommitRequest": {
@@ -5016,12 +5105,39 @@
               }
             ]
           },
+          "parent_conversation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Conversation Id"
+          },
           "permission_axes": {
             "$ref": "#/components/schemas/PermissionAxesModel"
           },
           "pinned": {
             "default": false,
             "title": "Pinned",
+            "type": "boolean"
+          },
+          "side_chat_owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Side Chat Owner Id"
+          },
+          "side_chat_saved": {
+            "default": false,
+            "title": "Side Chat Saved",
             "type": "boolean"
           },
           "title": {
@@ -5285,6 +5401,18 @@
               }
             ]
           },
+          "parent_conversation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Conversation Id"
+          },
           "permission_axes": {
             "anyOf": [
               {
@@ -5294,6 +5422,18 @@
                 "type": "null"
               }
             ]
+          },
+          "side_chat_owner_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Side Chat Owner Id"
           },
           "title": {
             "anyOf": [
@@ -6040,6 +6180,286 @@
           "purge_at"
         ],
         "title": "DeletedFolderSummary",
+        "type": "object"
+      },
+      "DeliveryPreview": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "engine": {
+            "enum": [
+              "cloud",
+              "sidecar"
+            ],
+            "title": "Engine",
+            "type": "string"
+          },
+          "local_root_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Root Id"
+          },
+          "local_subpath": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Subpath"
+          },
+          "payload_hash": {
+            "title": "Payload Hash",
+            "type": "string"
+          },
+          "source_conversation_id": {
+            "title": "Source Conversation Id",
+            "type": "string"
+          },
+          "source_message_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Message Ids",
+            "type": "array"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "target_conversation_id": {
+            "title": "Target Conversation Id",
+            "type": "string"
+          },
+          "target_device_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Device Id"
+          },
+          "target_title": {
+            "title": "Target Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_conversation_id",
+          "target_conversation_id",
+          "target_title",
+          "source_message_ids",
+          "summary",
+          "content",
+          "payload_hash",
+          "engine",
+          "local_root_id",
+          "local_subpath",
+          "target_device_id"
+        ],
+        "title": "DeliveryPreview",
+        "type": "object"
+      },
+      "DeliveryReceipt": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "engine": {
+            "enum": [
+              "cloud",
+              "sidecar"
+            ],
+            "title": "Engine",
+            "type": "string"
+          },
+          "local_root_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Root Id"
+          },
+          "local_subpath": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Subpath"
+          },
+          "message_id": {
+            "title": "Message Id",
+            "type": "string"
+          },
+          "payload_hash": {
+            "title": "Payload Hash",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "source_conversation_id": {
+            "title": "Source Conversation Id",
+            "type": "string"
+          },
+          "source_message_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Message Ids",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "accepted",
+              "queued",
+              "processing",
+              "completed",
+              "failed",
+              "needs-confirmation"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "target_conversation_id": {
+            "title": "Target Conversation Id",
+            "type": "string"
+          },
+          "target_device_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Device Id"
+          },
+          "target_title": {
+            "title": "Target Title",
+            "type": "string"
+          },
+          "trace_id": {
+            "title": "Trace Id",
+            "type": "string"
+          },
+          "user_message_id": {
+            "title": "User Message Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_conversation_id",
+          "target_conversation_id",
+          "target_title",
+          "source_message_ids",
+          "summary",
+          "content",
+          "payload_hash",
+          "engine",
+          "local_root_id",
+          "local_subpath",
+          "target_device_id",
+          "request_id",
+          "status",
+          "user_message_id",
+          "message_id",
+          "trace_id",
+          "detail"
+        ],
+        "title": "DeliveryReceipt",
+        "type": "object"
+      },
+      "DeliverySelection": {
+        "additionalProperties": false,
+        "properties": {
+          "source_message_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Source Message Ids",
+            "type": "array"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "maxLength": 30000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "target_conversation_id": {
+            "format": "uuid",
+            "title": "Target Conversation Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_conversation_id",
+          "source_message_ids"
+        ],
+        "title": "DeliverySelection",
         "type": "object"
       },
       "DemoTapeCatalogResponse": {
@@ -9583,6 +10003,68 @@
         "title": "LoginResponse",
         "type": "object"
       },
+      "MagpieStatusResponse": {
+        "properties": {
+          "backend": {
+            "enum": [
+              "magpie",
+              "configured"
+            ],
+            "title": "Backend",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "model_count": {
+            "title": "Model Count",
+            "type": "integer"
+          },
+          "network_policy": {
+            "enum": [
+              "magpie_managed",
+              "strict_local"
+            ],
+            "title": "Network Policy",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "ready",
+              "unavailable",
+              "incompatible",
+              "auth_required",
+              "empty_catalog",
+              "policy_blocked",
+              "disabled"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "backend",
+          "state",
+          "version",
+          "model_count",
+          "network_policy",
+          "message"
+        ],
+        "title": "MagpieStatusResponse",
+        "type": "object"
+      },
       "MarkReadRequest": {
         "description": "Advance this user's read cursor (drives unread counts + read receipts).",
         "properties": {
@@ -10400,7 +10882,8 @@
             "description": "Credential origin for the account default model.",
             "enum": [
               "byok",
-              "platform"
+              "platform",
+              "magpie"
             ],
             "title": "Origin",
             "type": "string"
@@ -10490,7 +10973,8 @@
             "description": "Credential origin when this model is selected (row attribute).",
             "enum": [
               "byok",
-              "platform"
+              "platform",
+              "magpie"
             ],
             "title": "Origin",
             "type": "string"
@@ -10788,15 +11272,16 @@
         "description": "One slot in a model combination (main / worker).",
         "properties": {
           "model": {
-            "maxLength": 200,
+            "maxLength": 2048,
             "title": "Model",
             "type": "string"
           },
           "origin": {
-            "description": "Credential origin: byok (user key) or platform (operator catalog)",
+            "description": "Credential origin: byok, platform, or local Magpie gateway",
             "enum": [
               "byok",
-              "platform"
+              "platform",
+              "magpie"
             ],
             "title": "Origin",
             "type": "string"
@@ -15727,6 +16212,18 @@
                 "type": "null"
               }
             ]
+          },
+          "parent_conversation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Conversation Id"
           },
           "pinned": {
             "anyOf": [
@@ -23224,6 +23721,109 @@
         ]
       }
     },
+    "/v1/conversations/deliveries/pending": {
+      "get": {
+        "operationId": "pending_deliveries_v1_conversations_deliveries_pending_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-client-device",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Client-Device"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "access_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Access Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DeliveryReceipt"
+                  },
+                  "title": "Response Pending Deliveries V1 Conversations Deliveries Pending Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pending Deliveries",
+        "tags": [
+          "conversations"
+        ]
+      }
+    },
     "/v1/conversations/grouped": {
       "get": {
         "description": "Folders + their conversations + the ungrouped remainder (sidebar).\n\nDeclared before ``/{conversation_id}`` so \"grouped\" isn't captured as an id.\nA conversation whose folder is missing/deleted falls back to ungrouped.\nIncludes desks the caller joined (shared-with-me) so member threads group.",
@@ -28463,6 +29063,80 @@
         ]
       }
     },
+    "/v1/conversations/{conversation_id}/save-to-sidebar": {
+      "post": {
+        "operationId": "save_side_chat_to_sidebar_v1_conversations__conversation_id__save_to_sidebar_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "access_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Access Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Side Chat To Sidebar",
+        "tags": [
+          "conversations"
+        ]
+      }
+    },
     "/v1/conversations/{conversation_id}/shares": {
       "get": {
         "description": "List a conversation's live share links (owner-scoped) — the manage view.",
@@ -31283,6 +31957,390 @@
           }
         },
         "summary": "Move Workspace File",
+        "tags": [
+          "conversations"
+        ]
+      }
+    },
+    "/v1/conversations/{source_id}/deliveries": {
+      "post": {
+        "operationId": "accept_v1_conversations__source_id__deliveries_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-client-device",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Client-Device"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "access_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Access Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmDeliveryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Accept",
+        "tags": [
+          "conversations"
+        ]
+      }
+    },
+    "/v1/conversations/{source_id}/deliveries/preview": {
+      "post": {
+        "operationId": "preview_v1_conversations__source_id__deliveries_preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "access_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Access Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliverySelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview",
+        "tags": [
+          "conversations"
+        ]
+      }
+    },
+    "/v1/conversations/{source_id}/deliveries/{request_id}": {
+      "get": {
+        "operationId": "receipt_v1_conversations__source_id__deliveries__request_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "access_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Access Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Receipt",
+        "tags": [
+          "conversations"
+        ]
+      }
+    },
+    "/v1/conversations/{source_id}/deliveries/{request_id}/claim": {
+      "post": {
+        "operationId": "claim_v1_conversations__source_id__deliveries__request_id__claim_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-client-device",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Client-Device"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "access_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Access Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimLocalDeliveryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Claim",
         "tags": [
           "conversations"
         ]
@@ -40033,6 +41091,72 @@
         "summary": "Test Llm Provider",
         "tags": [
           "llm-providers"
+        ]
+      }
+    },
+    "/v1/users/me/magpie": {
+      "get": {
+        "description": "Gateway faults are dependency state, not expired product authentication.",
+        "operationId": "get_magpie_status_v1_users_me_magpie_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "access_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Access Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MagpieStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Magpie Status",
+        "tags": [
+          "models"
         ]
       }
     },

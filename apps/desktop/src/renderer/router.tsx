@@ -1,5 +1,6 @@
 import { ConversationRoute } from "@/components/chat/ConversationRoute";
 import { AppShell } from "@/components/layout/AppShell";
+import { HostedOnlyRoute } from "@/components/layout/HostedOnlyRoute";
 import { RouteError } from "@/components/layout/RouteError";
 import { NarrowBlockedPage } from "@/lib/narrowLayout";
 import { ConversationsPage } from "@/pages/ConversationsPage";
@@ -82,12 +83,12 @@ export const router = createHashRouter([
         path: "whiteboard/:boardId",
         element: <Navigate to={APP_PATHS.toolbox.mine.skills} replace />,
       },
-      { path: "messages", element: <MessagesPage /> },
-      { path: "messages/:chatId", element: <MessagesPage /> },
+      { path: "messages", element: <HostedOnlyRoute><MessagesPage /></HostedOnlyRoute> },
+      { path: "messages/:chatId", element: <HostedOnlyRoute><MessagesPage /></HostedOnlyRoute> },
       // Official product_notice in-app detail (官方号双模板 · 图文/长文).
       {
         path: "messages/:chatId/notices/:noticeId",
-        element: <MessagesPage />,
+        element: <HostedOnlyRoute><MessagesPage /></HostedOnlyRoute>,
       },
       {
         path: "toolbox",
@@ -205,7 +206,7 @@ export const router = createHashRouter([
         element: <Navigate to={APP_PATHS.toolbox.mine.skills} replace />,
       },
       // 产品公告 inbox 已迁 IM 官方号；旧书签 / 手册路径收向消息页。
-      { path: "more/notices", element: <RedirectToOfficialChat /> },
+      { path: "more/notices", element: <HostedOnlyRoute><RedirectToOfficialChat /></HostedOnlyRoute> },
       // Hidden dev route — not in the nav; reach it by typing #/preview. Replays
       // committed conformance vectors through the real dispatch to eyeball every AI
       // state offline (no backend / LLM). See preview/replay.ts.
@@ -264,7 +265,7 @@ export const router = createHashRouter([
             ),
           },
           { path: "account", element: <AccountSettings /> },
-          { path: "messages", element: <ImPrivacySettings /> },
+          { path: "messages", element: <HostedOnlyRoute><ImPrivacySettings /></HostedOnlyRoute> },
           { path: "usage", element: <UsageSettings /> },
           {
             path: "general",
@@ -299,10 +300,10 @@ export const router = createHashRouter([
             element: <Navigate to={APP_PATHS.more.about} replace />,
           },
           { path: "about", element: <AboutSettings /> },
-          { path: "subscription", element: <SubscriptionSettings /> },
+          { path: "subscription", element: <HostedOnlyRoute><SubscriptionSettings /></HostedOnlyRoute> },
           {
             path: "sponsor",
-            element: <Navigate to="/more/subscription" replace />,
+            element: <HostedOnlyRoute><Navigate to="/more/subscription" replace /></HostedOnlyRoute>,
           },
           { path: "legal/:docId", element: <LegalSettingsPage /> },
         ],

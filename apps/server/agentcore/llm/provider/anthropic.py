@@ -77,7 +77,15 @@ class AnthropicMessagesProvider:
         extra_headers: dict[str, str] | None = None,
         display_name: str | None = None,
         vendor_id: str = "",
+        provider_id: str | None = None,
     ) -> None:
+        from agentcore.config.local import is_local_mode
+        from agentcore.llm.magpie import MagpieError, require_local_egress
+
+        if is_local_mode() and (name != "user" or not provider_id):
+            raise MagpieError("policy_blocked", "原生协议需要明确选择自建服务商。")
+        require_local_egress(name=name, base_url=base_url, api_key=api_key, provider_id=provider_id)
+        self._provider_id = provider_id
         self._name = name
         shown = (display_name or "").strip()
         if shown:
@@ -115,6 +123,7 @@ class AnthropicMessagesProvider:
             extra_headers=self._extra_headers,
             display_name=self._display_name,
             vendor_id=self._vendor_id,
+            provider_id=self._provider_id,
         )
 
     def _ensure_client_open(self) -> None:

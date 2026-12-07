@@ -103,9 +103,25 @@ export function useConversationFileSourceState(
     (folder?.mode === "local" && !!folder.localRootId) ||
     !!localContainerRootId;
 
-  const [localFallback, setLocalFallback] = useState<LocalFallback>("idle");
+  const localScope = JSON.stringify([
+    conversationId,
+    folder?.id,
+    folder?.mode,
+    folder?.localRootId,
+    folder?.localSubpath,
+    localContainerRootId,
+    fsAvailable,
+  ]);
+  const [localResolution, setLocalResolution] = useState<{
+    scope: string;
+    value: LocalFallback;
+  }>({ scope: localScope, value: "idle" });
+  const localFallback =
+    localResolution.scope === localScope ? localResolution.value : "idle";
 
   useEffect(() => {
+    const setLocalFallback = (value: LocalFallback) =>
+      setLocalResolution({ scope: localScope, value });
     if (ws || !conversationId) {
       setLocalFallback("idle");
       return;
@@ -123,7 +139,7 @@ export function useConversationFileSourceState(
     return () => {
       cancelled = true;
     };
-  }, [ws, conversationId, fsAvailable, needsLocalFallback]);
+  }, [ws, conversationId, fsAvailable, needsLocalFallback, localScope]);
 
   return useMemo(() => {
     // 归属未知：工作区行没到、grouped 也没落定。此时 `folder` / `localContainerRootId`

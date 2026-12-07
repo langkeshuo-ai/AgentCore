@@ -1,7 +1,7 @@
 import { Markdown } from "@/components/chat/Markdown";
 import { Badge, Button } from "@/components/ui";
+import { useRunDetailOpener } from "@/hooks/useRunDetailOpener";
 import { useStreamAwareDisclosure } from "@/stores/disclosure";
-import { useSidePanelStore } from "@/stores/sidePanel";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { DebateWitnessExamView } from "../model";
 import { ModeratorIdentity } from "./ModeratorIdentity";
@@ -57,7 +57,7 @@ function WitnessBlock({
     liveDefault: true,
     settledDefault: true,
   });
-  const showRunDetail = useSidePanelStore((s) => s.showRunDetail);
+  const showRunDetail = useRunDetailOpener();
   const firstQ = wx.exchanges[0]?.question ?? "";
   const firstA = wx.exchanges[0]?.answer ?? "";
 

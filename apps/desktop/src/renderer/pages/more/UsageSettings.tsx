@@ -6,6 +6,7 @@ import {
 } from "@/components/settings";
 import { Badge, Button, Card, IconButton, PageHeader } from "@/components/ui";
 import { SimpleTooltip } from "@/components/ui/tooltip";
+import { useLocalDeployment } from "@/hooks/useLocalDeployment";
 import {
   formatCompact,
   formatCost,
@@ -364,6 +365,8 @@ function QuotaExtras({
 }
 
 function SeatChip({ plan }: { plan: Summary["seat"]["plan"] }) {
+  const local = useLocalDeployment();
+  if (local) return null;
   return (
     <Link to="/more/subscription" className="shrink-0" aria-label="当前席位">
       <Badge pill>{SUBSCRIPTION_PLANS[plan].name}</Badge>
@@ -379,7 +382,8 @@ function NearLimitHint({
   canUpgrade: boolean;
 }) {
   const window = daily ? "接近今日积分" : "接近本月积分";
-  if (canUpgrade) {
+  const local = useLocalDeployment();
+  if (canUpgrade && !local) {
     return (
       <p className="text-xs text-primary">
         {window}，用完可

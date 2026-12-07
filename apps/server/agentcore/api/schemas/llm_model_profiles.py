@@ -13,20 +13,22 @@ from pydantic import BaseModel, Field, model_validator
 class ModelProfileSlot(BaseModel):
     """One slot in a model combination (main / worker)."""
 
-    origin: Literal["byok", "platform"] = Field(
-        description="Credential origin: byok (user key) or platform (operator catalog)"
+    origin: Literal["byok", "platform", "magpie"] = Field(
+        description="Credential origin: byok, platform, or local Magpie gateway"
     )
     provider_id: str | None = Field(
         default=None,
         description="BYOK provider id when origin=byok; must be null for platform",
     )
-    model: str = Field(max_length=200)
+    model: str = Field(max_length=2048)
 
     @model_validator(mode="after")
     def _origin_provider_consistency(self) -> Self:
-        if self.origin == "platform":
-            if self.provider_id:
-                raise ValueError("platform 指针不能带 provider_id")
+        if self.origin in ("platform", "magpie"):
+            if (self.origin == "magpie" and self.provider_id is not None) or (
+                self.origin == "platform" and self.provider_id
+            ):
+                raise ValueError(f"{self.origin} 指针不能带 provider_id")
             return self
         if not (self.provider_id or "").strip():
             raise ValueError("byok 指针必须指定 provider_id")

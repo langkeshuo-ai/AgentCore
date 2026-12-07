@@ -1,7 +1,8 @@
 import { useConversations } from "@/hooks/useConversations";
+import { isSidebarConversation } from "@/lib/sidebarRailVisibility";
 import type { Conversation } from "@/stores/conversation";
 import { useMemo } from "react";
-import { ConversationItem } from "./ConversationItem";
+import { ConversationTree } from "./ConversationTree";
 
 function byRecency(a: Conversation, b: Conversation): number {
   return (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0);
@@ -21,7 +22,7 @@ export function PinnedConversations({
   const conversations = useConversations();
 
   const pinned = useMemo(
-    () => conversations.filter((c) => c.pinned).sort(byRecency),
+    () => conversations.filter((c) => isSidebarConversation(c) && c.pinned).sort(byRecency),
     [conversations],
   );
 
@@ -29,13 +30,7 @@ export function PinnedConversations({
 
   return (
     <div className="space-y-0.5 px-2 pt-2 pb-1">
-      {pinned.map((conv) => (
-        <ConversationItem
-          key={conv.id}
-          conversation={conv}
-          onActivate={onActivate}
-        />
-      ))}
+      <ConversationTree conversations={pinned} onActivate={onActivate} />
     </div>
   );
 }

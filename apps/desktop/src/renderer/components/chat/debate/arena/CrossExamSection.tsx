@@ -1,8 +1,8 @@
 import { Markdown } from "@/components/chat/Markdown";
 import { Badge, Button } from "@/components/ui";
 import type { BadgeTone } from "@/components/ui/badge";
+import { useRunDetailOpener } from "@/hooks/useRunDetailOpener";
 import { useStreamAwareDisclosure } from "@/stores/disclosure";
-import { useSidePanelStore } from "@/stores/sidePanel";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type {
   DebateCrossExamExchangeView,
@@ -127,7 +127,7 @@ function CrossExamSideBlock({
   messageId: string;
   sceneKey: string;
 }) {
-  const showRunDetail = useSidePanelStore((s) => s.showRunDetail);
+  const showRunDetail = useRunDetailOpener();
   const run = cx.answerRun;
   const streaming = run?.status === "running";
   const answerFailed = run?.status === "failed";

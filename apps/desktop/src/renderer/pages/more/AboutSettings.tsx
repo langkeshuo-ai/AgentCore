@@ -6,6 +6,7 @@ import {
   SettingsStack,
 } from "@/components/settings";
 import { Button, Card, PageHeader } from "@/components/ui";
+import { useLocalDeployment } from "@/hooks/useLocalDeployment";
 import {
   checkAndroidUpdate,
   openAndroidDownload,
@@ -323,6 +324,7 @@ function VersionSection() {
  * 购买入口与兑换码在「订阅」子页。
  */
 export function AboutSettings() {
+  const local = useLocalDeployment();
   const navigate = useNavigate();
   const { isNarrow } = useNarrowLayoutState();
 
@@ -355,14 +357,17 @@ export function AboutSettings() {
           contentClassName="space-y-3"
         >
           <p className="text-sm text-muted-foreground">
-            讨论请去{" "}
-            <Link
-              to="/messages"
-              className="text-foreground underline-offset-2 hover:underline"
-            >
-              消息页内测群
-            </Link>
-            ；意见与投诉请走官网{" "}
+            {!local && <>
+              讨论请去{" "}
+              <Link
+                to="/messages"
+                className="text-foreground underline-offset-2 hover:underline"
+              >
+                消息页内测群
+              </Link>
+              ；
+            </>}
+            意见与投诉请走官网{" "}
             <a
               href="https://fashitianxia.xyz"
               target="_blank"

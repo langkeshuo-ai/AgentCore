@@ -1,9 +1,11 @@
-import { Markdown } from "@/components/chat/Markdown";
-import { RunDetailScroll } from "@/components/chat/detail/RunDetailScroll";
 import { TurnTracePanel } from "@/components/chat/detail/TurnTracePanel";
 import { FileTypeIcon } from "@/components/files/FileTypeIcon";
 import { closeOsFloatWindowsForTabs } from "@/components/layout/DesktopFloatWindowBridge";
-import { FileTabSurface } from "@/components/layout/FileTabSurface";
+import {
+  SideChatDock,
+  SideChatMenuItems,
+} from "@/components/layout/SideChatDock";
+import { SidePanelSurfaceBody } from "@/components/layout/SidePanelSurfaceBody";
 import {
   TerminalPanelBody,
   useTerminalRegion,
@@ -23,8 +25,6 @@ import {
 import { SimpleTooltip } from "@/components/ui/tooltip";
 import { useBrowserRegion } from "@/components/workspace/BrowserLivePanel";
 import { BrowserPanel } from "@/components/workspace/BrowserPanel";
-import { ConversationChangesPanel } from "@/components/workspace/ConversationChangesPanel";
-import { WorkspaceMode } from "@/components/workspace/WorkspacePanel";
 import {
   shouldBounceChangesTabToWorkspace,
   shouldPinChangesTab,
@@ -32,10 +32,8 @@ import {
 import { useNarrowLayoutState } from "@/lib/narrowLayout";
 import { notifyError } from "@/lib/toast";
 import { resolveConversationLocalTarget } from "@/services/sidecarRouting";
-import {
-  useActiveMessageContent,
-  useConversationStore,
-} from "@/stores/conversation";
+import { useAuthStore } from "@/stores/auth";
+import { useConversationStore } from "@/stores/conversation";
 import {
   type ExecutionRuntime,
   projectRuntime,
@@ -95,6 +93,7 @@ function isDetailTabLive(
     tab.kind === "terminal" ||
     tab.kind === "file" ||
     tab.kind === "browser" ||
+    tab.kind === "side-chat" ||
     tab.kind === "turn-trace"
   ) {
     return true;
@@ -154,6 +153,9 @@ export function SidePanel() {
   const currentConversationId = useConversationStore(
     (s) => s.currentConversationId,
   );
+  const sideChatAccountId = useAuthStore((state) =>
+    state.status === "authenticated" ? (state.user?.id ?? null) : null,
+  );
   const prevConversationIdRef = useRef<string | null | undefined>(undefined);
   const spawnSession = useUserTerminalStore((s) => s.spawnSession);
 
@@ -175,8 +177,15 @@ export function SidePanel() {
   const visibleTabs = useMemo(() => {
     const live = new Set(liveTabKey ? liveTabKey.split("\u0001") : []);
     // Move'd tabs leave the dock strip entirely (XOR dock/float).
-    return tabs.filter((t) => live.has(t.id) && !floatingIds.has(t.id));
-  }, [tabs, liveTabKey, floatingIds]);
+    return tabs.filter(
+      (t) =>
+        live.has(t.id) &&
+        !floatingIds.has(t.id) &&
+        (t.kind !== "side-chat" ||
+          (t.accountId === sideChatAccountId &&
+            t.ownerConversationId === currentConversationId)),
+    );
+  }, [tabs, liveTabKey, floatingIds, sideChatAccountId, currentConversationId]);
   const visibleTabIds = useMemo(
     () => visibleTabs.map((t) => t.id),
     [visibleTabs],
@@ -209,6 +218,7 @@ export function SidePanel() {
       prevConversationId !== undefined &&
       prevConversationId !== currentConversationId;
     if (!switched) return;
+    useSidePanelStore.setState({ workspaceConversationId: undefined });
     closeChanges();
     const stillActive = useSidePanelStore.getState().activeTabId;
     if (
@@ -224,6 +234,23 @@ export function SidePanel() {
     closeChanges,
     clearFloats,
     closeConversationScopedTabs,
+    setActiveTab,
+  ]);
+
+  useEffect(() => {
+    const active = tabs.find((tab) => tab.id === activeTabId);
+    if (
+      active?.kind === "side-chat" &&
+      (active.accountId !== sideChatAccountId ||
+        active.ownerConversationId !== currentConversationId)
+    ) {
+      setActiveTab(WORKSPACE_TAB_ID);
+    }
+  }, [
+    activeTabId,
+    tabs,
+    sideChatAccountId,
+    currentConversationId,
     setActiveTab,
   ]);
 
@@ -268,18 +295,6 @@ export function SidePanel() {
       { activate: false, reveal: false },
     );
   }, [browser.show, currentConversationId]);
-
-  // Content / simple-turn tabs read message text via narrow slices so a streaming
-  // turn (a new `messages` array every tick) never re-renders this dock (收窄订阅).
-  const contentMessageId =
-    activeTab?.kind === "content" ? activeTab.contentMessageId : null;
-  const contentTabText = useActiveMessageContent(contentMessageId);
-  const simplePromptId =
-    activeTab?.kind === "simple-turn" ? activeTab.promptMessageId : null;
-  const simpleAnswerId =
-    activeTab?.kind === "simple-turn" ? activeTab.answerMessageId : null;
-  const simplePromptText = useActiveMessageContent(simplePromptId);
-  const simpleAnswerText = useActiveMessageContent(simpleAnswerId);
 
   // Pay for the workspace / changes bodies' first fetch only once shown; keep
   // mounted afterwards so switching back is instant and state survives.
@@ -482,6 +497,12 @@ export function SidePanel() {
             </IconButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
+            {sideChatAccountId && currentConversationId && (
+              <SideChatMenuItems
+                accountId={sideChatAccountId}
+                ownerId={currentConversationId}
+              />
+            )}
             <DropdownMenuItem onSelect={() => openFileTab()}>
               <FileText size={14} />
               文件
@@ -508,16 +529,23 @@ export function SidePanel() {
       </div>
 
       <div className="relative min-h-0 flex-1">
+        {sideChatAccountId && currentConversationId && (
+          <SideChatDock
+            key={`${sideChatAccountId}:${currentConversationId}`}
+            accountId={sideChatAccountId}
+            ownerId={currentConversationId}
+          />
+        )}
         {wsMounted && workspaceInDock && (
           <div
             className={`absolute inset-0 ${workspaceActive ? "" : "hidden"}`}
           >
-            <WorkspaceMode />
+            <SidePanelSurfaceBody tabId={WORKSPACE_TAB_ID} />
           </div>
         )}
         {changesMounted && changesInDock && (
           <div className={`absolute inset-0 ${changesActive ? "" : "hidden"}`}>
-            <ConversationChangesPanel />
+            <SidePanelSurfaceBody tabId={CHANGES_TAB_ID} />
           </div>
         )}
         {terminalTabs.map((tab) => (
@@ -537,14 +565,7 @@ export function SidePanel() {
               activeTabId === tab.id ? "" : "hidden"
             }`}
           >
-            <FileTabSurface
-              path={tab.path}
-              name={tab.name}
-              workspaceId={tab.workspaceId}
-              channel={tab.channel}
-              tabId={tab.id}
-              onClose={() => closeTab(tab.id)}
-            />
+            <SidePanelSurfaceBody tabId={tab.id} />
           </div>
         ))}
         {browserTabs.map((tab) => {
@@ -566,11 +587,7 @@ export function SidePanel() {
           if (activeTabId !== tab.id) return null;
           return (
             <div key={tab.id} className="absolute inset-0">
-              <RunDetailScroll
-                key={`${tab.id}:${tab.runId}`}
-                messageId={tab.messageId}
-                runId={tab.runId}
-              />
+              <SidePanelSurfaceBody tabId={tab.id} />
             </div>
           );
         })}
@@ -580,31 +597,9 @@ export function SidePanel() {
             messageId={activeTab.messageId}
           />
         )}
-        {activeTab?.kind === "content" && (
-          <div className="absolute inset-0 overflow-y-auto p-4">
-            <Markdown content={contentTabText} />
-          </div>
-        )}
-        {activeTab?.kind === "simple-turn" && (
-          <div className="absolute inset-0 overflow-y-auto p-4">
-            <section className="space-y-2">
-              <h3 className="text-xs font-medium text-muted-foreground">
-                提问
-              </h3>
-              <Markdown content={simplePromptText || "（无提问）"} />
-            </section>
-            <section className="mt-6 space-y-2 border-t border-border pt-6">
-              <h3 className="text-xs font-medium text-muted-foreground">
-                回答
-              </h3>
-              <Markdown
-                content={
-                  simpleAnswerText ||
-                  (simpleAnswerId ? "（生成中…）" : "（无回答）")
-                }
-              />
-            </section>
-          </div>
+        {(activeTab?.kind === "content" ||
+          activeTab?.kind === "simple-turn") && (
+          <SidePanelSurfaceBody tabId={activeTab.id} />
         )}
       </div>
       <ConfirmDialog
@@ -635,7 +630,7 @@ function detailTabIcon(tab: DetailTab): ReactNode {
       <Sparkles size={14} className="shrink-0" />
     );
   }
-  if (tab.kind === "simple-turn") {
+  if (tab.kind === "simple-turn" || tab.kind === "side-chat") {
     return <MessageSquare size={14} className="shrink-0" />;
   }
   if (tab.kind === "terminal") {

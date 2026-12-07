@@ -4,7 +4,7 @@
  */
 import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { MorePage } from "../MorePage";
 
 function renderNav() {
@@ -17,9 +17,17 @@ function renderNav() {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
 });
 
 describe("MorePage 导航分组", () => {
+  it("hides subscription and message privacy immediately in local builds", () => {
+    vi.stubGlobal("__LOCAL_RUNTIME__", true);
+    renderNav();
+    expect(screen.queryByRole("link", { name: "订阅" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "消息隐私" })).toBeNull();
+    expect(screen.getByRole("link", { name: "服务商" })).toBeTruthy();
+  });
   it("groups wide settings under three headings and leaves 能力 to the toolbox", () => {
     const { container } = renderNav();
     const groups = Array.from(container.querySelectorAll("nav h2")).map(

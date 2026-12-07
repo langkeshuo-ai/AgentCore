@@ -426,6 +426,10 @@ def inference_envelope_error(
     if envelope is None:
         return None
     context = envelope.context or {}
+    if envelope.code.startswith("MAGPIE_"):
+        from agentcore.llm.magpie import MagpieError
+
+        return MagpieError(envelope.code.removeprefix("MAGPIE_").lower(), envelope.message)
     # Prefer the vendor status / body the cloud leaf recorded: ours is only the
     # relay's number (same reason its ``message`` names the vendor's real status).
     upstream_status = context.get("upstream_status")

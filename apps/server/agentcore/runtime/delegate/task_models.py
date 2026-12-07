@@ -35,7 +35,7 @@ TASK_MODEL_SCHEMA_PROPS: dict[str, dict[str, object]] = {
     "model": {
         "type": "string",
         "description": (
-            "本节点模型：目录身份 @platform/{id} 或 @byok/{provider_id}/{id}，"
+            "本节点模型：目录身份 @magpie/{id}、@byok/{provider_id}/{id} 或云端 @platform/{id}，"
             "或可读提及。空=跟组合 Worker 槽。"
         ),
     },

@@ -293,6 +293,8 @@ class DebateTool:
             config,
             user_id=user_id,
             turn_model=turn_model,
+            turn_origin=self._profile_set.main_origin or "",
+            turn_provider_id=self._profile_set.main_provider_id or "",
             session=None,
             catalog=catalog,
             cross_model=cross_model,

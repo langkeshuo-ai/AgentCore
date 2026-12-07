@@ -13,6 +13,7 @@ import type { components } from "@agentcore/contract-rest-types";
 import { net, app, session } from "electron";
 import type { AuthRefreshResult } from "../shared/outbox-contract";
 import { logDesktop } from "./log-service";
+import { LOCAL_API_BASE } from "./local-runtime/constants";
 
 type TokenResponse = components["schemas"]["TokenResponse"];
 
@@ -200,6 +201,23 @@ async function writeAuthCookies(tokens: {
   await dropOtherRefreshCookies(refreshPath);
   rememberAccess(tokens.access_token);
   await flushAuthCookieStore();
+}
+
+/** Main-only first-install login; never an IPC route or a restart fallback. */
+export async function authenticateLocalInstall(credentials: { username: string; password: string }): Promise<void> {
+  if (apiBase() !== LOCAL_API_BASE) throw new Error("Local login requires the fixed local API build");
+  const response = await net.fetch(apiUrl("/v1/auth/token"), {
+    method: "POST", credentials: "omit", redirect: "error",
+    headers: { "Content-Type": "application/json", "X-Client-Platform": "desktop" },
+    body: JSON.stringify({ ...credentials, persist_session: true }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) throw new Error(`Local account login refused (${response.status}); password was not reset`);
+  const tokens = await response.json() as TokenResponse;
+  if (typeof tokens.access_token !== "string" || typeof tokens.refresh_token !== "string") {
+    throw new Error("Local account login returned no usable session");
+  }
+  await writeAuthCookies({ ...tokens, refresh_expires_in: tokens.refresh_expires_in ?? undefined });
 }
 
 /** Best-effort cookie sqlite flush. Failures must not look like session death. */

@@ -119,6 +119,9 @@ class TurnProfiles:
     reasoning_effort: str | None = None
     # Shorter context ceiling from the assembly. None = each role's catalog window.
     context_budget: int | None = None
+    # Exact main identity for orchestration; never infer a payer from a model id.
+    main_origin: str | None = None
+    main_provider_id: str | None = None
 
     def model_for(self, profile_name: str) -> str:
         return self.model_overrides.get(profile_name, self.model)
@@ -133,6 +136,10 @@ class TurnProfiles:
             and self.agent_provider_id
             and self.agent_provider_id != turn_provider_id
         ):
+            from agentcore.config.local import is_local_mode
+
+            if is_local_mode() and self.agent_provider_id != "@magpie":
+                return f"@byok/{self.agent_provider_id}/{model}"
             return f"{self.agent_provider_id}/{model}"
         return model
 

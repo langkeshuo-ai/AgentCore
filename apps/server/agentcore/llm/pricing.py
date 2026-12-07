@@ -52,7 +52,7 @@ logger = get_logger(__name__)
 
 # Call-level credential origin for pricing (replaces deployment ``billing_mode``).
 # user = BYOK; platform = operator main key; vendor = doubao/kimi/zhipu extras.
-CredentialSource = Literal["user", "platform", "vendor"]
+CredentialSource = Literal["user", "platform", "vendor", "magpie"]
 PricingSource = Literal["curated", "estimated", "unpriced"]
 # ISO-4217 code carried next to every amount. Not an enum on the wire (schemas
 # keep ``str``) so a future table can add one without a lockstep client release.
@@ -311,7 +311,7 @@ def sell_multiplier_for(
     GLM-5.3 / GLM-5.3-Flash / Kimi K3 are 2; Claude 0.3; GPT-6 0.18;
     every other curated id defaults to 1.
     """
-    if credential_source == "user":
+    if credential_source in ("user", "magpie"):
         return Decimal("1")
     if _flash_meter_id(model):
         return _FLASH_SELL_MULTIPLIER
@@ -454,20 +454,26 @@ def resolve_credential_source(
         return "user"
     if provider_name == "platform":
         return "platform"
+    if provider_name == "magpie":
+        return "magpie"
+    ambient = None
+    try:
+        from agentcore.core.log_context import get_log_value
+
+        ambient = get_log_value("credential_source")
+    except Exception:  # noqa: BLE001 — pricing must never depend on log plumbing
+        pass
+    # Magpie IDs are opaque: a vendor-looking prefix is not a paying source.
+    if ambient == "magpie":
+        return "magpie"
     if model and "/" in model:
         prefix, _, _rest = model.partition("/")
         if prefix in _VENDOR_PREFIXES:
             return "vendor"
     if billing_mode is not None:
         return "user" if billing_mode == "byok" else "platform"
-    try:
-        from agentcore.core.log_context import get_log_value
-
-        ambient = get_log_value("credential_source")
-        if ambient in ("user", "platform", "vendor"):
-            return ambient  # type: ignore[return-value]
-    except Exception:  # noqa: BLE001 — pricing must never depend on log plumbing
-        pass
+    if ambient in ("user", "platform", "vendor"):
+        return ambient  # type: ignore[return-value]
     return "platform"
 
 
@@ -489,6 +495,9 @@ def resolve_price_card(
     An ``unpriced`` result still names CNY so callers never have to invent a
     currency for a zero.
     """
+    if credential_source == "magpie":
+        # The gateway owns pricing/routing. A familiar ID is not its actual bill.
+        return ResolvedCard(None, "unpriced", CURRENCY_CNY)
     if _flash_meter_id(model):
         when = at if at is not None else _now_utc()
         official = _flash_official_cny_card(when)

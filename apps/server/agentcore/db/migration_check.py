@@ -271,3 +271,22 @@ async def check_migrations() -> None:
         return
 
     logger.debug("db.migrations_ok", heads=sorted(heads))
+
+
+async def upgrade_local_schema() -> None:
+    """Explicit desktop-owned upgrade; unlike the hosted notice, fail closed."""
+    try:
+        heads = _script_heads()
+        if len(heads) != 1:
+            raise SchemaUpgradeError("Local runtime requires one migration head")
+        await asyncio.to_thread(_upgrade_to_head)
+        async with engine.connect() as conn:
+            current = await conn.run_sync(_db_heads)
+            missing_tables, missing_columns = await conn.run_sync(_schema_gaps)
+        if current != heads or missing_tables or missing_columns:
+            raise SchemaUpgradeError("Local database schema does not match this application")
+    except SchemaUpgradeError:
+        raise
+    except Exception:
+        # Database connection exceptions may include credentials. Do not echo them.
+        raise SchemaUpgradeError("Local database upgrade failed; data was preserved") from None

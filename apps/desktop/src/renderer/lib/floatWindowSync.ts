@@ -31,6 +31,8 @@ export type FloatProjectionSnapshot = {
   tabId: string;
   tabs: DetailTab[];
   changesFocusMessageId: string | null;
+  workspaceConversationId?: string | null;
+  changesConversationId?: string | null;
   messages: Message[];
   executions: Record<string, ExecutionRuntime>;
   interactions: InteractionEntry[];
@@ -97,6 +99,8 @@ export function buildFloatProjectionSnapshot(
     tabId,
     tabs: [...side.tabs],
     changesFocusMessageId: side.changesFocusMessageId,
+    workspaceConversationId: side.workspaceConversationId,
+    changesConversationId: side.changesConversationId,
     messages: runtime.messages,
     executions,
     interactions: useInteractionStore
@@ -137,6 +141,8 @@ export function applyFloatProjectionSnapshot(
     return {
       tabs: [...byId.values()],
       changesFocusMessageId: snapshot.changesFocusMessageId,
+      workspaceConversationId: snapshot.workspaceConversationId,
+      changesConversationId: snapshot.changesConversationId,
     };
   });
 

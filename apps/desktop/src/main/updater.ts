@@ -413,12 +413,12 @@ function startSchedule(): void {
 /**
  * 初始化自动更新。**始终**注册 IPC 句柄；仅打包态接入检查调度与安装包下载。
  */
-export function initUpdater(window: BrowserWindow): void {
+export function initUpdater(window: BrowserWindow, enabled = true): void {
   mainWindow = window;
 
   ipcMain.handle(UPDATER_CHANNELS.getStatus, () => status);
 
-  if (!app.isPackaged) {
+  if (!enabled || !app.isPackaged) {
     autoInstallCapable = false;
     status = { phase: "unsupported", autoInstallCapable: false };
     ipcMain.handle(UPDATER_CHANNELS.configure, () => {});

@@ -292,6 +292,30 @@ function seedOriginalUserBubble(
 }
 
 describe("streamConversationViaSidecar", () => {
+  it("uses the accepted message and trace through the ordinary sidecar RPC and outbox", async () => {
+    seedOriginalUserBubble("c1", "accepted-user", "forwarded source");
+    startTurnMock.mockResolvedValue({
+      ...turnResult(),
+      messageId: "accepted-assistant",
+    });
+    await streamConversationViaSidecar({
+      conversationId: "c1",
+      rootId: "r1",
+      content: "forwarded source",
+      history: [],
+      optimisticUserId: "accepted-user",
+      messageId: "accepted-assistant",
+      traceId: "a".repeat(32),
+    });
+    expect(startTurnMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: "c1",
+        userMessageId: "accepted-user",
+        messageId: "accepted-assistant",
+        traceId: "a".repeat(32),
+      }),
+    );
+  });
   it("mints inference with conversationId on startTurn", async () => {
     seedOriginalUserBubble("c1", "u-opt", "你好");
     startTurnMock.mockResolvedValue(turnResult());
@@ -773,6 +797,67 @@ describe("streamConversationViaSidecar", () => {
     expect(startTurnMock).toHaveBeenCalledWith(
       expect.objectContaining({ userId: "local" }),
     );
+  });
+
+  it("pins a side chat's own mode and capability while its accepted RPC is in flight", async () => {
+    getConversationsMock.mockReturnValue([
+      { id: "main", delegateMode: true, assemblyId: "asm-main" } as never,
+      {
+        id: "c1",
+        sideChatOwnerId: "main",
+        delegateMode: false,
+        assemblyId: "asm-side",
+      } as never,
+    ]);
+    const main = testAssemblyProfile("asm-main");
+    const side = {
+      ...testAssemblyProfile("asm-side"),
+      disabled_tools: ["web"],
+      is_default: false,
+    };
+    queryClient.setQueryData(llmModelProfileKeys.list, {
+      data: [main, side],
+      default_assembly_id: main.id,
+    });
+    seedOriginalUserBubble("c1", "u-opt", "你好");
+    useConversationStore.setState({ currentConversationId: "main" });
+    let accept!: () => void;
+    const accepted = new Promise<void>((done) => {
+      accept = done;
+    });
+    let finish!: (result: SidecarTurnResult) => void;
+    startTurnMock.mockImplementationOnce(() => {
+      accept();
+      return new Promise((done) => {
+        finish = done;
+      });
+    });
+    const sending = streamConversationViaSidecar({
+      conversationId: "c1",
+      rootId: "r1",
+      content: "你好",
+      optimisticUserId: "u-opt",
+      history: [],
+    });
+    await accepted;
+    getConversationsMock.mockReturnValue([
+      {
+        id: "c1",
+        sideChatOwnerId: "main",
+        delegateMode: true,
+        assemblyId: "asm-main",
+      } as never,
+    ]);
+    const request = startTurnMock.mock.calls[0][0];
+    expect(request.session).toMatchObject({
+      delegateMode: false,
+      capability: { assemblyId: "asm-side", disabledTools: ["web"] },
+    });
+    expect(request.conversationId).toBe("c1");
+    finish(turnResult());
+    await sending;
+    expect(request.session.delegateMode).toBe(false);
+    expect(useConversationStore.getState().currentConversationId).toBe("main");
   });
 
   it("forwards conversation delegateMode on startTurn", async () => {

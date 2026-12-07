@@ -24,7 +24,7 @@ INFERENCE_ROLE_HEADER = "X-AgentCore-Role"
 INFERENCE_PERSONA_HEADER = "X-AgentCore-Persona"
 INFERENCE_CALL_HEADER = "X-AgentCore-Call"
 
-CredentialOrigin = Literal["user", "platform"]
+CredentialOrigin = Literal["user", "platform", "magpie"]
 
 # Operator aliases for logs / cost_calls. Rejects key-shaped values (sk-… / last-4).
 _ALIAS_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")

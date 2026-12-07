@@ -31,6 +31,12 @@ export interface Conversation {
   messageCount: number;
   lastMessagePreview: string | null;
   folderId?: string | null;
+  /** Durable organization edge; unrelated to run/execution lineage. */
+  parentConversationId?: string | null;
+  /** Durable side-chat origin, independent of its optional organization parent. */
+  sideChatOwnerId?: string | null;
+  /** Same persisted side chat, explicitly exposed in the left conversation index. */
+  sideChatSaved?: boolean;
   localContainerRootId?: string | null;
   /**
    * Optimistic: folder bound via delivery/ask bind card (列表 API 暂无此字段).

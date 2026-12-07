@@ -4,15 +4,15 @@ import { RunDetailScroll } from "@/components/chat/detail/RunDetailScroll";
 import { FileTabSurface } from "@/components/layout/FileTabSurface";
 import { ConversationChangesPanel } from "@/components/workspace/ConversationChangesPanel";
 import { WorkspaceMode } from "@/components/workspace/WorkspacePanel";
-import {
-  useActiveMessageContent,
-  useConversationStore,
-} from "@/stores/conversation";
+import { useChatPaneId } from "@/lib/chatPane";
+import { ChatPaneProvider } from "@/lib/chatPaneContext";
+import { useActiveMessageContent } from "@/stores/conversation";
 import { usePendingApprovals } from "@/stores/interactions";
 import {
   CHANGES_TAB_ID,
   type DetailTab,
   WORKSPACE_TAB_ID,
+  sidePanelConversationId,
   useSidePanelStore,
 } from "@/stores/sidePanel";
 import type { ReactNode } from "react";
@@ -29,6 +29,21 @@ export function SidePanelSurfaceBody({
   tabId: string;
   showApprovals?: boolean;
 }) {
+  const fallback = useChatPaneId();
+  const conversationId = useSidePanelStore((s) =>
+    sidePanelConversationId(s, tabId, fallback),
+  );
+  return (
+    <ChatPaneProvider id={conversationId}>
+      <ScopedSurfaceBody tabId={tabId} showApprovals={showApprovals} />
+    </ChatPaneProvider>
+  );
+}
+
+function ScopedSurfaceBody({
+  tabId,
+  showApprovals,
+}: { tabId: string; showApprovals: boolean }) {
   const tabs = useSidePanelStore((s) => s.tabs);
   const closeTab = useSidePanelStore((s) => s.closeTab);
 
@@ -56,7 +71,7 @@ export function SidePanelSurfaceBody({
   } else if (tab?.kind === "run") {
     body = (
       <RunDetailScroll
-        key={`${tab.id}:${tab.runId}`}
+        key={`${tab.id}:${tab.conversationId ?? ""}:${tab.runId}`}
         messageId={tab.messageId}
         runId={tab.runId}
       />
@@ -109,7 +124,7 @@ export function SidePanelSurfaceBody({
 }
 
 function FloatApprovalStrip() {
-  const conversationId = useConversationStore((s) => s.currentConversationId);
+  const conversationId = useChatPaneId();
   const pending = usePendingApprovals(conversationId);
   if (pending.length === 0) return null;
   return (

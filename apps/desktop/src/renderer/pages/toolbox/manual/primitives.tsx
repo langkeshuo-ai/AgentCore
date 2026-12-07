@@ -1,4 +1,6 @@
 import { Button, SurfaceRowButton } from "@/components/ui";
+import { useLocalDeployment } from "@/hooks/useLocalDeployment";
+import { isHostedOnlyPath } from "@/lib/deployment";
 import {
   AlertTriangle,
   Check,
@@ -14,6 +16,8 @@ import { resolveCanonicalSectionId, resolveSectionHref } from "./sectionIds";
 
 export function GoLink({ to, children }: { to: string; children: ReactNode }) {
   const navigate = useNavigate();
+  const local = useLocalDeployment();
+  if (local && isHostedOnlyPath(to)) return <>{children}</>;
   return (
     <Button
       variant="ghost"
@@ -325,22 +329,28 @@ export function SettingsRows({
   rows: { label: string; desc: string; to: string }[];
 }) {
   const navigate = useNavigate();
+  const local = useLocalDeployment();
   return (
     <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-      {rows.map((r) => (
-        <SurfaceRowButton
-          key={r.to}
-          variant="settings"
-          onClick={() => navigate(r.to)}
-          className="h-auto w-full justify-start gap-3 rounded-none p-3 hover:bg-accent/50"
-        >
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium text-foreground">{r.label}</p>
-            <p className="text-xs text-muted-foreground">{r.desc}</p>
-          </div>
-          <ChevronRight size={16} className="shrink-0 text-muted-foreground" />
-        </SurfaceRowButton>
-      ))}
+      {rows
+        .filter((r) => !local || !isHostedOnlyPath(r.to))
+        .map((r) => (
+          <SurfaceRowButton
+            key={r.to}
+            variant="settings"
+            onClick={() => navigate(r.to)}
+            className="h-auto w-full justify-start gap-3 rounded-none p-3 hover:bg-accent/50"
+          >
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium text-foreground">{r.label}</p>
+              <p className="text-xs text-muted-foreground">{r.desc}</p>
+            </div>
+            <ChevronRight
+              size={16}
+              className="shrink-0 text-muted-foreground"
+            />
+          </SurfaceRowButton>
+        ))}
     </div>
   );
 }

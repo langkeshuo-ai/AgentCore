@@ -21,6 +21,7 @@ import {
 import { Check, Copy, Pencil, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { ContextCutAction } from "./ContextCutAction";
+import { DeliveryMessageAction } from "./DeliveryMessageAction";
 import { MessageTime } from "./MessageActions";
 import { SyncStatusHint } from "./SyncStatusHint";
 import {
@@ -233,6 +234,9 @@ export function UserMessage({ message }: MessageBubbleProps) {
               </IconButton>
             </SimpleTooltip>
             <ContextCutAction message={message} />
+            <DeliveryMessageAction
+              messageId={message.serverMessageId ?? message.id}
+            />
             <SimpleTooltip label="编辑">
               <IconButton size="sm" aria-label="编辑" onClick={startEdit}>
                 <Pencil size={14} />

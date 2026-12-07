@@ -100,7 +100,7 @@ type Status = {
   message?: string;
 };
 
-async function loadUpdater() {
+async function loadUpdater(enabled = true) {
   const { initUpdater } = await import("../updater");
   const { ipcMain } = await import("electron");
   const { UPDATER_CHANNELS } = await import("@shared/updater-contract");
@@ -118,17 +118,17 @@ async function loadUpdater() {
     },
   };
 
-  initUpdater(window as never);
+  initUpdater(window as never, enabled);
 
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
   for (const [ch, fn] of vi.mocked(ipcMain.handle).mock.calls) {
     handlers.set(ch as string, fn as (...args: unknown[]) => unknown);
   }
-  const invoke = (channel: string): unknown => {
+  const invoke = (channel: string, ...args: unknown[]): unknown => {
     const handler = handlers.get(channel);
     if (!handler)
       throw new Error(`updater IPC channel not registered: ${channel}`);
-    return handler();
+    return handler(...args);
   };
   const lastStatus = (): Status => {
     const status = sent.at(-1);
@@ -140,6 +140,7 @@ async function loadUpdater() {
     sent,
     lastStatus,
     channels: UPDATER_CHANNELS,
+    configure: () => invoke(UPDATER_CHANNELS.configure, undefined, "http://127.0.0.1:18474"),
     getStatus: () => invoke(UPDATER_CHANNELS.getStatus) as Status,
     check: () => invoke(UPDATER_CHANNELS.check) as Promise<void>,
     download: () => invoke(UPDATER_CHANNELS.download) as Promise<void>,
@@ -187,6 +188,28 @@ describe("updater installer download (GitHub → Downloads)", () => {
   afterEach(() => {
     Object.defineProperty(process, "platform", { value: originalPlatform });
     vi.resetModules();
+  });
+
+  it("keeps every updater IPC inert when a packaged local build disables updates", async () => {
+    const { autoUpdater } = await import("electron-updater");
+    const { net, powerMonitor } = await import("electron");
+    vi.mocked(autoUpdater.checkForUpdates).mockClear();
+    vi.mocked(net.fetch).mockClear();
+    vi.mocked(powerMonitor.on).mockClear();
+    const u = await loadUpdater(false);
+    expect(u.getStatus()).toEqual({ phase: "unsupported", autoInstallCapable: false });
+    await u.configure();
+    await u.check();
+    await u.download();
+    await u.openInstaller();
+    expect(h.listeners.size).toBe(0);
+    expect(h.probeCalls).toBe(0);
+    expect(powerMonitor.on).not.toHaveBeenCalled();
+    expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled();
+    expect(net.fetch).not.toHaveBeenCalled();
+    expect(h.fetchLatestDesktopJson).not.toHaveBeenCalled();
+    expect(h.downloadHttpToFile).not.toHaveBeenCalled();
+    expect(h.openPath).not.toHaveBeenCalled();
   });
 
   it("unsigned mac still downloads the installer and does not call downloadUpdate", async () => {

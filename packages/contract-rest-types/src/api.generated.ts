@@ -1519,6 +1519,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations/deliveries/pending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pending Deliveries */
+        get: operations["pending_deliveries_v1_conversations_deliveries_pending_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/conversations/grouped": {
         parameters: {
             query?: never;
@@ -2881,6 +2898,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations/{conversation_id}/save-to-sidebar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save Side Chat To Sidebar */
+        post: operations["save_side_chat_to_sidebar_v1_conversations__conversation_id__save_to_sidebar_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/conversations/{conversation_id}/shares": {
         parameters: {
             query?: never;
@@ -3520,6 +3554,74 @@ export interface paths {
          * @description Move/rename a file or directory within the conversation's scratch workspace.
          */
         post: operations["move_workspace_file_v1_conversations__conversation_id__workspace_move_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{source_id}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept */
+        post: operations["accept_v1_conversations__source_id__deliveries_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{source_id}/deliveries/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview */
+        post: operations["preview_v1_conversations__source_id__deliveries_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{source_id}/deliveries/{request_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Receipt */
+        get: operations["receipt_v1_conversations__source_id__deliveries__request_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{source_id}/deliveries/{request_id}/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Claim */
+        post: operations["claim_v1_conversations__source_id__deliveries__request_id__claim_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5418,6 +5520,26 @@ export interface paths {
          * @description Probe one provider's endpoint and persist 'active' / 'error' + supports_tools.
          */
         post: operations["test_llm_provider_v1_users_me_llm_providers__provider_id__test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/users/me/magpie": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Magpie Status
+         * @description Gateway faults are dependency state, not expired product authentication.
+         */
+        get: operations["get_magpie_status_v1_users_me_magpie_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7992,6 +8114,15 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** ClaimLocalDeliveryRequest */
+        ClaimLocalDeliveryRequest: {
+            /** Local Root Id */
+            local_root_id: string;
+            /** Local Subpath */
+            local_subpath: string;
+            /** Payload Hash */
+            payload_hash: string;
+        };
         /**
          * CloneRepoRequest
          * @description Clone an http(s) git repository into the conversation's workspace (G3).
@@ -8022,6 +8153,30 @@ export interface components {
             context_budget?: number | null;
             /** Reasoning Effort */
             reasoning_effort?: string | null;
+        };
+        /** ConfirmDeliveryRequest */
+        ConfirmDeliveryRequest: {
+            /**
+             * Confirmed
+             * @constant
+             */
+            confirmed: true;
+            /** Preview Hash */
+            preview_hash: string;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /** Source Message Ids */
+            source_message_ids: string[];
+            /** Summary */
+            summary?: string | null;
+            /**
+             * Target Conversation Id
+             * Format: uuid
+             */
+            target_conversation_id: string;
         };
         /**
          * ContextCutCommitRequest
@@ -8349,12 +8504,21 @@ export interface components {
              */
             message_count: number;
             model_override?: components["schemas"]["ConversationModelOverride"] | null;
+            /** Parent Conversation Id */
+            parent_conversation_id?: string | null;
             permission_axes?: components["schemas"]["PermissionAxesModel"];
             /**
              * Pinned
              * @default false
              */
             pinned: boolean;
+            /** Side Chat Owner Id */
+            side_chat_owner_id?: string | null;
+            /**
+             * Side Chat Saved
+             * @default false
+             */
+            side_chat_saved: boolean;
             /**
              * Title
              * @description 会话标题。可能是服务端从首条用户消息算出的兜底展示值，不代表已铸出真标题。
@@ -8480,7 +8644,11 @@ export interface components {
             /** Local Container Root Id */
             local_container_root_id?: string | null;
             model_override?: components["schemas"]["ConversationModelOverride"] | null;
+            /** Parent Conversation Id */
+            parent_conversation_id?: string | null;
             permission_axes?: components["schemas"]["PermissionAxesModel"] | null;
+            /** Side Chat Owner Id */
+            side_chat_owner_id?: string | null;
             /** Title */
             title?: string | null;
         };
@@ -8833,6 +9001,89 @@ export interface components {
              * Format: date-time
              */
             purge_at: string;
+        };
+        /** DeliveryPreview */
+        DeliveryPreview: {
+            /** Content */
+            content: string;
+            /**
+             * Engine
+             * @enum {string}
+             */
+            engine: "cloud" | "sidecar";
+            /** Local Root Id */
+            local_root_id: string | null;
+            /** Local Subpath */
+            local_subpath: string | null;
+            /** Payload Hash */
+            payload_hash: string;
+            /** Source Conversation Id */
+            source_conversation_id: string;
+            /** Source Message Ids */
+            source_message_ids: string[];
+            /** Summary */
+            summary: string | null;
+            /** Target Conversation Id */
+            target_conversation_id: string;
+            /** Target Device Id */
+            target_device_id: string | null;
+            /** Target Title */
+            target_title: string;
+        };
+        /** DeliveryReceipt */
+        DeliveryReceipt: {
+            /** Content */
+            content: string;
+            /** Detail */
+            detail: string | null;
+            /**
+             * Engine
+             * @enum {string}
+             */
+            engine: "cloud" | "sidecar";
+            /** Local Root Id */
+            local_root_id: string | null;
+            /** Local Subpath */
+            local_subpath: string | null;
+            /** Message Id */
+            message_id: string;
+            /** Payload Hash */
+            payload_hash: string;
+            /** Request Id */
+            request_id: string;
+            /** Source Conversation Id */
+            source_conversation_id: string;
+            /** Source Message Ids */
+            source_message_ids: string[];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "accepted" | "queued" | "processing" | "completed" | "failed" | "needs-confirmation";
+            /** Summary */
+            summary: string | null;
+            /** Target Conversation Id */
+            target_conversation_id: string;
+            /** Target Device Id */
+            target_device_id: string | null;
+            /** Target Title */
+            target_title: string;
+            /** Trace Id */
+            trace_id: string;
+            /** User Message Id */
+            user_message_id: string;
+        };
+        /** DeliverySelection */
+        DeliverySelection: {
+            /** Source Message Ids */
+            source_message_ids: string[];
+            /** Summary */
+            summary?: string | null;
+            /**
+             * Target Conversation Id
+             * Format: uuid
+             */
+            target_conversation_id: string;
         };
         /**
          * DemoTapeCatalogResponse
@@ -10376,6 +10627,30 @@ export interface components {
             pending_token?: string | null;
             user?: components["schemas"]["UserResponse"] | null;
         };
+        /** MagpieStatusResponse */
+        MagpieStatusResponse: {
+            /**
+             * Backend
+             * @enum {string}
+             */
+            backend: "magpie" | "configured";
+            /** Message */
+            message: string;
+            /** Model Count */
+            model_count: number;
+            /**
+             * Network Policy
+             * @enum {string}
+             */
+            network_policy: "magpie_managed" | "strict_local";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ready" | "unavailable" | "incompatible" | "auth_required" | "empty_catalog" | "policy_blocked" | "disabled";
+            /** Version */
+            version: string | null;
+        };
         /**
          * MarkReadRequest
          * @description Advance this user's read cursor (drives unread counts + read receipts).
@@ -10740,7 +11015,7 @@ export interface components {
              * @description Credential origin for the account default model.
              * @enum {string}
              */
-            origin: "byok" | "platform";
+            origin: "byok" | "platform" | "magpie";
             /**
              * Provider Id
              * @description The BYOK provider the default runs on (null for platform / keyless).
@@ -10797,7 +11072,7 @@ export interface components {
              * @description Credential origin when this model is selected (row attribute).
              * @enum {string}
              */
-            origin: "byok" | "platform";
+            origin: "byok" | "platform" | "magpie";
             price?: components["schemas"]["ModelPriceCard"] | null;
             /**
              * Provider Id
@@ -10940,10 +11215,10 @@ export interface components {
             model: string;
             /**
              * Origin
-             * @description Credential origin: byok (user key) or platform (operator catalog)
+             * @description Credential origin: byok, platform, or local Magpie gateway
              * @enum {string}
              */
-            origin: "byok" | "platform";
+            origin: "byok" | "platform" | "magpie";
             /**
              * Provider Id
              * @description BYOK provider id when origin=byok; must be null for platform
@@ -13203,6 +13478,8 @@ export interface components {
             /** Delegate Mode */
             delegate_mode?: boolean | null;
             model_override?: components["schemas"]["ConversationModelOverride"] | null;
+            /** Parent Conversation Id */
+            parent_conversation_id?: string | null;
             /** Pinned */
             pinned?: boolean | null;
             /** Title */
@@ -16561,6 +16838,42 @@ export interface operations {
             };
         };
     };
+    pending_deliveries_v1_conversations_deliveries_pending_get: {
+        parameters: {
+            query?: {
+                after?: string | null;
+            };
+            header?: {
+                "x-client-device"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryReceipt"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_conversations_grouped_v1_conversations_grouped_get: {
         parameters: {
             query?: never;
@@ -18860,6 +19173,41 @@ export interface operations {
             };
         };
     };
+    save_side_chat_to_sidebar_v1_conversations__conversation_id__save_to_sidebar_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                conversation_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_shares_v1_conversations__conversation_id__shares_get: {
         parameters: {
             query?: never;
@@ -20110,6 +20458,162 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StatusResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_v1_conversations__source_id__deliveries_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-client-device"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmDeliveryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryReceipt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_v1_conversations__source_id__deliveries_preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeliverySelection"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    receipt_v1_conversations__source_id__deliveries__request_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+                request_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryReceipt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    claim_v1_conversations__source_id__deliveries__request_id__claim_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-client-device"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+                request_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClaimLocalDeliveryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryReceipt"];
                 };
             };
             /** @description Validation Error */
@@ -24176,6 +24680,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LlmProviderView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_magpie_status_v1_users_me_magpie_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MagpieStatusResponse"];
                 };
             };
             /** @description Validation Error */

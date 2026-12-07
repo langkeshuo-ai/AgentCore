@@ -106,7 +106,9 @@ export function slotDisplayName(
           !slot.provider_id ||
           m.provider_id === slot.provider_id),
     ) ??
-    catalogModels.find((m) => m.id === slot.model && m.origin !== "platform");
+    (slot.origin === "magpie"
+      ? undefined
+      : catalogModels.find((m) => m.id === slot.model && m.origin === "byok"));
   return match?.display_name?.trim() || slot.model;
 }
 

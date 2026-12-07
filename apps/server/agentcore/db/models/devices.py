@@ -19,6 +19,15 @@ from agentcore.db.base import Base
 from ._helpers import _new_uuid
 
 
+class WorkspaceRootDevice(Base):
+    """First authenticated binding receipt; offline ownership is not live presence."""
+
+    __tablename__ = "workspace_root_devices"
+    user_id: Mapped[str] = mapped_column(PG_UUID(as_uuid=False), primary_key=True)
+    root_id: Mapped[str] = mapped_column(String(200), primary_key=True)
+    device_id: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
 class PushDeviceRow(Base):
     """A mobile device's push token, per user (原生推送设备注册, 认证与会话 §十).
 

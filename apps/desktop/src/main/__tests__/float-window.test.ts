@@ -135,6 +135,30 @@ describe("buildFloatHashRoute", () => {
 });
 
 describe("openFloatWindow", () => {
+  it("reloads a reused fixed surface when its captured conversation changes", () => {
+    openFloatWindow({
+      tabId: "workspace",
+      conversationId: "owner-a",
+      title: "工作区",
+    });
+    openFloatWindow({
+      tabId: "workspace",
+      conversationId: "owner-b",
+      title: "工作区",
+    });
+    expect(BrowserWindowCtor).toHaveBeenCalledTimes(1);
+    expect(created[0]?.loadURL).toHaveBeenLastCalledWith(
+      "app://agentcore/index.html#/float?cid=owner-b&tab=workspace",
+    );
+    expect(created[0]?.loadURL).toHaveBeenCalledTimes(2);
+    openFloatWindow({
+      tabId: "workspace",
+      conversationId: "owner-b",
+      title: "工作区",
+    });
+    expect(created[0]?.loadURL).toHaveBeenCalledTimes(2);
+  });
+
   it("creates a window with shared preload and float hash URL", () => {
     expect(
       openFloatWindow({

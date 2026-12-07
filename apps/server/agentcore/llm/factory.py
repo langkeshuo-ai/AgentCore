@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from agentcore.config.local import is_local_mode
 from agentcore.core.errors import ValidationError
 from agentcore.llm.call_fence import observe_provider
 from agentcore.llm.credentials import LLMCredentials
+from agentcore.llm.magpie import MagpieError
 from agentcore.llm.provider.dispatch import build_credential_leaf
+from agentcore.llm.provider.openai_compatible import OpenAICompatibleProvider
 from agentcore.llm.provider.platform import PlatformProvider
 from agentcore.llm.provider.protocol import LLMProvider
 from agentcore.llm.provider.router import ProviderRouter
@@ -15,9 +18,7 @@ from agentcore.llm.resolve import ProviderPurpose
 # re-pick a model. Same product semantics here when credentials are absent at
 # build_* (no silent platform key) — invariant text stays in details. Copy does
 # not name a client page: the same sentence is sent to every client.
-_MISSING_LLM_CREDENTIALS_USER_MESSAGE = (
-    "当前模型不可用或凭据未就绪，请改选可用模型后再试。"
-)
+_MISSING_LLM_CREDENTIALS_USER_MESSAGE = "当前模型不可用或凭据未就绪，请改选可用模型后再试。"
 
 
 class MissingLLMCredentialsError(ValidationError):
@@ -46,6 +47,8 @@ def build_platform_provider(
 ) -> LLMProvider:
     """Platform router leaf: credentials resolved per ``request.model`` (F3 一 key 一模型)."""
     _ = purpose
+    if is_local_mode():
+        raise MagpieError("policy_blocked", "本地版不使用平台模型或平台凭据。")
     return observe_provider(PlatformProvider())
 
 
@@ -91,6 +94,16 @@ def build_provider(
         )
     if credentials.source == "platform":
         return build_platform_provider(purpose=purpose)
+    if credentials.source == "magpie":
+        # Magpie translates protocols; never infer /messages or /responses from IDs.
+        return observe_provider(
+            OpenAICompatibleProvider(
+                name="magpie",
+                api_key=credentials.api_key,
+                base_url=credentials.base_url,
+                display_name="Magpie",
+            )
+        )
     log_name = credentials.source
     shown = (display_name or "").strip() or (credentials.label or "").strip() or "服务商"
     leaf: LLMProvider = build_credential_leaf(
@@ -100,11 +113,14 @@ def build_provider(
         extra_headers=credentials.extra_headers,
         display_name=shown,
         vendor_id=credentials.vendor_id,
+        provider_id=credentials.provider_id,
     )
     return observe_provider(leaf)
 
 
 def _vendor_extras() -> dict[str, LLMProvider]:
+    if is_local_mode():
+        return {}
     from agentcore.config import settings
 
     extras: dict[str, LLMProvider] = {}
@@ -131,6 +147,10 @@ def build_router_around(
     extra_providers: dict[str, LLMProvider] | None = None,
 ) -> ProviderRouter:
     """Wrap ``default`` with vendor extras + optional BYOK extras (worker cross-provider)."""
+    if is_local_mode():
+        if extra_providers:
+            raise MagpieError("policy_blocked", "本地版禁止注入额外供应商路由。")
+        return ProviderRouter(default=default, providers={})
     providers: dict[str, LLMProvider] = dict(_vendor_extras())
     if extra_providers:
         providers.update(extra_providers)
@@ -153,6 +173,32 @@ async def build_turn_router(
     registers :func:`build_platform_provider` (per-model credentials). Same-provider
     BYOK overrides need no extras.
     """
+    if is_local_mode():
+        from agentcore.db.base import async_session_factory
+        from agentcore.llm.profiles import PLATFORM_PROVIDER_SENTINEL, TurnProfiles
+        from agentcore.llm.resolve import ModelSelection, resolve_selection_credentials
+
+        if credentials is None:
+            raise MissingLLMCredentialsError("build_turn_router requires explicit credentials")
+        extras: dict[str, LLMProvider] = {}
+        marker = profiles.agent_provider_id if isinstance(profiles, TurnProfiles) else None
+        if marker and marker != credentials.provider_id:
+            if marker == PLATFORM_PROVIDER_SENTINEL or not user_id:
+                raise ValidationError("无法解析所选工作模型的服务商。")
+            worker_model = profiles.model_for("agent")
+            selection = ModelSelection(
+                model=worker_model,
+                origin="magpie" if marker == "@magpie" else "byok",
+                provider_id=None if marker == "@magpie" else marker,
+            )
+            async with async_session_factory() as session:
+                worker_creds = await resolve_selection_credentials(session, user_id, selection)
+            extras[marker] = build_provider(worker_creds, purpose=purpose)
+        default = build_provider(credentials, purpose=purpose)
+        default_marker = "@magpie" if credentials.source == "magpie" else credentials.provider_id
+        if default_marker:
+            extras.setdefault(default_marker, default)
+        return ProviderRouter(default=default, providers=extras)
     from agentcore.db.base import async_session_factory
     from agentcore.llm.profiles import PLATFORM_PROVIDER_SENTINEL, TurnProfiles
     from agentcore.llm.resolve import platform_llm_credentials, resolve_provider_credentials
@@ -196,7 +242,11 @@ def build_router(
         raise MissingLLMCredentialsError(
             "build_router requires explicit credentials (no silent platform key)"
         )
-    return build_router_around(build_provider(credentials, purpose=purpose))
+    default = build_provider(credentials, purpose=purpose)
+    if is_local_mode():
+        marker = "@magpie" if credentials.source == "magpie" else credentials.provider_id
+        return ProviderRouter(default=default, providers={marker: default} if marker else {})
+    return build_router_around(default)
 
 
 def spawn_independent_llm(llm: LLMProvider) -> tuple[LLMProvider, bool]:

@@ -61,7 +61,7 @@ from agentcore.folders.tree_ops import (
     restore_folder_tree,
     soft_delete_folder_tree,
 )
-from agentcore.fulfill.declare import declare_receipt_root
+from agentcore.workspace.root_device import register_root_device
 from agentcore.security.tokens import create_folders_token
 from agentcore.workspace.locks import WorkspaceBusyError
 from agentcore.workspace.retention import retention_cutoff
@@ -196,13 +196,14 @@ async def create_folder(
     """
     if body.mode == "local":
         assert body.local_root_id is not None  # validated by CreateFolderRequest
-        declare_receipt_root(user.user_id, body.local_root_id)
+        await register_root_device(repo._session, user.user_id, body.local_root_id)
         existing = await repo.find_active_by_local_binding(
             user_id=user.user_id,
             local_root_id=body.local_root_id,
             local_subpath=body.local_subpath,
         )
         if existing is not None:
+            await repo._session.commit()
             response.status_code = 200
             return FolderSummary.from_folder(existing)
 

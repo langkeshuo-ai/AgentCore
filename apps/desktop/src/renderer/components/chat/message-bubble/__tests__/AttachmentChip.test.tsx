@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ChatPaneProvider } from "@/lib/chatPaneContext";
 import type { MessageAttachmentMeta } from "@/stores/conversation";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -37,6 +38,23 @@ function renderChip(att: MessageAttachmentMeta, interactive?: boolean) {
 }
 
 describe("AttachmentChip", () => {
+  it("opens a history attachment in its Pane owner's workspace", () => {
+    render(
+      <TooltipProvider>
+        <ChatPaneProvider id="task-owner">
+          <AttachmentChip att={fileAtt} interactive />
+        </ChatPaneProvider>
+      </TooltipProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "打开 shot.png" }));
+    expect(showFile).toHaveBeenCalledWith(
+      "attachments/shot.png",
+      "shot.png",
+      undefined,
+      "task-owner",
+    );
+  });
+
   it("history file chip opens the workspace File tab", () => {
     renderChip(fileAtt, true);
     fireEvent.click(screen.getByRole("button", { name: "打开 shot.png" }));

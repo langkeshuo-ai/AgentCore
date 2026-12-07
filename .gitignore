@@ -62,6 +62,8 @@ apps/website/shoot-out*/
 apps/website/_*.png
 # 内置 Python 运行时（sidecar 打包产物，由 apps/desktop/scripts/bundle-sidecar.mjs 生成）
 apps/desktop/resources/sidecar/
+# Separate full local API runtime; generated, never source or user data.
+apps/desktop/resources/api-runtime/
 # 内嵌 ripgrep（产品 AI grep；fetch_ripgrep.py / pnpm fetch:rg）
 apps/desktop/resources/rg/
 # 内嵌 7-Zip（rar/7z 入场；fetch_7zip.py）

@@ -43,7 +43,7 @@ def assemble_ledger_call(
     """
     explicit: CredentialSource | None = (
         cast(CredentialSource, credential_source)
-        if credential_source in ("user", "platform", "vendor")
+        if credential_source in ("user", "platform", "vendor", "magpie")
         else None
     )
     source = resolve_credential_source(credential_source=explicit, model=model)

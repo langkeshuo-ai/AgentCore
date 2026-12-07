@@ -14,7 +14,14 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/hooks/useLlmProviders", () => ({ useLlmProviders: vi.fn() }));
+vi.mock("@/hooks/useLlmProviders", () => ({
+  useLlmProviders: vi.fn(),
+  useMagpieStatus: () => ({
+    data: { backend: "configured", state: "disabled" },
+    isLoading: false,
+    isError: false,
+  }),
+}));
 vi.mock("@/services/llmProviders", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/llmProviders")>()),
   deleteLlmProvider: vi.fn(() => Promise.resolve({ status: "ok" })),

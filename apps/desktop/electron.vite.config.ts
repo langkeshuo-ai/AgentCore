@@ -12,7 +12,7 @@ import {
   assertDesktopDevPortFree,
   DESKTOP_DEV_PORT,
 } from "./scripts/desktop-dev-port.mjs";
-import { resolveApiBaseUrl } from "./scripts/resolve-api-base-url";
+import { localRuntimeBuild, resolveApiBaseUrl } from "./scripts/resolve-api-base-url";
 
 const clientBuildDefine = viteClientBuildDefine(
   new URL("./package.json", import.meta.url),
@@ -49,7 +49,7 @@ export default defineConfig(({ mode, command }) => {
   // 吐 <img src=evil> 在渲染期零点击取图），又放行后端头像 / favicon，并放行渲染层对生产 API 的 fetch。
   const apiBaseUrl = resolveApiBaseUrl(mode, command, packageDir);
   // 生产构建：把同一地址钉进 process.env，避免 Vite 渲染层 loadEnv 被壳里残留的 localhost 盖掉。
-  if (command === "build" || mode === "production") {
+  if (localRuntimeBuild(mode) || command === "build" || mode === "production") {
     process.env.VITE_API_URL = apiBaseUrl;
   }
 
@@ -60,9 +60,17 @@ export default defineConfig(({ mode, command }) => {
       // devDependencies，打进 out/（传递依赖如 jszip→setimmediate 一并打进产物）。
       build: {
         externalizeDeps: true,
+        ...(localRuntimeBuild(mode) ? {
+          rollupOptions: {
+            // Native paths belong to the package, never the compiled chunk.
+            external: ["@embedded-postgres/windows-x64"],
+            output: { interop: (id: string) => id === "embedded-postgres" ? "auto" : "default" },
+          },
+        } : {}),
       },
       define: {
         __API_BASE_URL__: JSON.stringify(apiBaseUrl),
+        __LOCAL_RUNTIME__: JSON.stringify(localRuntimeBuild(mode)),
         ...channelBuildDefine,
       },
       resolve: {
@@ -87,7 +95,7 @@ export default defineConfig(({ mode, command }) => {
       publicDir: resolve(packageDir, "public"),
       // 与主进程 resolveApiBaseUrl 同一包根，避免 cwd 漂移导致主/渲染 API 源分叉。
       envDir: packageDir,
-      define: { ...clientBuildDefine, ...channelBuildDefine },
+      define: { ...clientBuildDefine, ...channelBuildDefine, __LOCAL_RUNTIME__: JSON.stringify(localRuntimeBuild(mode)) },
       // SECURITY (XSS-001 前端XSS·CSP): drop Vite's inline modulepreload polyfill. Electron's
       // bundled Chromium supports <link rel=modulepreload> natively, so the polyfill is dead
       // weight — and removing it means the built index.html has NO inline <script>, which is
@@ -111,6 +119,7 @@ export default defineConfig(({ mode, command }) => {
       // 桌面开发源钉在 5173（CORS 明示列表里的那一个）。strictPort：被占就失败，
       // 不顺延到 5174+。顺延后的源过不了预检，输入框会显示断线，而 API 仍是好的。
       server: {
+        ...(localRuntimeBuild(mode) ? { host: "127.0.0.1" } : {}),
         port: DESKTOP_DEV_PORT,
         strictPort: true,
         fs: { allow: [searchForWorkspaceRoot(packageDir)] },

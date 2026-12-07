@@ -2,6 +2,7 @@
 
 import { SidePanelSurfaceBody } from "@/components/layout/SidePanelSurfaceBody";
 import type { FileSource } from "@/lib/fileSource";
+import { useConversationStore } from "@/stores/conversation";
 import { type DetailTab, useSidePanelStore } from "@/stores/sidePanel";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -72,6 +73,20 @@ describe("SidePanelSurfaceBody — 文件 tab 的未知期", () => {
     render(<SidePanelSurfaceBody tabId={fileTab.id} />);
     expect(screen.getByTestId("file-detail").getAttribute("data-source")).toBe(
       "local:root-1",
+    );
+  });
+
+  it("keeps a task file bound to its captured owner after another chat takes focus", () => {
+    const taskFile = { ...fileTab, conversationId: "task-owner" };
+    useSidePanelStore.setState({ tabs: [taskFile] });
+    useConversationStore.setState({ currentConversationId: "other-chat" });
+    useFileTabSourceState.mockReturnValue({ source: null, pending: true });
+
+    render(<SidePanelSurfaceBody tabId={taskFile.id} />);
+
+    expect(useFileTabSourceState).toHaveBeenLastCalledWith(
+      "task-owner",
+      "folder:local-proj",
     );
   });
 

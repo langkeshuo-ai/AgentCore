@@ -25,6 +25,22 @@ import {
   turnTraceTabId,
 } from "./types";
 
+function messageOwner(
+  messageId: string,
+  explicit?: string | null,
+): string | null {
+  if (explicit !== undefined) return explicit;
+  const conversations = useConversationStore.getState();
+  return (
+    Object.entries(conversations.byId).find(([, slice]) =>
+      slice.messages.some(
+        (message) =>
+          message.id === messageId || message.serverMessageId === messageId,
+      ),
+    )?.[0] ?? conversations.currentConversationId
+  );
+}
+
 let untitledFileSeq = 0;
 function nextUntitledFileId(): string {
   untitledFileSeq += 1;
@@ -55,7 +71,7 @@ export function createFacadeActions(
   get: SidePanelGet,
 ): FacadeActions {
   return {
-    showRunDetail: (messageId, runId, title) => {
+    showRunDetail: (messageId, runId, title, explicitConversationId) => {
       // Same revision chain → one tab keyed by the chain root; `runId` tracks the
       // beat currently shown (graph node / 轮次 chip). Non-revision runs keep a
       // 1:1 tab. If the turn isn't projected yet, fall back to the clicked id.
@@ -64,16 +80,24 @@ export function createFacadeActions(
       const tabKeyRunId = projected
         ? continuationRootId(runId, projected.runs)
         : runId;
+      const conversationId = messageOwner(messageId, explicitConversationId);
       get().openTab({
         kind: "run",
         id: runDetailTabId(messageId, tabKeyRunId),
         title: title ?? "详情",
         messageId,
         runId,
+        conversationId,
       });
     },
 
-    showContentDetail: (messageId, contentMessageId, title, endpoint) => {
+    showContentDetail: (
+      messageId,
+      contentMessageId,
+      title,
+      endpoint,
+      conversationId,
+    ) => {
       get().openTab({
         kind: "content",
         id: contentDetailTabId(messageId, contentMessageId),
@@ -81,6 +105,7 @@ export function createFacadeActions(
         messageId,
         contentMessageId,
         endpoint,
+        conversationId: messageOwner(messageId, conversationId),
       });
     },
 
@@ -89,6 +114,7 @@ export function createFacadeActions(
       promptMessageId,
       answerMessageId,
       title,
+      conversationId,
     ) => {
       get().openTab({
         kind: "simple-turn",
@@ -97,6 +123,7 @@ export function createFacadeActions(
         messageId,
         promptMessageId,
         answerMessageId,
+        conversationId: messageOwner(messageId, conversationId),
       });
     },
 
@@ -110,8 +137,13 @@ export function createFacadeActions(
       });
     },
 
-    showWorkspace: () => {
+    showWorkspace: (explicitConversationId) => {
+      const workspaceConversationId =
+        explicitConversationId === undefined
+          ? useConversationStore.getState().currentConversationId
+          : explicitConversationId;
       if (get().isFloating(WORKSPACE_TAB_ID)) {
+        set({ workspaceConversationId });
         get().focusFloat(WORKSPACE_TAB_ID);
         return;
       }
@@ -120,16 +152,22 @@ export function createFacadeActions(
       set({
         open: true,
         activeTabId: WORKSPACE_TAB_ID,
+        workspaceConversationId,
         pendingBadge: 0,
         focusSurface: { type: "dock" },
       });
     },
 
-    showChanges: (messageId) => {
+    showChanges: (messageId, explicitConversationId) => {
+      const changesConversationId = messageOwner(
+        messageId ?? "",
+        explicitConversationId,
+      );
       if (get().isFloating(CHANGES_TAB_ID)) {
         set({
           changesOpen: true,
           changesFocusMessageId: messageId ?? null,
+          changesConversationId,
         });
         get().focusFloat(CHANGES_TAB_ID);
         return;
@@ -141,6 +179,7 @@ export function createFacadeActions(
         activeTabId: CHANGES_TAB_ID,
         changesOpen: true,
         changesFocusMessageId: messageId ?? null,
+        changesConversationId,
         pendingBadge: 0,
         focusSurface: { type: "dock" },
       });
@@ -188,19 +227,24 @@ export function createFacadeActions(
       );
     },
 
-    showFile: (path, name, workspaceId) => {
-      get().openFileTab(path, name, workspaceId);
+    showFile: (path, name, workspaceId, conversationId) => {
+      get().openFileTab(path, name, workspaceId, conversationId);
     },
 
-    openFileTab: (path, name, workspaceId) => {
+    openFileTab: (path, name, workspaceId, explicitConversationId) => {
+      const conversationId =
+        explicitConversationId === undefined
+          ? useConversationStore.getState().currentConversationId
+          : explicitConversationId;
       if (path && name) {
         const desk = workspaceId?.trim() || undefined;
         get().openTab({
           kind: "file",
-          id: fileTabId(path, desk),
+          id: fileTabId(path, desk, undefined, explicitConversationId),
           title: name,
           path,
           name,
+          conversationId,
           ...(desk ? { workspaceId: desk } : {}),
         });
         return;

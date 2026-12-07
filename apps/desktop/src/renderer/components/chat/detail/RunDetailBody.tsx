@@ -15,10 +15,11 @@ import { runActCapabilities } from "@/components/graph/planCapabilities";
 import { Badge, Button, IconButton } from "@/components/ui";
 import { SimpleTooltip } from "@/components/ui/tooltip";
 import { useTurnAudit } from "@/hooks/useTurnAudit";
+import { useChatPaneId } from "@/lib/chatPane";
 import { groupToolRuns, timelineNodeKeys } from "@/lib/processTimeline";
 import type { AgentAuditEvent } from "@/services/audit";
 import { permissionAxesShortLabel } from "@/services/permissionAxes";
-import { activeRuntime, useConversationStore } from "@/stores/conversation";
+import { useConversationStore } from "@/stores/conversation";
 import {
   continuationChains,
   hotfixSeatChain,
@@ -99,11 +100,12 @@ export function RunDetailBody({
   const viewed = useMessageRun(messageId, runId);
   const showRunDetail = useSidePanelStore((s) => s.showRunDetail);
   const navigate = useNavigate();
-  const conversationId = useConversationStore((s) => s.currentConversationId);
+  const conversationId = useChatPaneId();
   const turnInteractive = useConversationStore(
     (s) =>
-      activeRuntime(s).messages.find((m) => m.id === messageId)?.isStreaming ??
-      false,
+      s.byId?.[conversationId ?? ""]?.messages.find(
+        (m) => m.id === messageId || m.serverMessageId === messageId,
+      )?.isStreaming ?? false,
   );
 
   const execution = viewed?.execution;
@@ -131,12 +133,14 @@ export function RunDetailBody({
   const isCaptainRun = run.kind === "captain";
   const working = agent.status === "working";
   const stopTurnAction =
-    working && isCaptainRun ? (
+    conversationId != null && working && isCaptainRun && turnInteractive ? (
       <SimpleTooltip label="结束整轮（所有队员一起停）">
         <IconButton
           className="text-destructive hover:bg-destructive/10 hover:text-destructive"
           aria-label="停止整轮"
-          onClick={() => useConversationStore.getState().stopGeneration()}
+          onClick={() =>
+            useConversationStore.getState().stopGeneration(conversationId)
+          }
         >
           <Square size={13} />
         </IconButton>
@@ -271,7 +275,9 @@ export function RunDetailBody({
           currentRunId={viewedRun.id}
           agents={execution.agents}
           execution={execution}
-          onSelect={(rid, role) => showRunDetail(messageId, rid, role)}
+          onSelect={(rid, role) =>
+            showRunDetail(messageId, rid, role, conversationId)
+          }
         />
       )}
 

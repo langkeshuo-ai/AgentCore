@@ -216,6 +216,10 @@ export function openFloatWindow(input: FloatWindowOpenInput): boolean {
 
   const existing = floats.get(tabId);
   if (existing && !existing.win.isDestroyed()) {
+    if (existing.conversationId !== conversationId) {
+      existing.conversationId = conversationId;
+      void existing.win.loadURL(deps.buildFloatUrl(conversationId, tabId));
+    }
     if (existing.win.isMinimized()) existing.win.restore();
     if (!existing.win.isVisible()) existing.win.show();
     existing.win.setTitle(title);

@@ -293,6 +293,10 @@ async def flush_turn_queue_durable() -> None:
 async def _mirror_one(store: TurnQueueStore, conversation_id: str, queue_id: str) -> None:
     from agentcore.runtime.turn.queue import turn_queue
 
+    # Acceptance already wrote this row transactionally. A delayed live mirror
+    # must neither overwrite its snapshot nor recreate it after the CAS claim.
+    if queue_id.startswith("delivery:"):
+        return
     try:
         async with turn_queue.mutation_lock(conversation_id):
             pending = turn_queue.list_pending(conversation_id)
@@ -338,6 +342,16 @@ async def update_durable_payload(
 
 
 async def delete_durable_item(queue_id: str) -> bool:
+    if queue_id.startswith("delivery:"):
+        from agentcore.conversation.deliveries import cancel_cloud_delivery
+        from agentcore.db.base import async_session_factory
+
+        try:
+            async with async_session_factory() as session:
+                return await cancel_cloud_delivery(session, queue_id)
+        except Exception as exc:  # noqa: BLE001 — keep the pending item on failed cancellation
+            logger.warning("turn_queue.delivery_cancel_failed", queue_id=queue_id, error=str(exc))
+            return False
     store = _store
     if store is None:
         return True
@@ -360,6 +374,22 @@ async def claim_durable_start(item: Any) -> bool:
     API workers cannot both run it. A live enqueue starts even if the mirror
     has not landed yet.
     """
+    from agentcore.conversation.deliveries import claim_cloud_delivery
+    from agentcore.db.repositories.conversation_deliveries import DELIVERY_QUEUE_PREFIX
+
+    if item.queue_id.startswith(DELIVERY_QUEUE_PREFIX):
+        from agentcore.db.base import async_session_factory
+
+        try:
+            async with async_session_factory() as session:
+                return await claim_cloud_delivery(session, item)
+        except Exception as exc:  # noqa: BLE001 — uncertain claim never authorizes a start
+            logger.warning(
+                "turn_queue.delivery_claim_failed",
+                queue_id=item.queue_id,
+                error=str(exc),
+            )
+            return False
     store = _store
     if store is None or not getattr(item, "durable_claim", False):
         if store is not None:

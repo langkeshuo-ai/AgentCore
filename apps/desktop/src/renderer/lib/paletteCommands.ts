@@ -8,6 +8,7 @@ import {
   setSchemeId,
   setSchemePanelOpen,
 } from "@/lib/devSchemes";
+import { isLocalDeployment } from "@/lib/deployment";
 import { isNarrowHiddenPaletteId } from "@/lib/narrowProduct";
 import { startNewConversation } from "@/lib/newConversation";
 import { pickAndOpenLocalFolder } from "@/lib/openLocalFolder";
@@ -109,6 +110,7 @@ export interface PaletteCommand {
  * theme stay accurate) plus the router's navigate. */
 export interface CommandContext {
   navigate: NavigateFunction;
+  local?: boolean;
   theme: "light" | "dark" | "system";
   sidebarCollapsed: boolean;
   /**
@@ -806,7 +808,8 @@ export function buildPaletteCommands(ctx: CommandContext): PaletteCommand[] {
 
   return commands.filter(
     (cmd) =>
-      !isNarrowHiddenPaletteId(cmd.id, { restrictNarrow, forceLightTheme }),
+      !isNarrowHiddenPaletteId(cmd.id, { restrictNarrow, forceLightTheme }) &&
+      (!(ctx.local ?? isLocalDeployment()) || !["nav-messages", "nav-settings-subscription"].includes(cmd.id)),
   );
 }
 

@@ -136,6 +136,6 @@ def picker_ref_enabled(
     hidden = hidden_ref_set(hidden_refs)
     if ref in hidden:
         return False
-    if (origin or "").strip().lower() == "platform":
+    if (origin or "").strip().lower() in ("platform", "magpie"):
         return True
     return ref in hidden_ref_set(enabled_refs)

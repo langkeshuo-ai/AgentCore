@@ -5,6 +5,8 @@ import { XtermView } from "@/components/terminal/XtermView";
  * 纵向会话列表（无分区标题）+ 后台进程 / 执行记录；选中项看滚屏/交互。
  */
 import { Button, ConfirmDialog, IconButton } from "@/components/ui";
+import { useRunDetailOpener } from "@/hooks/useRunDetailOpener";
+import { useChatPaneId } from "@/lib/chatPane";
 import {
   type ExecutionRecord,
   deriveExecutionRecords,
@@ -21,7 +23,7 @@ import {
   useBackgroundProcessStore,
 } from "@/stores/backgroundProcesses";
 import { useConversationStore } from "@/stores/conversation";
-import { runtimeOf } from "@/stores/conversation/runtime";
+import { DRAFT_KEY, runtimeOf } from "@/stores/conversation/runtime";
 import { useExecutionStore } from "@/stores/execution";
 import { useSidePanelStore } from "@/stores/sidePanel";
 import { useToolOutputLiveStore } from "@/stores/toolOutputLive";
@@ -45,9 +47,9 @@ export function TerminalPanelBody({
   /** 顶栏单壳 preferred：优先选中该 pty；无则走原有回落逻辑。 */
   preferredSessionId?: string | null;
 }) {
-  const conversationId = useConversationStore((s) => s.currentConversationId);
+  const conversationId = useChatPaneId();
   const messages = useConversationStore(
-    (s) => runtimeOf(s, conversationId).messages,
+    (s) => runtimeOf(s, conversationId ?? DRAFT_KEY).messages,
   );
   const executionById = useExecutionStore((s) => s.byId);
 
@@ -79,11 +81,15 @@ export function TerminalPanelBody({
   );
 
   const [selection, setSelection] = useState<Selection>(null);
-  const [canOpenPty, setCanOpenPty] = useState(false);
-  const [localTarget, setLocalTarget] = useState<{
-    rootId: string;
-    subpath: string;
+  const [targetSnapshot, setTargetSnapshot] = useState<{
+    conversationId: string;
+    target: { rootId: string; subpath: string } | null;
   } | null>(null);
+  const localTarget =
+    targetSnapshot?.conversationId === conversationId
+      ? targetSnapshot.target
+      : null;
+  const canOpenPty = localTarget !== null;
   const [spawnBusy, setSpawnBusy] = useState(false);
   const [spawnError, setSpawnError] = useState<string | null>(null);
   const [killConfirmId, setKillConfirmId] = useState<string | null>(null);
@@ -104,19 +110,12 @@ export function TerminalPanelBody({
   useEffect(() => {
     let cancelled = false;
     if (!conversationId) {
-      setCanOpenPty(false);
-      setLocalTarget(null);
+      setTargetSnapshot(null);
       return;
     }
-    void resolveConversationLocalTarget(conversationId).then((t) => {
+    void resolveConversationLocalTarget(conversationId).then((target) => {
       if (cancelled) return;
-      if (t) {
-        setCanOpenPty(true);
-        setLocalTarget(t);
-      } else {
-        setCanOpenPty(false);
-        setLocalTarget(null);
-      }
+      setTargetSnapshot({ conversationId, target });
     });
     return () => {
       cancelled = true;
@@ -554,7 +553,7 @@ function RecordRow({
   active: boolean;
   onSelect: () => void;
 }) {
-  const showRunDetail = useSidePanelStore((s) => s.showRunDetail);
+  const showRunDetail = useRunDetailOpener();
   const [, setTick] = useState(0);
   const startedAt = live?.startedAt;
   useEffect(() => {

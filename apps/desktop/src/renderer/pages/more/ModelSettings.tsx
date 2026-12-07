@@ -17,8 +17,9 @@ import {
 } from "@/components/ui";
 import { SimpleTooltip } from "@/components/ui/tooltip";
 import { useLlmModelProfiles } from "@/hooks/useLlmModelProfiles";
-import { useLlmProviders } from "@/hooks/useLlmProviders";
+import { useLlmProviders, useMagpieStatus } from "@/hooks/useLlmProviders";
 import { useModels } from "@/hooks/useModels";
+import { useLocalDeployment } from "@/hooks/useLocalDeployment";
 import {
   catalogComposerKnobs,
   restoreComposerKnobs,
@@ -115,7 +116,23 @@ function firstSlotFromGroups(
 /**
  * 无可选模型时的引导。无平台目录且无 BYOK 渠道时接到服务商。
  */
-function NoAvailableModelsGuide({ className }: { className?: string }) {
+function NoAvailableModelsGuide({
+  className,
+  magpie = false,
+}: { className?: string; magpie?: boolean }) {
+  if (magpie)
+    return (
+      <p className={cn("text-xs text-muted-foreground", className)}>
+        暂无可用模型。请刷新 Magpie 目录或到{" "}
+        <Link
+          to="/more/providers"
+          className="text-primary underline-offset-2 hover:underline"
+        >
+          接入服务商
+        </Link>
+        。
+      </p>
+    );
   return (
     <p className={cn("text-xs text-muted-foreground", className)}>
       暂无可用模型。请到{" "}
@@ -155,7 +172,10 @@ export function ModelSettingsRoute() {
 
 export function ModelSettings({ embedded = false }: { embedded?: boolean }) {
   const { data: response, isLoading, isError, error } = useLlmProviders();
-  const { data: catalog } = useModels();
+  const status = useMagpieStatus();
+  const catalogQuery = useModels();
+  const catalog = catalogQuery.data;
+  const local = useLocalDeployment() || status.data?.backend === "magpie";
   const queryClient = useQueryClient();
 
   const refresh = () => {
@@ -166,11 +186,25 @@ export function ModelSettings({ embedded = false }: { embedded?: boolean }) {
 
   const providers = response?.providers ?? [];
   const platformAvailable = response?.platform_available ?? false;
-  const canEditProfiles = providers.length > 0 || platformAvailable;
-  const loadError =
-    !isLoading && (isError || !response)
+  const canEditProfiles = local || providers.length > 0 || platformAvailable;
+  const loading =
+    (!local && status.isLoading) ||
+    isLoading ||
+    (local && catalogQuery.isLoading);
+  const loadError = !loading
+    ? isError || !response
       ? modelConfigApiErrorMessage(error, "加载失败，请重试")
-      : undefined;
+      : local
+        ? catalogQuery.isError
+          ? modelConfigApiErrorMessage(
+              catalogQuery.error,
+              "模型目录加载失败，请重试",
+            )
+          : undefined
+        : status.isError || !status.data
+          ? modelConfigApiErrorMessage(status.error, "无法读取连接状态，请重试")
+          : undefined
+    : undefined;
 
   return (
     <div>
@@ -181,10 +215,19 @@ export function ModelSettings({ embedded = false }: { embedded?: boolean }) {
       )}
 
       <SettingsStack>
-        <SettingsAsync loading={isLoading} error={loadError}>
-          {response &&
+        <SettingsAsync loading={loading} error={loadError}>
+          {local &&
+          status.data &&
+          !catalog?.models.some((model) => model.available !== false) ? (
+            <output className="block text-sm text-muted-foreground">
+              {status.data.message ||
+                "Magpie 暂无可用模型，请在 Magpie 中管理模型后刷新目录。"}
+            </output>
+          ) : null}
+          {(local || response) &&
             (canEditProfiles ? (
               <ModelProfilesSection
+                magpie={local}
                 providers={providers}
                 catalog={catalog}
                 onChanged={refresh}
@@ -235,10 +278,12 @@ function EmptyProfilesCta() {
  * 系统预置不可删，可设默认 / 复制为用户组合；用户组合可新建 / 改名 / 删。
  */
 function ModelProfilesSection({
+  magpie = false,
   providers,
   catalog,
   onChanged,
 }: {
+  magpie?: boolean;
   providers: LlmProviderView[];
   catalog: ReturnType<typeof useModels>["data"];
   onChanged: () => void;
@@ -303,6 +348,16 @@ function ModelProfilesSection({
       if (listed) {
         return { origin: "platform", provider_id: null, model: cur.id };
       }
+    }
+    if (
+      cur?.id &&
+      cur.origin === "magpie" &&
+      catalogModels.some(
+        (m) =>
+          m.origin === "magpie" && m.id === cur.id && m.available !== false,
+      )
+    ) {
+      return { origin: "magpie", provider_id: null, model: cur.id };
     }
     if (cur?.id && cur.origin === "byok" && cur.provider_id) {
       return {
@@ -376,7 +431,7 @@ function ModelProfilesSection({
     const main = seedMain();
     // 无 BYOK 种子时：有服务商仍可开编辑器手填；无服务商才拦。
     if (!main && providers.length === 0) {
-      setActionError(<NoAvailableModelsGuide />);
+      setActionError(<NoAvailableModelsGuide magpie={magpie} />);
       return;
     }
     setActionError(null);
@@ -465,6 +520,7 @@ function ModelProfilesSection({
         <div className="space-y-2">
           {creating && (
             <ProfileEditor
+              magpie={magpie}
               title="新建组合"
               providers={providers}
               catalog={catalog}
@@ -485,6 +541,7 @@ function ModelProfilesSection({
           {manageable.map((profile) =>
             editingId === profile.id && profile.kind === "user" ? (
               <ProfileEditor
+                magpie={magpie}
                 key={profile.id}
                 title="编辑组合"
                 providers={providers}
@@ -749,6 +806,7 @@ function ProfileListRow({
 }
 
 export function ProfileEditor({
+  magpie = false,
   title,
   providers,
   catalog,
@@ -764,6 +822,7 @@ export function ProfileEditor({
   surface = "card",
   shelfLayout = "columns",
 }: {
+  magpie?: boolean;
   title: string;
   providers: LlmProviderView[];
   catalog: ReturnType<typeof useModels>["data"];
@@ -1158,7 +1217,9 @@ export function ProfileEditor({
         onPickWorker={(next) => commitShelf({ worker: next })}
         onTune={tunePreview}
         messages={messages}
-        empty={showEmptyGuide ? <NoAvailableModelsGuide /> : null}
+        empty={
+          showEmptyGuide ? <NoAvailableModelsGuide magpie={magpie} /> : null
+        }
       />
     );
   }
@@ -1201,7 +1262,9 @@ export function ProfileEditor({
             disabled={busy}
             onChange={(value) => applyMain(decodePointer(value))}
           />
-          {showEmptyGuide && <NoAvailableModelsGuide className="mt-1.5" />}
+          {showEmptyGuide && (
+            <NoAvailableModelsGuide magpie={magpie} className="mt-1.5" />
+          )}
         </SettingField>
         {effortSpec ? (
           <SettingField

@@ -6,6 +6,7 @@
  */
 
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ChatPaneProvider } from "@/lib/chatPane";
 import { NarrowLayoutProvider } from "@/lib/narrowLayout";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -19,6 +20,10 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/services/stopTurn", () => ({
+  stopConversation: vi.fn(async () => undefined),
+}));
 
 vi.mock("@/hooks/useLlmProviders", () => ({
   useLlmProviders: () => ({
@@ -57,6 +62,10 @@ const profileRows = vi.hoisted(() => ({
       worker: null,
     },
   ] as Array<Record<string, unknown>>,
+}));
+const deployment = vi.hoisted(() => ({ local: false }));
+vi.mock("@/hooks/useLocalDeployment", () => ({
+  useLocalDeployment: () => deployment.local,
 }));
 const PROFILE_FULL = profileRows.data[0];
 const PROFILE_CHAT = {
@@ -110,7 +119,8 @@ vi.mock("@/hooks/useFolders", () => ({
   getFolders: () => folderLists.accessible,
   useCreateFolder: () => ({ mutateAsync: vi.fn() }),
 }));
-vi.mock("@/hooks/useConversations", () => ({
+vi.mock("@/hooks/useConversations", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/useConversations")>()),
   useConversations: () => folderLists.conversations,
   getConversations: () => folderLists.conversations,
   useGroupedConversations: () => ({
@@ -458,7 +468,7 @@ function seedLiveDebate() {
   useExecutionStore.getState().startExecution(LIVE_DEBATE_PLAN, DEBATE_MID);
 }
 
-function renderComposer(variant?: "card" | "bar") {
+function renderComposer(variant?: "card" | "bar", paneId?: string | null) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -466,7 +476,13 @@ function renderComposer(variant?: "card" | "bar") {
     <QueryClientProvider client={client}>
       <MemoryRouter>
         <TooltipProvider>
-          <TurnComposer variant={variant} />
+          {paneId === undefined ? (
+            <TurnComposer variant={variant} />
+          ) : (
+            <ChatPaneProvider id={paneId}>
+              <TurnComposer variant={variant} />
+            </ChatPaneProvider>
+          )}
         </TooltipProvider>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -541,6 +557,7 @@ function seedOpenConversation(id: string) {
 
 beforeEach(async () => {
   capState.native = false;
+  deployment.local = false;
   genMock.value = false;
   sendingMock.value = false;
   handleSendMock.mockClear();
@@ -597,6 +614,93 @@ function expectWorldThenSend(root: ParentNode = document) {
 }
 
 describe("TurnComposer variants", () => {
+  it("scoped side-chat stop freezes only that conversation, never page focus", () => {
+    genMock.value = true;
+    useConversationStore.setState({
+      currentConversationId: "main",
+      byId: {
+        main: { ...EMPTY_RUNTIME, isGenerating: true, turnPhase: "streaming" },
+        side: { ...EMPTY_RUNTIME, isGenerating: true, turnPhase: "streaming" },
+      },
+    });
+    renderComposer("bar", "side");
+    fireEvent.click(screen.getByRole("button", { name: "停止生成" }));
+    expect(useConversationStore.getState().byId.side.turnPhase).toBe(
+      "stopping",
+    );
+    expect(useConversationStore.getState().byId.main.turnPhase).toBe(
+      "streaming",
+    );
+    expect(useConversationStore.getState().byId.main.isGenerating).toBe(true);
+    expect(useConversationStore.getState().currentConversationId).toBe("main");
+  });
+
+  it("explicit draft stop never falls back to the focused independent conversation", () => {
+    genMock.value = true;
+    useConversationStore.setState({
+      currentConversationId: "main",
+      byId: {
+        main: { ...EMPTY_RUNTIME, isGenerating: true, turnPhase: "streaming" },
+        [DRAFT_KEY]: {
+          ...EMPTY_RUNTIME,
+          isGenerating: true,
+          turnPhase: "preflight",
+        },
+      },
+    });
+    renderComposer("bar", null);
+    fireEvent.click(screen.getByRole("button", { name: "停止生成" }));
+    expect(useConversationStore.getState().byId[DRAFT_KEY].turnPhase).toBe(
+      "stopping",
+    );
+    expect(useConversationStore.getState().byId.main.turnPhase).toBe(
+      "streaming",
+    );
+  });
+
+  it.each([
+    ["side", false],
+    ["side", true],
+    [null, false],
+    [null, true],
+  ] as const)(
+    "dismisses only pane %s errors with composer slot=%s",
+    (paneId, composerSlot) => {
+      useConversationStore.setState({
+        currentConversationId: "main",
+        byId: {
+          main: { ...EMPTY_RUNTIME, error: "主聊保留" },
+          [paneId ?? DRAFT_KEY]: { ...EMPTY_RUNTIME, error: "本栏错误" },
+        },
+      });
+      if (composerSlot)
+        setComposerSendError(paneId ?? "__draft__", {
+          message: "本栏发送错误",
+          action: null,
+        });
+      renderComposer("bar", paneId);
+      fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+      expect(screen.queryByTestId("composer-failure-banner")).toBeNull();
+      expect(
+        useConversationStore.getState().byId[paneId ?? DRAFT_KEY].error,
+      ).toBeNull();
+      expect(useConversationStore.getState().byId.main.error).toBe("主聊保留");
+    },
+  );
+
+  it.each([false, true])(
+    "local composer removes orchestration in existing conversation=%s",
+    (existing) => {
+      deployment.local = true;
+      if (existing) seedOpenConversation("c-local");
+      renderComposer();
+      if (existing)
+        fireEvent.click(screen.getByRole("button", { name: "更多" }));
+      expect(screen.queryByRole("switch", { name: "统筹" })).toBeNull();
+      expect(screen.getByLabelText(/能力：/)).toBeTruthy();
+      expect(screen.getByLabelText(/权限：/)).toBeTruthy();
+    },
+  );
   it("defaults to card: world row outside the card, model in send cluster", () => {
     const { container } = renderComposer();
     expect(

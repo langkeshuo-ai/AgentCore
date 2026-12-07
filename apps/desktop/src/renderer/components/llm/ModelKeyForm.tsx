@@ -16,6 +16,7 @@ import {
   listByokProviderOptions,
   parseByokVendorId,
 } from "@/lib/byokProviderPresets";
+import { magpieErrorMessage } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { ApiError } from "@/services/api";
 import {
@@ -36,7 +37,7 @@ export const ADMIN_PRODUCT_FORBIDDEN_MESSAGE =
   "此账号为管理员账号，请使用管理后台登录";
 
 const BASE_URL_HINT =
-  "须为云端可访问的公网地址，内网通常不可用；只填域名会补 /v1，已有路径原样使用。";
+  "填写 AgentCore 服务端可访问的地址；只填域名会补 /v1，已有路径原样使用。";
 
 /**
  * 404/501 on model-config routes usually means the desktop build is calling a
@@ -50,6 +51,8 @@ export function modelConfigApiErrorMessage(
   fallback: string,
 ): string {
   if (e instanceof ApiError) {
+    const magpie = magpieErrorMessage(e.code, e.serverMessage);
+    if (magpie) return magpie;
     if (e.code === "ADMIN_PRODUCT_FORBIDDEN") {
       return ADMIN_PRODUCT_FORBIDDEN_MESSAGE;
     }

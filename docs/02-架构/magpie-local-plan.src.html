@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AgentCore Local Sources</title>
+<link rel="stylesheet" href="htmlplan.css">
+<script src="htmlplan.js" defer></script>
+<style data-mock-shared>
+.ui{font:14px/1.5 system-ui,sans-serif;color:#25241f;background:#fff;border:1px solid #d8d4ca;border-radius:10px;padding:16px;box-sizing:border-box}.ui p{margin:8px 0}.ui small{color:#666}.ui .badge{display:inline-block;background:#f3f1eb;padding:4px 9px;border-radius:5px}.ui .row{padding:9px 0;border-top:1px solid #eee}.ui .action{display:inline-block;padding:6px 10px;border:1px solid #aaa;border-radius:6px}.ui .warn{color:#994515}
+</style>
+<body>
+<header>
+<h1>Local Model Sources in AgentCore</h1>
+<details class="thread"><summary>Why · 4 requests</summary>
+<doc-quote via="prompt" from="the user">请调整系统架构：不再需要“客户端统筹”作为配置工具。供应商接入统一由 Magpie 接管，并自动完成与本地 Magpie 的连接，无需手动配置。请据此修改方案，说明具体改造范围、接入流程、配置项、兼容性及验收标准。</doc-quote>
+<doc-quote via="prompt" from="the user">按你的评估修订方案，然后在我的分支上实施并验证</doc-quote>
+<doc-quote via="prompt" from="the user">消息／消息隐私 订阅 删除吧   ，图片不用添加文案在添加一下设置，还需要添加供应商来自己添加，统筹删除了 输入框这个选项也剔除</doc-quote>
+<doc-quote via="prompt" from="the user">在 AgentCore 内直接添加</doc-quote>
+</details>
+</header>
+<main><doc-plan>
+<doc-claim id="connection"><p>AgentCore still finds the local Magpie without manual gateway settings.</p>
+<doc-mock frame="none" w="500"><template><div class="ui"><b>Magpie</b>　已连接 · 30 个模型　<small>版本 0.1.4916</small>　<span class="action">刷新状态</span></div></template></doc-mock>
+<doc-note tone="info">The last request adds direct suppliers. It replaces the old Magpie-only scope.</doc-note>
+<doc-claim><p>The local API owns discovery and the gateway connection.</p>
+<doc-code title="Discovery rules" lang="text"><script type="text/plain">
+Read only the port field from Magpie settings.json.
+Try that port, then 3425. Remove duplicate ports.
+Require loopback and GET /api/hello name=magpie.
+Then GET /v1/models for chat only.
+Per request: 2 s. Total discovery budget: 10 s.
+Catalog cache: 60 s. Error cache: 3 s.
+Reject redirects and environment proxies.
+An auth refusal stops the search across ports.
+Do not start, stop, restart, or configure shared Magpie.
+Do not import its supplier secrets.
+</script></doc-code></doc-claim>
+<doc-claim><p>The Magpie card keeps status, version, and refresh only.</p>
+<doc-code title="Card rules" lang="text"><script type="text/plain">
+Keep the card compact. Add no explanatory paragraph.
+Keep supplier forms available if Magpie status fails.
+Build-time local mode does not depend on a successful status request.
+The public app label magpie-agentcore is not a supplier secret.
+Refresh status only. Do not replay inference or tool calls.
+</script></doc-code>
+<doc-claim at="apps/desktop/src/renderer/pages/more/ProviderSettings.tsx:40"><p><b>ProviderSettings.tsx:40</b> · ProviderSettings()</p><doc-code src="apps/desktop/src/renderer/pages/more/ProviderSettings.tsx" lines="40-77"></doc-code></doc-claim>
+</doc-claim>
+</doc-claim>
+<doc-claim id="suppliers"><p>The user can add direct suppliers in AgentCore.</p>
+<doc-mock frame="none" w="440"><template><div class="ui"><b>服务商</b><div class="row"><span class="action">添加服务商</span></div><div class="row">厂商预设　自定义</div><div class="row">名称　自建服务商</div><div class="row">Base URL　https://supplier.example/v1</div><div class="row">API Key　••••••••</div><div class="row"><span class="action">取消</span>　<span class="action">添加</span></div></div></template></doc-mock>
+<doc-claim><p>The existing forms and encrypted records hold direct supplier settings.</p>
+<doc-code title="Supplier rules" lang="text"><script type="text/plain">
+Reuse ModelKeyForm, presets, LlmProviderService, and KeyEncryptor.
+Keep owner checks, URL/Key validation, and masked list responses.
+Keep create, edit, and delete available in local mode.
+Saving does not run an automatic paid probe.
+An empty model group still permits manual model entry.
+Do not import installed profiles or old supplier secrets.
+Delete only a row that the user selects and confirms.
+</script></doc-code></doc-claim>
+<doc-claim><p>Each selected model keeps its source and provider identity.</p>
+<doc-schema id="selection" lang="ts" title="Model selection contract · sketch"><script type="text/plain">
+type LocalSelection =
+  | { origin: 'magpie'; model: string; provider_id: null }
+  | { origin: 'byok'; model: string; provider_id: string };
+type LocalRef = `@magpie/${string}` | `@byok/${string}/${string}`;
+type WorkerSelection = LocalSelection | null; // null follows main.
+// Magpie model IDs are opaque, with a 2048-character limit.
+// BYOK credentials use source=user internally.
+// ModelConfig uses byok; do not merge these two enums.
+// Compare model, origin, and provider_id for profile parameters.
+</script></doc-schema>
+<doc-claim at="apps/server/agentcore/llm/model_selection.py:137"><p><b>model_selection.py:137</b> · turn_profiles_for_turn()</p><doc-code src="apps/server/agentcore/llm/model_selection.py" lines="137-161"></doc-code></doc-claim>
+</doc-claim>
+</doc-claim>
+<doc-claim id="routing"><p>Model calls use the source that the user selects.</p>
+<doc-mock frame="terminal" title="Required paths" w="500"><template>Renderer / background tasks -> Local API + product auth
+Sidecar -> narrow inference ticket -> Local API
+
+Local API -> selected Magpie -> Magpie routes
+          OR selected owner BYOK -> existing vendor protocol
+
+No silent payer change. No local platform credentials.</template></doc-mock>
+<doc-claim><p>Main, worker, background, and delegate calls keep the same identity.</p>
+<doc-code title="Route rules" lang="text"><script type="text/plain">
+Parse explicit @magpie/... and @byok/UUID/... local refs only.
+Keep bare UUID/... and vendor/... IDs opaque.
+Strip only product refs before upstream calls.
+Missing explicit source -> ValidationError, never the default provider.
+Keep source identity in fallback TurnProfiles and Sidecar proxy calls.
+Keep explicit delegate/debate BYOK selection.
+Keep the default multi-model Magpie selection rule.
+Keep hosted first-slash routing behavior outside local mode.
+</script></doc-code></doc-claim>
+<doc-claim><p>Strict or unknown policies block direct supplier calls.</p>
+<doc-code title="Network rules" lang="text"><script type="text/plain">
+Default policy: magpie_managed.
+This policy admits a selected owner BYOK source.
+strict_local rejects direct sources, including loopback URLs.
+Unknown policies reject direct calls.
+A local URL does not prove local downstreams or fallback.
+The API enforces the final source and policy after a narrow ticket.
+Keep JWT, cookie/CSRF, ownership, Host, and Origin protections.
+Do not claim strict offline success.
+</script></doc-code></doc-claim>
+</doc-claim>
+<doc-claim id="interface"><p>The local UI hides messages, subscriptions, and composer orchestration.</p>
+<doc-mock frame="none" w="440"><template><div class="ui"><b>设置</b><div class="row">服务商</div><div class="row">模型与能力</div><div class="row">外观</div><div class="row">关于</div><div class="row"><b>输入框</b>　输入消息…　<span class="action">发送</span></div></div></template></doc-mock>
+<doc-claim><p>Navigation and direct routes follow the same local rule.</p>
+<doc-code title="Local UI rules" lang="text"><script type="text/plain">
+Remove Messages, Message Privacy, Subscription, Sponsor, and Notices destinations.
+Cover sidebar, settings, command palette, direct paths, and subpaths.
+Cover usage, quota errors, About, and manual links.
+Remove the orchestration switch in draft and existing-conversation composers.
+Do not start interpersonal IM realtime in local mode.
+Keep device identity and the model stream.
+Keep hosted features and background multi-agent capability.
+</script></doc-code>
+<doc-claim at="apps/desktop/src/renderer/lib/deployment.ts:6"><p><b>deployment.ts:6</b> · isLocalDeployment()</p><doc-code src="apps/desktop/src/renderer/lib/deployment.ts" lines="6-23"></doc-code></doc-claim>
+</doc-claim>
+</doc-claim>
+<doc-claim id="data"><p>Source failures keep history and never select another payer.</p>
+<doc-mock frame="none" w="440"><template><div class="ui"><b>所选模型来源不可用</b><p>请手动改选模型。</p><p class="warn">不会自动切换到 Magpie 或其他服务商。</p></div></template></doc-mock>
+<doc-claim><p>Source errors do not delete records or expire product authentication.</p>
+<doc-code title="Failure and data rules" lang="text"><script type="text/plain">
+Missing, deleted, or undecryptable selected source -> explicit failure.
+Do not replay inference, streams, or tool side effects.
+Keep historical IM, subscription, model, and delegate data.
+Do not rewrite historical snapshots or automatically migrate old keys.
+Keep PostgreSQL, filesystem assets, and authoritative turn_journal.
+Rollback requires matching code, schema, and an authorized data backup.
+Do not reset, restore, clean, or delete user data to pass tests.
+</script></doc-code></doc-claim>
+<doc-claim><p>The latest validation is not yet accepted.</p>
+<doc-code title="Current evidence · 2026-12-06" lang="text" caption="Each result applies only to the stated test." collapsed><script type="text/plain">
+Evidence: ../magpie-validation-20261206/
+Current criteria: docs/02-架构/local-provider-ui-change.md
+Frontend: 11 files, 189 tests passed; exit 0.
+Targeted backend identity/direct-source run: 176 passed; exit 0.
+First isolated mutation run: 10/10 killed; exit 0.
+Final concurrent runs failed on Python import timeouts.
+  Combined backend: 478 passed, 1 timeout failure; exit 1.
+  Build: relocated Python import timed out; exit 1.
+  New mutation import preflight timed out; exit 1.
+Unchanged startup tests passed serially: 2 passed in 46.24s; exit 0.
+Serial combined regression: 478 passed, 1 timeout failure; exit 1.
+  The same test failed with the other parameter after 190.09s.
+  The next mutation run did not start.
+A separate main import took 42.156 s; exit 0. The cause is not known.
+Latest serial build: full API, Sidecar, desktop-local, Windows package; exit 0.
+  FULL_API_IMPORT_OK modules=18. LOCAL_PACKAGE_PASS resources_present=true.
+  This result does not prove native interaction or installer behavior.
+Native run 1 failed after 3 checks; run 2 failed after 6.
+  The revised fixture reads grouped/messages data and reloads the renderer.
+Latest native run: LOCAL_ELECTRON_PASS checks=11; exit 0.
+Latest package copy: LOCAL_ELECTRON_PACKAGED_PASS checks=12; exit 0.
+  Both runs stopped their databases and kept product bundles unchanged.
+  Both runs report no inference request and no uncaught renderer error.
+  The package copy changed only manifest.main for the QA bootstrap.
+  The package copy also initialized the real bundled Sidecar.
+The later serial backend still failed: 478 passed, 1 timeout; exit 1.
+  Duration: 194.88 s. The startup child kept its 45 s limit.
+  The cause is not known. No timeout or assertion was changed.
+The last isolated mutation run passed: 10/10 killed; exit 0.
+  SNAPSHOT_IMPORTS_OK modules=6. No live source was changed.
+  Backend and frontend baseline/restored runs all returned exit 0.
+The final acceptance still fails because the combined backend timed out.
+Keep all failures. Do not add overlapping test counts.
+Old Magpie-only results remain historical in the Markdown records.
+No real inference, strict offline, installer, or restore result is proven.
+</script></doc-code></doc-claim>
+</doc-claim>
+<doc-claim aux="shared"><p>Electron owns only its API, PostgreSQL, and Sidecar processes.</p>
+<doc-schema id="policy" title="Local runtime boundary · sketch" lang="ts"><script type="text/plain">
+type LocalRuntimeBoundary = {
+  apiPort: 18474;
+  postgresPort: 18475;
+  apiMode: 'local';
+  desktopBuildMode: 'desktop-local';
+  networkPolicy: 'magpie_managed' | 'strict_local';
+  envFile: 'local.env'; // Explicit protected absolute path at runtime.
+  profileStorage: 'OS-encrypted';
+};
+// Port conflict -> refuse startup, never kill the port owner.
+// No fallback to .env or .env.production. No Redis requirement.
+// Shared Magpie and its supplier configuration stay outside this lifecycle.
+</script></doc-schema></doc-claim>
+<doc-claim aux="scope"><p>The change keeps existing data, security, licenses, and hosted behavior.</p>
+<ul>
+<li>The user authorized direct suppliers and local UI changes in the current branch.</li>
+<li>Keep prior uncommitted work. Do not commit or push.</li>
+<li>Use disposable profiles and fixture keys for tests. Do not read installed secrets.</li>
+<li>Do not make paid or unknown-cost inference calls or change shared Magpie.</li>
+<li>Windows x64 is the only test target. Other platforms and full hosted tests remain untested.</li>
+<li>Packaged QA changes only a disposable manifest entry. It does not prove an untouched installer.</li>
+<li>Give actual commands, output, exit codes, and pending targets. Keep the plan private.</li>
+</ul>
+<doc-note tone="info">Implementation is authorized. No new Respond step blocks the work.</doc-note>
+</doc-claim>
+</doc-plan></main></body></html>

@@ -46,10 +46,12 @@ function ensureLoad(conversationId: string, messageId: string): void {
     includeCausal: true,
   })
     .then((data) => {
+      if (inflight.get(key) !== promise) return;
       entries.set(key, { data, loading: false, error: null });
       notify(key);
     })
     .catch((e) => {
+      if (inflight.get(key) !== promise) return;
       // 404 = no audit rows yet (observe/workspace solo turns) — empty, not error.
       const empty = e instanceof ApiError && e.status === 404;
       entries.set(
@@ -61,7 +63,7 @@ function ensureLoad(conversationId: string, messageId: string): void {
       notify(key);
     })
     .finally(() => {
-      inflight.delete(key);
+      if (inflight.get(key) === promise) inflight.delete(key);
     });
 
   inflight.set(key, promise);

@@ -30,7 +30,8 @@ function paneTitle(
   return titles.get(id)?.trim() || "对话";
 }
 
-function useBesideHydrate(
+/** Shared persisted-pane hydration; mounting never changes page focus. */
+export function useBesideHydrate(
   id: string | null,
   enabled: boolean,
 ): { phase: ConversationHydratePhase; retry: () => void } {

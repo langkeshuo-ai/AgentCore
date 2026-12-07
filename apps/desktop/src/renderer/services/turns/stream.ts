@@ -70,6 +70,13 @@ export interface SendTurnSpec {
   optimisticUserId: string;
   /** 必填分流；空闲开跑传 ``steer``。 */
   delivery?: "steer" | "queue";
+  /** Confirmed local destination and identity; never overrides normal routing. */
+  acceptedLocalTurn?: {
+    rootId: string;
+    subpath: string;
+    messageId: string;
+    traceId: string;
+  };
 }
 
 function setExecutionVia(conversationId: string, via: "sidecar" | null): void {
@@ -154,6 +161,7 @@ export async function sendTurn(spec: SendTurnSpec): Promise<SendTurnResult> {
     agentMentions = [],
     optimisticUserId,
     delivery = "steer",
+    acceptedLocalTurn,
   } = spec;
   const store = useConversationStore.getState();
   // A new send takes the stream — stop GET-attach retries so we never race a
@@ -231,6 +239,16 @@ export async function sendTurn(spec: SendTurnSpec): Promise<SendTurnResult> {
       });
     }
     const sidecarTarget = liveSidecarTarget(bind);
+    if (
+      acceptedLocalTurn &&
+      (!sidecarTarget ||
+        sidecarTarget.rootId !== acceptedLocalTurn.rootId ||
+        sidecarTarget.subpath !== acceptedLocalTurn.subpath)
+    ) {
+      throw new StreamError("sidecar", undefined, {
+        serverMessage: "已确认的本地目标已改变；未投递，请重新预览。",
+      });
+    }
     throwIfCannotOpenStream(conversationId, ac.signal);
     traceTurnMilestone(conversationId, "sidecar_resolve", {
       target: sidecarTarget
@@ -272,6 +290,12 @@ export async function sendTurn(spec: SendTurnSpec): Promise<SendTurnResult> {
           subpath: sidecarTarget.subpath,
           content,
           optimisticUserId,
+          ...(acceptedLocalTurn
+            ? {
+                messageId: acceptedLocalTurn.messageId,
+                traceId: acceptedLocalTurn.traceId,
+              }
+            : {}),
           attachments,
           agentMentions,
           signal: ac.signal,
@@ -284,17 +308,30 @@ export async function sendTurn(spec: SendTurnSpec): Promise<SendTurnResult> {
           sidecarErr.code === "sidecar_turn_busy"
         ) {
           store.truncateAfter(optimisticUserId, conversationId);
-          await sendMidFlightMessage(
+          const queued = await sendMidFlightMessage(
             conversationId,
             content,
             attachments.length > 0 ? attachments : undefined,
-            delivery,
+            acceptedLocalTurn ? "queue" : delivery,
             agentMentions.length > 0 ? agentMentions : undefined,
             {
               sidecarTarget,
               userMessageId: optimisticUserId,
+              ...(acceptedLocalTurn
+                ? {
+                    messageId: acceptedLocalTurn.messageId,
+                    traceId: acceptedLocalTurn.traceId,
+                  }
+                : {}),
             },
           );
+          if (queued.kind === "error" || queued.kind === "blocked") {
+            store.setGenerating(false, conversationId);
+            store.setTurnPhase("failed", conversationId);
+            throw new StreamError("sidecar", undefined, {
+              serverMessage: "本地排队未获确认；请核对目标队列，不会自动重投。",
+            });
+          }
           useConversationStore.getState().setGenerating(true, conversationId);
           enterTurnStreaming(conversationId);
           setActiveSidecarTurn(
