@@ -117,6 +117,63 @@ async def test_write_failure_degrades_but_never_hangs(monkeypatch) -> None:
     assert all(f is not None and f.done() for f in (f_ok, f_bad, f_ok2))  # none hang
 
 
+async def test_breaker_stops_db_writes_after_consecutive_failures(monkeypatch) -> None:
+    """After _BREAKER_TRIP_AFTER consecutive failures, non-critical facts skip the DB.
+
+    An unreachable backend previously cost its per-call pool timeout (~2s) per fact;
+    the breaker caps that at N calls per turn and any later success re-opens writes.
+    """
+    from structlog.testing import capture_logs
+
+    tracker = _SessionTracker()
+    calls = 0
+    # Toggled mid-test: the conversation store is a cached singleton, so swapping
+    # the patched Repo class after store construction would not take effect.
+    healthy = {"ok": False}
+
+    class Repo:
+        def __init__(self, session: object) -> None:
+            pass
+
+        async def append(
+            self, *, turn_id, seq, conversation_id, trace_id, entry, overflow=False
+        ) -> int | None:
+            nonlocal calls
+            calls += 1
+            if not healthy["ok"]:
+                raise RuntimeError("db unreachable")
+            return calls - 1
+
+    _patch(monkeypatch, tracker, Repo)
+    writer = TurnJournalWriter(turn_id="m1", conversation_id="c1", trace_id="t1")
+
+    with capture_logs() as logs:
+        futures = [writer.schedule_append({"kind": f"k{i}"}) for i in range(10)]
+        await writer.flush()
+
+    from agentcore.runtime.journal.writer import _BREAKER_TRIP_AFTER
+
+    assert calls == _BREAKER_TRIP_AFTER  # tripped: facts 4..10 never touch the DB
+    assert all(f is not None and f.done() for f in futures)  # none hang
+    assert all(f.result() is None for f in futures)
+    assert writer.degraded is True
+    assert any(e.get("event") == "journal.breaker_open" for e in logs)
+
+    # One success resets the breaker and writes resume. Only critical
+    # (settlement) facts bypass the open breaker, so the reset arrives via a
+    # settlement write; afterwards non-critical facts flow again.
+    healthy["ok"] = True
+    with capture_logs() as logs2:
+        f_ok = writer.schedule_settlement_append({"kind": "recovers"})
+        await writer.flush()
+
+    assert f_ok is not None and f_ok.done() and f_ok.result() is not None
+    assert any(e.get("event") == "journal.breaker_reset" for e in logs2)
+    f_after = writer.schedule_append({"kind": "still-writing"})
+    await writer.flush()
+    assert f_after is not None and f_after.done() and f_after.result() is not None
+
+
 async def test_flush_without_any_appends_is_noop() -> None:
     writer = TurnJournalWriter(turn_id="m1", conversation_id="c1", trace_id="t1")
     await writer.flush()  # no drain task ever started → returns immediately

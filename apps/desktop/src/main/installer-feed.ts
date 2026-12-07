@@ -12,10 +12,11 @@ export type DesktopReleaseChannel = "stable" | "beta";
 
 export type LatestDesktopJson = {
   version?: string;
-  winUrl?: string;
-  macUrl?: string;
   winFilename?: string;
   macFilename?: string;
+  /** 安装包 sha512（electron-builder latest.yml 同源）；缺省时下载端不做哈希校验。 */
+  winSha512?: string;
+  macSha512?: string;
 };
 
 export function releaseChannelFromDefine(
@@ -86,13 +87,14 @@ function safeInstallerFilename(raw: string | null, expected: string): string {
 
 /**
  * 解析本机该下的安装包。永远按 version + 安全文件名重算 GitHub 直链，忽略
- * `latest.json` 的 winUrl/macUrl（含旧品牌域、任意主机）。
+ * `latest.json` 里的任何 URL 字段（winUrl/macUrl/旧品牌域）；sha512 原样带出供
+ * 下载端校验（旧 feed 无此字段 → 不校验）。
  */
 export function resolveInstallerArtifact(
   version: string,
   platform: string,
   latest: LatestDesktopJson | null,
-): { url: string; filename: string } | null {
+): { url: string; filename: string; sha512?: string } | null {
   const ver = version.trim();
   const fallbackName = installerFilename(ver, platform);
   if (!ver || !fallbackName) return null;
@@ -101,7 +103,18 @@ export function resolveInstallerArtifact(
     latestFilenameForPlatform(latest, platform),
     fallbackName,
   );
-  return { url: githubInstallerUrl(ver, filename), filename };
+  const sha512 = latest
+    ? platform === "win32"
+      ? nonEmpty(latest.winSha512) ?? undefined
+      : platform === "darwin"
+        ? nonEmpty(latest.macSha512) ?? undefined
+        : undefined
+    : undefined;
+  return {
+    url: githubInstallerUrl(ver, filename),
+    filename,
+    ...(sha512 ? { sha512 } : {}),
+  };
 }
 
 export function parseLatestDesktopJson(raw: unknown): LatestDesktopJson | null {
@@ -109,9 +122,9 @@ export function parseLatestDesktopJson(raw: unknown): LatestDesktopJson | null {
   const o = raw as Record<string, unknown>;
   return {
     version: nonEmpty(o.version) ?? undefined,
-    winUrl: nonEmpty(o.winUrl) ?? undefined,
-    macUrl: nonEmpty(o.macUrl) ?? undefined,
     winFilename: nonEmpty(o.winFilename) ?? undefined,
     macFilename: nonEmpty(o.macFilename) ?? undefined,
+    winSha512: nonEmpty(o.winSha512) ?? undefined,
+    macSha512: nonEmpty(o.macSha512) ?? undefined,
   };
 }

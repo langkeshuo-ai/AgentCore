@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { app } from "electron";
+import { killProcessTree, treeSpawnOptions } from "../proc-tree";
 
 // --- 传输层（与 child_process 解耦，便于单测）---
 
@@ -197,6 +198,8 @@ export function spawnTransport(config: SpawnConfig): Transport {
       // Bridge creds are per-turn via RPC (currentBrowserBridge), not spawn env.
     }),
     stdio: ["pipe", "pipe", "pipe"],
+    // POSIX 新会话使 killProcessTree 的 killpg 能覆盖整组；Windows 无需。
+    ...treeSpawnOptions(),
   });
   child.stdin.setDefaultEncoding("utf-8");
   child.stdout.setEncoding("utf-8");
@@ -240,7 +243,9 @@ export function spawnTransport(config: SpawnConfig): Transport {
       closeCb = cb;
     },
     close: () => {
-      child.kill();
+      // 树杀：sidecar 及其派生的孙进程（hook、credential helper、用户脚本）一起收，
+      // 不留孤儿占端口占 CPU（与 gitRun / exec 同一 helper）。
+      void killProcessTree(child);
     },
   };
 }

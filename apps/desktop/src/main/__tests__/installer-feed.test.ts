@@ -124,4 +124,28 @@ describe("installer-feed", () => {
       filename: "AgentCore-1.2.3-beta.1-mac-arm64.dmg",
     });
   });
+
+  it("carries the platform sha512 through and omits it when absent", () => {
+    const withHash = parseLatestDesktopJson({
+      version: "0.9.1",
+      winSha512: "win-hash",
+      macSha512: "mac-hash",
+    });
+    expect(resolveInstallerArtifact("0.9.1", "win32", withHash)).toEqual({
+      url: githubInstallerUrl("0.9.1", "AgentCore-0.9.1-win-x64.exe"),
+      filename: "AgentCore-0.9.1-win-x64.exe",
+      sha512: "win-hash",
+    });
+    expect(resolveInstallerArtifact("0.9.1", "darwin", withHash)).toEqual({
+      url: githubInstallerUrl("0.9.1", "AgentCore-0.9.1-mac-arm64.dmg"),
+      filename: "AgentCore-0.9.1-mac-arm64.dmg",
+      sha512: "mac-hash",
+    });
+    // Old feed without sha512 fields → no integrity check (backward compat).
+    const noHash = parseLatestDesktopJson({ version: "0.9.1" });
+    expect(resolveInstallerArtifact("0.9.1", "win32", noHash)).toEqual({
+      url: githubInstallerUrl("0.9.1", "AgentCore-0.9.1-win-x64.exe"),
+      filename: "AgentCore-0.9.1-win-x64.exe",
+    });
+  });
 });

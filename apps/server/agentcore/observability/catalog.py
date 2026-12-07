@@ -1030,6 +1030,8 @@ EVENTS: list[EventSpec] = [
     EventSpec(name='deploy.multi_worker_refused'),
     EventSpec(name='desk_folder_label.cloud_failed'),
     EventSpec(name='desk_folder_label.load_failed'),
+    EventSpec(name='desk_map.backend_failed'),
+    EventSpec(name='desk_map.path_failed'),
     EventSpec(name='desktop.external_mount_request'),
     EventSpec(name='desktop.external_mount_timeout'),
     EventSpec(name='desktop.host_op_request'),
@@ -1514,6 +1516,8 @@ EVENTS: list[EventSpec] = [
             'turn_id': FieldType('str'),
         },
     ),
+    EventSpec(name='journal.breaker_open'),
+    EventSpec(name='journal.breaker_reset'),
     EventSpec(name='journal.envelope_stamp_failed'),
     EventSpec(
         name='journal.failure_pack_failed',

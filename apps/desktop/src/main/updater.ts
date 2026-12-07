@@ -292,6 +292,7 @@ function pushDownloadProgress(transferred: number, total: number): void {
 async function resolvePendingInstaller(): Promise<{
   url: string;
   filename: string;
+  sha512?: string;
 }> {
   const version = pendingVersion.trim();
   if (!version) {
@@ -348,6 +349,7 @@ async function runDownload(): Promise<void> {
     await downloadHttpToFile({
       url: artifact.url,
       destPath,
+      expectedSha512: artifact.sha512,
       onProgress: ({ transferred, total }) => {
         pushDownloadProgress(transferred, total);
       },
@@ -413,12 +415,12 @@ function startSchedule(): void {
 /**
  * 初始化自动更新。**始终**注册 IPC 句柄；仅打包态接入检查调度与安装包下载。
  */
-export function initUpdater(window: BrowserWindow): void {
+export function initUpdater(window: BrowserWindow, enabled = true): void {
   mainWindow = window;
 
   ipcMain.handle(UPDATER_CHANNELS.getStatus, () => status);
 
-  if (!app.isPackaged) {
+  if (!enabled || !app.isPackaged) {
     autoInstallCapable = false;
     status = { phase: "unsupported", autoInstallCapable: false };
     ipcMain.handle(UPDATER_CHANNELS.configure, () => {});

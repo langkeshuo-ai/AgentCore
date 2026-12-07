@@ -76,7 +76,7 @@ describe("SubscriptionSettings", () => {
   it("marks the matching published seat as 当前 and turns its CTA into 续费", () => {
     renderPage({
       currentPlanId: "plus",
-      seatUntil: "2026-11-17T00:00:00Z",
+      seatUntil: "2099-01-15T00:00:00Z",
     });
     expect(screen.getByText("当前")).toBeTruthy();
     expect(
@@ -85,7 +85,7 @@ describe("SubscriptionSettings", () => {
     expect(screen.getAllByRole("link", { name: "去购买" })).toHaveLength(2);
     expect(
       screen.getByText(
-        new RegExp(`至 ${formatSeatUntil("2026-11-17T00:00:00Z")}`),
+        new RegExp(`至 ${formatSeatUntil("2099-01-15T00:00:00Z")}`),
       ),
     ).toBeTruthy();
   });
@@ -93,13 +93,13 @@ describe("SubscriptionSettings", () => {
   it("names a queued downgrade on the current card", () => {
     renderPage({
       currentPlanId: "flagship",
-      seatUntil: "2026-11-17T00:00:00Z",
+      seatUntil: "2099-01-15T00:00:00Z",
       pendingPlanId: "plus",
     });
     expect(
       screen.getByText(
         new RegExp(
-          `至 ${formatSeatUntil("2026-11-17T00:00:00Z")}，其后改为高级版`,
+          `至 ${formatSeatUntil("2099-01-15T00:00:00Z")}，其后改为高级版`,
         ),
       ),
     ).toBeTruthy();

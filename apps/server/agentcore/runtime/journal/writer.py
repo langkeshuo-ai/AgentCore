@@ -47,6 +47,14 @@ current_journal_writer: ContextVar[TurnJournalWriter | None] = ContextVar(
 # Future resolves to the durable journal seq (or None on skip / best-effort failure).
 _BufferItem = tuple[int | None, dict[str, Any], asyncio.Future[int | None], bool]
 
+# Consecutive best-effort write failures before the drain trips its breaker: once
+# tripped, non-critical facts resolve to None without touching the DB (the store's
+# per-call failure is already ~1-2s of pool timeout; without the breaker an
+# unreachable DB costs ~2s per fact, which hard-times out the governance suite).
+# shortcut: trip threshold is fixed, no backoff/half-open probe — a single success
+# resets it, which is enough for this serial one-consumer drain.
+_BREAKER_TRIP_AFTER = 3
+
 
 class TurnJournalWriter:
     """Append-on-emit journal writer for one turn.
@@ -95,6 +103,10 @@ class TurnJournalWriter:
         # (turn_id, kind, id) — process-local settlement dedupe (D8).
         # NOTE: multi-worker 化之前须迁共享存储（与持久化契约方案 §六同一部署约束）。
         self._settlement_dedupe: set[tuple[str, str, str]] = set()
+        # Consecutive best-effort append_journal failures; trips the breaker at
+        # _BREAKER_TRIP_AFTER so an unreachable DB stops costing ~2s per fact.
+        self._consecutive_write_failures = 0
+        self._breaker_open = False
 
     @property
     def degraded(self) -> bool:
@@ -233,6 +245,13 @@ class TurnJournalWriter:
                 if not future.done():
                     future.set_result(None)
                 continue
+            if self._breaker_open and not critical:
+                # Degraded already covers the fact-loss story; skip the DB entirely
+                # so an unreachable backend costs ~0s per fact instead of its
+                # per-call pool timeout.
+                if not future.done():
+                    future.set_result(None)
+                continue
             try:
                 allocated = await store.append_journal(
                     turn_id=self.turn_id,
@@ -244,6 +263,10 @@ class TurnJournalWriter:
                 )
                 if key is not None:
                     self._settlement_dedupe.add(key)
+                if self._breaker_open:
+                    logger.info("journal.breaker_reset", turn_id=self.turn_id)
+                self._breaker_open = False
+                self._consecutive_write_failures = 0
             except Exception as e:  # noqa: BLE001
                 self._degraded = True
                 logger.warning(
@@ -257,6 +280,17 @@ class TurnJournalWriter:
                     if not future.done():
                         future.set_exception(e)
                     continue
+                self._consecutive_write_failures += 1
+                if (
+                    not self._breaker_open
+                    and self._consecutive_write_failures >= _BREAKER_TRIP_AFTER
+                ):
+                    self._breaker_open = True
+                    logger.warning(
+                        "journal.breaker_open",
+                        turn_id=self.turn_id,
+                        consecutive_failures=self._consecutive_write_failures,
+                    )
                 allocated = None
             if not future.done():
                 future.set_result(allocated)
