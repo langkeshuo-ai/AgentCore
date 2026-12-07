@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Literal
 from urllib.parse import urlparse
 
 from agentcore.core.citation_tier import citation_tier_for_url
@@ -665,13 +665,3 @@ def dropped_host_samples(dropped: list[SearchResult], *, limit: int = 4) -> list
         if len(hosts) >= limit:
             break
     return hosts
-
-
-def injection_limits() -> dict[str, Any]:
-    """Expose tunables for tests / ops notes."""
-    return {
-        "max_inject": _MAX_INJECT_RESULTS,
-        "min_keep": _MIN_KEEP_RESULTS,
-        "min_score": _MIN_SCORE,
-        "snippet_max": _SNIPPET_MAX_CHARS,
-    }

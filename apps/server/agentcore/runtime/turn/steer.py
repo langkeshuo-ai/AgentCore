@@ -122,18 +122,6 @@ def format_steer_user_message(
     return text
 
 
-def is_accepting(conversation_id: str) -> bool:
-    return bool(conversation_id.strip()) and conversation_id.strip() in _accepting
-
-
-def accepting_execution_id(conversation_id: str) -> str | None:
-    cid = conversation_id.strip()
-    if not cid:
-        return None
-    eid = _accepting.get(cid)
-    return eid if eid else None
-
-
 def begin_accepting(conversation_id: str, *, execution_id: str = "") -> None:
     """Open the classic-steer window for this conversation (captain loop enter).
 

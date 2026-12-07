@@ -67,16 +67,6 @@ class DestructiveFsHit:
     """True when every known target is on :data:`CLEANUP_WHITELIST` (and non-empty)."""
 
 
-def is_cleanup_whitelist_name(name: str) -> bool:
-    """True when ``name`` (single path segment) is an ordinary cleanup directory."""
-    token = (name or "").strip().strip("/\\")
-    if not token:
-        return False
-    # Last segment only (``./node_modules`` / ``foo/node_modules``).
-    segment = token.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
-    return segment in CLEANUP_WHITELIST
-
-
 def _normalize_target_token(raw: str) -> str:
     text = (raw or "").strip().strip("\"'")
     text = text.replace("\\", "/")

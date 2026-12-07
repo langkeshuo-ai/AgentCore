@@ -15,9 +15,7 @@ from agentcore.runtime.audit.projector import (
     project_replan,
     project_run_deterministic_failure,
     project_run_redirect_ignored,
-    project_run_retry,
     project_tool_disabled,
-    project_write_conflict,
 )
 from agentcore.runtime.audit.recorder import AuditRecorder, current_audit_recorder
 
@@ -179,20 +177,6 @@ def on_tool_disabled(*, tool_name: str, run_id: str, failure_count: int) -> None
     )
 
 
-def on_write_conflict(*, path: str, run_id: str, owner_run_id: str) -> None:
-    recorder = current_audit_recorder.get()
-    if recorder is None or not recorder.active:
-        return
-    recorder.schedule(
-        project_write_conflict(
-            recorder,
-            path=path,
-            run_id=run_id,
-            owner_run_id=owner_run_id,
-        )
-    )
-
-
 def on_approval_swept(*, tool_names: list[str], swept: list[dict[str, str]]) -> None:
     recorder = current_audit_recorder.get()
     if recorder is None or not recorder.active:
@@ -206,29 +190,6 @@ def on_approval_swept(*, tool_names: list[str], swept: list[dict[str, str]]) -> 
             swept=swept,
         ),
         force=True,
-    )
-
-
-def on_run_retry(
-    *,
-    run_id: str,
-    attempt: int,
-    source: str,
-    error: str | None = None,
-    execution_id: str | None = None,
-) -> None:
-    recorder = current_audit_recorder.get()
-    if recorder is None or not recorder.active:
-        return
-    recorder.schedule(
-        project_run_retry(
-            recorder,
-            run_id=run_id,
-            attempt=attempt,
-            source=source,
-            error=error,
-            execution_id=execution_id,
-        )
     )
 
 

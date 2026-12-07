@@ -403,20 +403,6 @@ async def sync_durable_order(conversation_id: str) -> bool:
     return True
 
 
-async def delete_durable_conversation(conversation_id: str) -> None:
-    store = _store
-    if store is None:
-        return
-    try:
-        await store.delete_conversation(conversation_id)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(
-            "turn_queue.durable_write_failed",
-            conversation_id=conversation_id,
-            error=str(exc),
-        )
-
-
 async def drain_blocked(conversation_id: str) -> bool:
     """True when a restart-killed turn still owns the slot."""
     blocker = _blocker

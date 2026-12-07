@@ -18,11 +18,6 @@ logger = get_logger(__name__)
 _TAPE_RESUME_KINDS = (AskUserSuspension,)
 
 
-def try_resolve_tape_binding(conversation_id: str):
-    """Return a TapeBinding when demo replay is enabled and this conversation is bound."""
-    return resolve_binding(conversation_id)
-
-
 async def run_tape_turn_if_bound(
     *,
     conversation_id: str,

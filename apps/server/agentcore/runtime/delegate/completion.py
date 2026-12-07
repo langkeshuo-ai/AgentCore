@@ -41,29 +41,6 @@ _EXECUTION_TASK_HINTS = re.compile(
     re.IGNORECASE,
 )
 
-_RUNTIME_READY_TASK_HINTS = re.compile(
-    r"(?:"
-    r"启动(?:项目|应用|服务|服务器|开发服务器|dev)"
-    r"|把(?:这个|该)?项目跑起来|把服务跑起来|跑起来(?:项目|服务|应用|开发服务器)?"
-    r"|开发服务器|dev\s*server|长驻|后台进程|wait_for"
-    r"|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start)\b"
-    r"|(?:npx|bunx)\s+(?:vite|next|nuxt|webpack-dev-server)\b"
-    r"|vite\s+--host|next\s+dev|uvicorn\b|runserver\b|flask\s+run\b"
-    r")",
-    re.IGNORECASE,
-)
-
-_VERIFY_TASK_HINTS = re.compile(
-    r"(?:"
-    r"\btsc\b|vue-tsc\b|typecheck|type-check|pytest|vitest|\bjest\b|unittest"
-    r"|(?:npm|pnpm|yarn)\s+run\s+(?:test|build|typecheck|lint)\b"
-    r"|(?:npm|pnpm|yarn)\s+test\b"
-    r"|cargo\s+(?:test|check|build)\b|go\s+test\b"
-    r"|(?:mvn|gradlew?)\s+test\b"
-    r"|跑通测试|单元测试|集成测试|编译检查|类型检查|build\s*通过|测试通过"
-    r")",
-    re.IGNORECASE,
-)
 
 # ``.docx`` / ``.pdf`` are deliberately absent: they are user-side exports of
 # a landed ``.md``, so a Word / PDF target still lands with the sandbox withheld.
@@ -92,30 +69,6 @@ def plan_suggests_code_verification(plan: RunPlan) -> bool:
     for node in plan.nodes:
         text = (node.task or "").strip()
         if text and _EXECUTION_TASK_HINTS.search(text):
-            return True
-    return False
-
-def plan_suggests_runtime_ready(plan: RunPlan) -> bool:
-    """True when any task reads like start-a-long-running-process acceptance."""
-    for node in plan.nodes:
-        text = (node.task or "").strip()
-        if text and _RUNTIME_READY_TASK_HINTS.search(text):
-            return True
-    return False
-
-def plan_suggests_verify(plan: RunPlan) -> bool:
-    """True when any task reads like compile/test/build verify acceptance."""
-    for node in plan.nodes:
-        text = (node.task or "").strip()
-        if text and _VERIFY_TASK_HINTS.search(text):
-            return True
-    return False
-
-def plan_declares_artifacts(plan: RunPlan) -> bool:
-    """True when any worker deliverable declares a non-empty ``artifacts`` list."""
-    for node in plan.nodes:
-        d = node.deliverable
-        if d is not None and d.artifacts:
             return True
     return False
 
@@ -162,13 +115,6 @@ def plan_suggests_exec_office_deliverable(plan: RunPlan) -> bool:
                 return True
     return False
 
-def node_holds_write_tools(spec: Any) -> bool:
-    """真纯丙：不再用 ``spec.tools`` 白名单判断写盘能力；默认视为具备。
-
-    H2 已取消「只报告」硬卸写盘；本函数恒 True（写盘仍过用户授权 / write_scope）。
-    """
-    del spec
-    return True
 
 def execution_capability_warning(
     plan: RunPlan,
@@ -618,9 +564,6 @@ def _verify_failure_rows(transcript: list[LLMMessage]) -> list[dict[str, str]]:
         )
     return out
 
-def _verify_failure_descriptions(transcript: list[LLMMessage]) -> list[str]:
-    """Human one-liners for verify-shaped tool failures present in ``transcript``."""
-    return [row["description"] for row in _verify_failure_rows(transcript)]
 
 def collect_verify_failure_gaps(
     plan: RunPlan,

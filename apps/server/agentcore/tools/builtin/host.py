@@ -137,10 +137,6 @@ def host_call_is_shell(arguments: dict[str, Any] | None) -> bool:
     return host_action_name(arguments) == "shell"
 
 
-def host_call_is_gui_attach(arguments: dict[str, Any] | None) -> bool:
-    return host_action_name(arguments) == "attach"
-
-
 def host_call_requires_approval(arguments: dict[str, Any] | None) -> bool:
     """Shell commands and attach hit the host axis; snapshot/click/type do not.
 

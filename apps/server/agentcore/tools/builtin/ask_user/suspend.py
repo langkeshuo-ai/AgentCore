@@ -86,12 +86,3 @@ async def persist_suspension(
         suspension_kind="ask_user",
         message_id=tool.message_id or "",
     )
-
-
-async def drop_suspension(tool: AskUserTool) -> None:
-    """Delete the durable frame after a live in-process resolve (2b; rare hot path).
-
-    Primary path is 挂起即收口 (②): frame stays until cold ``POST .../resume`` claims it.
-    """
-    if can_persist_suspension(tool) and tool.suspension_deleter is not None:
-        await tool.suspension_deleter(tool.message_id or "")

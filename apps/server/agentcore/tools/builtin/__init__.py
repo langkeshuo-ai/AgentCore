@@ -416,23 +416,6 @@ def file_mutation_tool_names() -> frozenset[str]:
     )
 
 
-def file_only_tool_names() -> frozenset[str]:
-    """Tools an organize worker may hold: workspace read + mutation (no run/browser)."""
-    return frozenset(
-        {
-            "read",
-            "write",
-            "edit",
-            "file_list",
-            "glob",
-            "file_delete",
-            "file_batch",
-            "grep",
-            "git",
-        }
-    )
-
-
 def delegation_grantable_tool_names() -> frozenset[str]:
     """Tools covered by a per-delegation grant (统一授权白名单).
 

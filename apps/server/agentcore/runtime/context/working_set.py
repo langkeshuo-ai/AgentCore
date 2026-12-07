@@ -447,11 +447,3 @@ async def load_fold_tool_traces(turn_ids: Sequence[str]) -> list[FoldToolTrace]:
             )
         )
     return traces
-
-
-async def build_fold_tool_traces(turn_ids: Sequence[str]) -> str:
-    """Clipped tool-trace block for the summarizer, or ``\"\"``."""
-    from agentcore.conversation.compact_prompt import render_tool_traces
-
-    return render_tool_traces(await load_fold_tool_traces(turn_ids))
-

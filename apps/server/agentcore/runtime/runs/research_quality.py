@@ -103,15 +103,6 @@ def promote_brief_to_deliverable(
     return f"{head}\n\n{bullets}"
 
 
-def deliverable_signals_long_form(deliverable: Any) -> bool:
-    """Retired: long-form audit no longer keys off deleted length fields.
-
-    Always False. Kept so call sites / tests can assert the leg is gone.
-    """
-    _ = deliverable
-    return False
-
-
 def plan_signals_long_form_audit(plan_nodes: object) -> bool:
     """Retired: hard audit no longer keys off a named pipeline.
 
@@ -475,12 +466,3 @@ def collect_evidence_deficit_gaps(
 # ``delivery_gaps``（经 collect_worker_gaps 进卡）；本模块不再按路径生成。
 
 REASON_THIN_REVIEW = "thin_review"
-
-
-def collect_thin_review_gaps(
-    plan_nodes: object,
-    results: dict[str, Any],
-) -> list[dict[str, str]]:
-    """Retired: no ``reviews/`` cabinet gate. Always empty."""
-    _ = plan_nodes, results
-    return []

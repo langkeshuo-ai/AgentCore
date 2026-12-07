@@ -79,13 +79,6 @@ def cloud_sandbox_health_failure() -> tuple[str, str | None] | None:
     return _verdict.failure
 
 
-def cloud_sandbox_health_age_seconds() -> float | None:
-    """Seconds since the cached verdict was formed; ``None`` if never probed."""
-    if _verdict is None:
-        return None
-    return max(time.monotonic() - _verdict.at_monotonic, 0.0)
-
-
 def reset_cloud_sandbox_health_for_tests() -> None:
     """Clear the process-wide cache so tests cannot leak health across cases."""
     global _verdict, _refresh_task

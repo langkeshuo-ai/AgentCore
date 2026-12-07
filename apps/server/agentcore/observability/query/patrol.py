@@ -36,7 +36,6 @@ from agentcore.observability.query.failure_families import (
     CompiledRegistry,
     clip_diagnostic_value,
     compile_registry,
-    family_digests,
     registry_digest,
     resolve_family_key,
 )
@@ -870,8 +869,3 @@ def write_snapshot(snapshot: PatrolSnapshot, path: Path) -> Path:
         encoding="utf-8",
     )
     return path
-
-
-def family_digest_map() -> dict[str, str]:
-    """给 CLI 用的口径指纹表。"""
-    return family_digests()

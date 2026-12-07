@@ -231,7 +231,6 @@ def test_runtime_does_not_import_turn_persistence() -> None:
 # closer) are injections and do not appear here. A new import fails this test.
 _RUNTIME_CONVERSATION_ALLOWLIST: frozenset[tuple[str, str]] = frozenset(
     {
-        ("context/working_set.py", "agentcore.conversation.compact_prompt"),
         ("engine/window_compact.py", "agentcore.conversation.compact_prompt"),
         ("journal/persist.py", "agentcore.conversation.history"),
         ("resolve/attachment_conversation.py", "agentcore.conversation.log_export"),

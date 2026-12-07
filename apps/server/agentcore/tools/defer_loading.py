@@ -73,13 +73,6 @@ def should_stamp_vendor_defer_loading(
     return resolve_wire_dialect(model).defer_loading
 
 
-def openai_tool_name(item: dict) -> str:
-    fn = item.get("function")
-    if isinstance(fn, dict):
-        return str(fn.get("name") or "")
-    return str(item.get("name") or "")
-
-
 def stamp_anthropic_defer_loading(tools: list[dict]) -> list[dict]:
     """Annotate an already-converted Anthropic ``tools`` list. Never mutates input."""
     if not tools:

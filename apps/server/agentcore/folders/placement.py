@@ -94,11 +94,6 @@ async def resolve_folder_placement(
     return FolderPlacement(folder_id=folder_id, rel_path=rel_path)
 
 
-def placement_of(folder: Folder) -> FolderPlacement:
-    """已经手握 ORM 行时的零查询版本。"""
-    return FolderPlacement(folder_id=folder.id, rel_path=folder.rel_path)
-
-
 async def resolve_workspace_paths(
     *,
     user_id: str,

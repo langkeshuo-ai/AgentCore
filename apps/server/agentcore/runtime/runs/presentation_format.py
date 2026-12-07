@@ -29,7 +29,6 @@ from agentcore.runtime.facts import Fact, FactKind, current_fact_log, record_tur
 DEFAULT_FORMAT_ID = "f_default"
 DEFAULT_FORMAT_LABEL_PPTX = "PowerPoint（.pptx）"
 DEFAULT_FORMAT_LABEL_MARP = "Marp Markdown 幻灯片"
-DEFAULT_FORMAT_LABEL_OUTLINE = "仅讲稿大纲"
 
 # Canonical delivery-form hints for teaching / option labels (ids still minted f0/f1…).
 SUGGESTED_FORMAT_LABELS: tuple[str, ...] = (
@@ -76,23 +75,6 @@ class PresentationFormatConfirmedFact:
             },
             ts=ts,
         )
-
-
-def presentation_pptx_silent_md_error() -> str:
-    return (
-        "用户已确认交付形态为 PowerPoint（.pptx），且本回合具备 code_execute："
-        "禁止静默改成只交 .md / Marp。"
-        "请在 tasks / deliverable.artifacts 中声明 .pptx（如 course.pptx），"
-        "由 worker 用 python-pptx 生成真幻灯片；若要改用 Marp，须先经 ask_user 重选形态。"
-    )
-
-
-def presentation_pptx_no_exec_soft_tip() -> str:
-    return (
-        "[能力提示] 用户已选 .pptx，但本回合无 code_execute："
-        "可用 Marp/Slidev .md 或「生成脚本+说明」并明示缺口，"
-        "勿假称已交付可直接打开的 PowerPoint。"
-    )
 
 
 # Confirmed format looks like real PowerPoint (not Marp / outline).

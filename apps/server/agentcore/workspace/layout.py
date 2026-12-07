@@ -64,15 +64,6 @@ def discover_user_ids(workspaces_base: Path | None = None) -> list[str]:
         return []
 
 
-def flat_folder_dir(*, user_id: str, folder_id: str, workspaces_base: Path | None = None) -> Path:
-    """迁移前那套 ``workspaces/<user>/<folder_id>/`` 平铺落点。
-
-    §5.4 之后没有任何活路径指向这里，但存量迁移和幽灵清理都得先找到它。
-    """
-    base = workspaces_base if workspaces_base is not None else workspaces_base_path()
-    return base / user_id / folder_id
-
-
 def iter_flat_folder_dirs(workspaces_base: Path | None = None) -> list[tuple[str, str, Path]]:
     """所有 ``workspaces/<user>/<uuid>/`` 目录：``(user_id, folder_id, path)``。
 

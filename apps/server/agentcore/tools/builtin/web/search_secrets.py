@@ -15,24 +15,3 @@ def search_encryptor() -> KeyEncryptor | None:
     except ValueError:
         logger.error("search.key_malformed")
         return None
-
-
-def decrypt_search_key(ciphertext: bytes | None) -> str:
-    if not ciphertext:
-        return ""
-    enc = search_encryptor()
-    if enc is None:
-        return ""
-    try:
-        return enc.decrypt(ciphertext).decode()
-    except Exception:  # noqa: BLE001 — a bad ciphertext is an empty key, not a crash
-        logger.warning("search.key_decrypt_failed")
-        return ""
-
-
-def mask_search_key(plaintext: str) -> str | None:
-    if not plaintext:
-        return None
-    if len(plaintext) <= 4:
-        return "••••"
-    return f"••••{plaintext[-4:]}"

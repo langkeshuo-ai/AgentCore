@@ -317,36 +317,6 @@ async def cloud_write_user_rule(
     return await _cloud_rule_mutate(creds, path="/rules/write", payload=payload, op="rules_write")
 
 
-async def cloud_read_user_rule(
-    creds: AccountCredentials,
-    *,
-    name: str,
-    folder_id: str | None,
-) -> dict[str, Any]:
-    """POST ``…/account/rules/read`` → structured mutate result."""
-    return await _cloud_rule_mutate(
-        creds,
-        path="/rules/read",
-        payload={"folder_id": folder_id, "name": name},
-        op="rules_read",
-    )
-
-
-async def cloud_delete_user_rule(
-    creds: AccountCredentials,
-    *,
-    name: str,
-    folder_id: str | None,
-) -> dict[str, Any]:
-    """POST ``…/account/rules/delete`` → structured mutate result."""
-    return await _cloud_rule_mutate(
-        creds,
-        path="/rules/delete",
-        payload={"folder_id": folder_id, "name": name},
-        op="rules_delete",
-    )
-
-
 async def _cloud_rule_mutate(
     creds: AccountCredentials,
     *,

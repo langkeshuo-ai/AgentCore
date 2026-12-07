@@ -74,25 +74,6 @@ async def seed_assembly_skills_from_account(
         await session.commit()
 
 
-async def copy_assembly_skills(
-    session: AsyncSession, source_id: str, dest_id: str
-) -> None:
-    result = await session.execute(
-        select(AssemblySkill).where(AssemblySkill.assembly_id == source_id)
-    )
-    rows = list(result.scalars())
-    for skill in rows:
-        session.add(
-            AssemblySkill(
-                assembly_id=dest_id,
-                document_id=skill.document_id,
-                apply_mode=skill.apply_mode,
-            )
-        )
-    if rows:
-        await session.commit()
-
-
 async def note_account_rule(session: AsyncSession, doc: object) -> None:
     """Keep the starred assembly's membership aligned with an account-rule write.
 

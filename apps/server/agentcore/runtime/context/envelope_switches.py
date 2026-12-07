@@ -121,10 +121,6 @@ def reset_envelope_omissions(token: Token[frozenset[str]]) -> None:
     _OMITTED.reset(token)
 
 
-def current_omitted_projections() -> frozenset[str]:
-    return _OMITTED.get()
-
-
 def include_projection(projection_id: str) -> bool:
     """True when this conversation still tells the model that line."""
     return projection_id not in _OMITTED.get()

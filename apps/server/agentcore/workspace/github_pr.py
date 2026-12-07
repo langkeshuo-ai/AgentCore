@@ -132,11 +132,6 @@ async def _gh_auth_token() -> str | None:
     return token or None
 
 
-def github_auth_available_sync_hint() -> str:
-    """User-facing hint when no token could be resolved."""
-    return _AUTH_HINT
-
-
 async def fetch_default_branch(
     client: httpx.AsyncClient,
     *,

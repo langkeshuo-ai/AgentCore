@@ -138,13 +138,6 @@ def normalize_folder_id_param(raw: Any) -> str | None:
     return cleaned or None
 
 
-def normalize_local_subpath_param(raw: Any) -> str:
-    """RPC ``localSubpath`` → stripped str (null/blank = root itself)."""
-    if raw is None:
-        return ""
-    return str(raw).strip()
-
-
 def rpc_agent_mentions(params: dict[str, Any]) -> list[dict[str, Any]]:
     """startTurn ``agentMentions`` / ``agent_mentions`` → sanitized ``{agent_id, role}``."""
     from agentcore.core.mentions import to_stored_agent_mentions

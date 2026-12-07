@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
 import time
 from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass, field
@@ -97,6 +98,12 @@ RECENT_PRESENCE_SECONDS = 35.0
 # client must stop; reconnecting would tear down the session that just took over.
 FRAME_SUPERSEDED = "superseded"
 
+# Monotonic clocks tick coarsely (Windows: ~15 ms), so two back-to-back
+# registrations can share one registered_at. find()'s "most recently
+# registered" tiebreak falls back to this per-hub register order instead of
+# set-iteration order, which is otherwise arbitrary.
+_registration_seq = itertools.count()
+
 # Departure marks are only ever read inside the window above; prune once the map
 # grows past this so a long-lived process cannot accumulate dead devices.
 _LAST_SEEN_PRUNE_THRESHOLD = 512
@@ -121,9 +128,19 @@ class FulfillerSession:
     the route unregisters it from the hub.
     """
 
-    def __init__(self, identity: FulfillerIdentity, *, registered_at: float) -> None:
+    def __init__(
+        self,
+        identity: FulfillerIdentity,
+        *,
+        registered_at: float,
+        registration_seq: int = 0,
+    ) -> None:
         self.identity = identity
         self.registered_at = registered_at
+        # Stable order for the most-recent tiebreak when registered_at collides
+        # on one coarse clock tick. Defaults keep direct constructions (tests)
+        # working; the hub always assigns the real sequence.
+        self.registration_seq = registration_seq
         self._queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue(
             maxsize=_FULFILLER_QUEUE_MAXSIZE
         )
@@ -260,7 +277,11 @@ class FulfillerHub:
             caps=cap_set,
             roots={r for r in (roots or ()) if r},
         )
-        session = FulfillerSession(identity, registered_at=time.monotonic())
+        session = FulfillerSession(
+            identity,
+            registered_at=time.monotonic(),
+            registration_seq=next(_registration_seq),
+        )
         session._predecessor = existing
         self._by_user.setdefault(user_id, set()).add(session)
         self._by_device[key] = session
@@ -365,6 +386,12 @@ class FulfillerHub:
         """
         limit = RECENT_PRESENCE_SECONDS if within is None else within
         now = time.monotonic()
+        if limit <= 0:
+            # within=0.0 asks "is a departure still in front of us?" — no
+            # departure is, so only live sessions count. A stamp taken on the
+            # same 15 ms monotonic tick as this read gives age 0.0, which
+            # (age <= limit) would wrongly accept; pin zero to False here.
+            return False
         if device_id is not None:
             live = self._by_device.get((user_id, device_id))
             if live is not None and live.can_fulfil:
@@ -455,7 +482,9 @@ class FulfillerHub:
                 return origin
             if require_origin:
                 return None
-        return max(candidates, key=lambda s: s.registered_at)
+        return max(
+            candidates, key=lambda s: (s.registered_at, s.registration_seq)
+        )
 
     def has_fulfiller(
         self,

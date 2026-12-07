@@ -367,20 +367,6 @@ def format_interrupted_pass_note() -> str:
     )
 
 
-def format_soft_reminders(verdict: ContractVerdict) -> str:
-    """Render soft contract warnings as a handoff-style reminder (never a hard fail).
-
-    Empty when there are no ``warnings``. Safe to attach to debrief / CEO notes without
-    flipping acceptance.
-    """
-    if not verdict.warnings:
-        return ""
-    items = "\n".join(f"- {w}" for w in verdict.warnings)
-    return (
-        f"契约软提醒（未阻断验收，请 worker / CEO 确认处置）：\n{items}"
-    )
-
-
 # Node contract: which channel is the product. Identity is only ``<身份>``.
 # HOW / handoff topology / write-tool caution live on tools, consult, or the model.
 def describe_deliverable(deliverable: Deliverable | None) -> str:

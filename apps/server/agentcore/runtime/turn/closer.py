@@ -22,12 +22,6 @@ def set_user_stop_closer(closer: Any) -> None:
     _user_stop_closer = closer
 
 
-def reset_user_stop_closer_for_tests() -> None:
-    """Tests: drop the bound closer so salvage falls through to interrupt close."""
-    global _user_stop_closer
-    _user_stop_closer = None
-
-
 async def close_user_stop_turn(
     *,
     sink: EventSink,

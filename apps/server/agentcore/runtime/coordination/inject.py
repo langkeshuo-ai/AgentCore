@@ -21,7 +21,6 @@ from agentcore.runtime.coordination.session import (
     CoordinationEventKind,
     CoordinationSession,
 )
-from agentcore.runtime.delegate.team_synthesis import worker_output_blurb
 
 
 def _wave_expects_landing(session: CoordinationSession) -> bool:
@@ -295,18 +294,3 @@ def _format_one(
             lines.extend(mention.splitlines())
         return "\n".join(lines)
     return f"- {ev.kind.value}：{p}"
-
-
-def blurb_from_state(state: object) -> str:
-    """Best-effort one-line blurb; accepts RunState or falls back."""
-    try:
-        from agentcore.runtime.runs.types import RunState
-
-        if isinstance(state, RunState):
-            return worker_output_blurb(state)
-    except Exception:  # noqa: BLE001
-        pass
-    content = getattr(state, "content", None)
-    if isinstance(content, str) and content.strip():
-        return content.strip().splitlines()[0][:80]
-    return "（无摘要）"

@@ -48,10 +48,6 @@ def reset_omitted_factory_skills(token: Token[frozenset[str]]) -> None:
     _OMITTED.reset(token)
 
 
-def current_omitted_factory_skills() -> frozenset[str]:
-    return _OMITTED.get()
-
-
 def current_omit_factory_catalog() -> bool:
     """True when every current official HOW name is omitted."""
     omitted = _OMITTED.get()

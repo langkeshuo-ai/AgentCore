@@ -222,8 +222,6 @@ AI_ARCHIVE_FILE_SUFFIXES: frozenset[str] = frozenset(
 # below; this alias exists for callers / tests that mean "hide from AI".
 IGNORED_FILE_SUFFIXES: frozenset[str] = SYSTEM_IGNORED_FILE_SUFFIXES | AI_NOISE_FILE_SUFFIXES
 
-MAX_FILE_BYTES = 2_000_000  # skip files larger than ~2 MB during content scans
-
 
 def is_ignored_dir_name(name: str) -> bool:
     """Whether a single path segment is a system-noise directory (name-only)."""
@@ -576,23 +574,3 @@ def normalize_glob(glob_pat: str) -> str | None:
     if "/" in p:
         p = p.rsplit("/", 1)[-1]
     return p or None
-
-
-def read_text_file(path: Path) -> str | None:
-    """Read a regular text file, or ``None`` to skip it.
-
-    Skips symlinks (avoids following links out of the tree or into loops),
-    non-regular files, oversized files, and anything that isn't valid UTF-8 text
-    (a cheap, reliable binary filter).
-    """
-    try:
-        if path.is_symlink() or not path.is_file():
-            return None
-        if path.stat().st_size > MAX_FILE_BYTES:
-            return None
-    except OSError:
-        return None
-    try:
-        return path.read_text(encoding="utf-8")
-    except (UnicodeDecodeError, OSError):
-        return None

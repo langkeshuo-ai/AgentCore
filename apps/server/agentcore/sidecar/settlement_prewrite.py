@@ -98,22 +98,6 @@ async def prewrite_sidecar_resume_settlement(
     return entry
 
 
-def settlement_keys_in_entries(
-    entries: list[dict[str, Any]] | None,
-) -> set[tuple[str, str]]:
-    """Return ``{(resolved_kind, checkpoint_id)}`` present in journal entries."""
-    found: set[tuple[str, str]] = set()
-    for entry in entries or []:
-        kind = str(entry.get("kind") or entry.get("type") or "")
-        if not kind.endswith("_resolved"):
-            continue
-        payload = dict(entry.get("payload") or {})
-        cid = str(payload.get("checkpoint_id") or "")
-        if cid:
-            found.add((kind, cid))
-    return found
-
-
 _KIND_TO_RESOLVED = {
     "ask_user": "checkpoint_resolved",
 }

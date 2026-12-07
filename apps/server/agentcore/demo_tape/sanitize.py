@@ -136,14 +136,6 @@ def sanitize_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def sanitize_event_document(document: dict[str, Any]) -> dict[str, Any]:
-    """Sanitize ``events`` on a tape / fixture document (shallow copy of the envelope)."""
-    events = document.get("events")
-    if not isinstance(events, list):
-        return document
-    return {**document, "events": sanitize_events(events)}
-
-
 def _strip_synthetic_for_scan(text: str) -> str:
     """Remove allowlisted synthetic memory so residue checks only see leftovers."""
     return text.replace(SYNTHETIC_MEMORY_RULES, "").replace(DEMO_MEMORY_PLACEHOLDER, "")

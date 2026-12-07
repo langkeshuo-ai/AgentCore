@@ -35,7 +35,3 @@ SKILL_STORE_GROUP_SQL = (
 
 def empty_group_counts() -> dict[str, int]:
     return {name: 0 for name in SKILL_STORE_GROUPS}
-
-
-def is_skill_store_group(value: str | None) -> bool:
-    return value in SKILL_STORE_GROUPS

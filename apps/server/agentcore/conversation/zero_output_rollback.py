@@ -62,10 +62,6 @@ _TOKEN_KEYS: tuple[str, ...] = (
 )
 
 
-def is_zero_output_send_refusal_code(code: str | None) -> bool:
-    return bool(code) and code in ZERO_OUTPUT_SEND_REFUSAL_CODES
-
-
 def _paused_signal(value: object) -> bool:
     raw = getattr(value, "value", value)
     return isinstance(raw, str) and raw.strip().lower() == "paused"

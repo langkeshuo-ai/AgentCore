@@ -93,28 +93,6 @@ class AutomationDeliveryConfirmedFact:
         )
 
 
-def automation_toolshed_rejected_message() -> str:
-    return (
-        "当前记账交付形态与所选控制台原型气质不符："
-        "可运行自动化请手写组队；仅方案请手写 tasks 交方案文档。"
-        "若要做控制台原型，请先经 ask_user 重选「控制台原型」。"
-    )
-
-
-def automation_website_rejected_message() -> str:
-    return (
-        "当前记账交付形态为「仅方案」：请手写 tasks 交方案文档，"
-        "或经 ask_user 重选形态。"
-    )
-
-
-def automation_runnable_no_exec_soft_tip() -> str:
-    return (
-        "[能力提示] 用户已选可运行自动化，但本回合执行面有限："
-        "请如实降级交付（脚本+说明 / 可本地跑的草案），勿假称已部署可调度的线上 Agent。"
-    )
-
-
 def classify_delivery_kind(conf: DeliveryConfirmation | None) -> DeliveryKind | None:
     """Map ledger label → runnable | console | plan (None if unknown)."""
     if conf is None:
@@ -134,18 +112,6 @@ def classify_delivery_kind(conf: DeliveryConfirmation | None) -> DeliveryKind | 
     if conf.format_id == DEFAULT_FORMAT_ID and conf.source == "full_auto_default":
         return "runnable"
     return None
-
-
-def is_runnable_delivery(conf: DeliveryConfirmation | None) -> bool:
-    return classify_delivery_kind(conf) == "runnable"
-
-
-def is_console_prototype_delivery(conf: DeliveryConfirmation | None) -> bool:
-    return classify_delivery_kind(conf) == "console"
-
-
-def is_plan_only_delivery(conf: DeliveryConfirmation | None) -> bool:
-    return classify_delivery_kind(conf) == "plan"
 
 
 def format_options_look_like_automation(

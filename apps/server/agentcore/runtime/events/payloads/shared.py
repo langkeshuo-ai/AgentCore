@@ -75,14 +75,6 @@ class RunDebrief(WirePayload):
     motion_card: MotionCard | None = absent()
 
 
-class Vec3(WirePayload):
-    """3D position (R3F / Three.js Y-up): x=east, z=south, y=height."""
-
-    x: float
-    y: float
-    z: float
-
-
 class Citation(WirePayload):
     url: str
     title: str

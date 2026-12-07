@@ -13,7 +13,7 @@ from typing import Any
 from agentcore.core.error_codes import ErrorCode
 from agentcore.core.logging import get_logger
 from agentcore.db.base import async_session_factory
-from agentcore.db.repositories import MessageRepository, PausedTurnRepository
+from agentcore.db.repositories import PausedTurnRepository
 from agentcore.runtime.events import FinishReason
 
 logger = get_logger(__name__)
@@ -228,34 +228,3 @@ async def release_ceo_continue_claim(
             message_id=message_id,
             error=str(e),
         )
-
-
-async def message_is_ceo_paused(message_id: str, *, conversation_id: str) -> bool:
-    """True when the assistant row carries ``usage.outcome=paused`` (turn authority)."""
-    try:
-        async with async_session_factory() as db:
-            row = await MessageRepository(db).get_by_id(
-                message_id, conversation_id=conversation_id
-            )
-    except Exception as e:  # noqa: BLE001
-        logger.warning(
-            "suspension.ceo_continue_usage_peek_failed",
-            message_id=message_id,
-            error=str(e),
-        )
-        return False
-    if row is None:
-        return False
-    raw_usage = getattr(row, "usage", None)
-    usage = raw_usage if isinstance(raw_usage, dict) else {}
-    return usage.get("outcome") == "paused"
-
-
-async def host_turn_is_ceo_paused(conversation_id: str, host_turn_id: str) -> bool:
-    """Harvest backstop: lock or persisted ``outcome=paused`` on the host turn."""
-    mid = (host_turn_id or "").strip()
-    if not mid:
-        return False
-    if await peek_ceo_continue_lock(mid, conversation_id=conversation_id) is not None:
-        return True
-    return await message_is_ceo_paused(mid, conversation_id=conversation_id)
