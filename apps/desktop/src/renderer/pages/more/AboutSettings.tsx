@@ -29,7 +29,7 @@ import {
 } from "@/lib/releaseChannel";
 import { APP_PATHS } from "@/pages/toolbox/manual/paths";
 import { type VersionInfo, fetchVersion } from "@/services/system";
-import { useUpdatesStore } from "@/stores/updates";
+import { useUpdatesStore, usesAutoInstall } from "@/stores/updates";
 import type { UpdaterStatus } from "@shared/updater-contract";
 import { Loader2, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -47,16 +47,24 @@ function updateStatusText(status: UpdaterStatus): string | undefined {
     case "not-available":
       return "已是最新版本。";
     case "available":
-      return `发现新版本 ${status.version}，确认后下载安装包。`;
+      return `发现新版本 ${status.version}，确认后${
+        usesAutoInstall(status) ? "下载更新" : "下载安装包"
+      }。`;
     case "downloading":
-      return `正在下载安装包 ${status.version}…（${formatDownloadProgress({
-        percent: status.percent,
-        transferred: status.transferred,
-        total: status.total,
-        bytesPerSecond: status.bytesPerSecond,
-      })}）`;
+      return `正在下载${usesAutoInstall(status) ? "更新" : "安装包"} ${status.version}…（${formatDownloadProgress(
+        {
+          percent: status.percent,
+          transferred: status.transferred,
+          total: status.total,
+          bytesPerSecond: status.bytesPerSecond,
+        },
+      )}）`;
     case "downloaded":
-      return `安装包 ${status.version} 已下载，打开后按向导完成安装。`;
+      return usesAutoInstall(status)
+        ? `更新 ${status.version} 已下载，重启应用即可自动安装。`
+        : `安装包 ${status.version} 已下载，打开后按向导完成安装。`;
+    case "installing":
+      return `正在安装更新 ${status.version}，应用即将重启…`;
     case "error":
       return `更新失败：${status.message}`;
   }
@@ -108,9 +116,14 @@ function UpdateSection() {
   const status = useUpdatesStore((s) => s.status);
   const check = useUpdatesStore((s) => s.check);
   const install = useUpdatesStore((s) => s.install);
+  const installNow = useUpdatesStore((s) => s.installNow);
   const openUpdateDialog = useUpdatesStore((s) => s.openUpdateDialog);
 
-  const busy = status.phase === "checking" || status.phase === "downloading";
+  const auto = usesAutoInstall(status);
+  const busy =
+    status.phase === "checking" ||
+    status.phase === "downloading" ||
+    status.phase === "installing";
   const showDownloadPageLink = status.phase === "error";
   const downloadPageUrl = desktopDownloadUrlForChannel(clientReleaseChannel());
 
@@ -120,28 +133,36 @@ function UpdateSection() {
       description={updateStatusText(status)}
       divider
     >
-      {status.phase === "downloading" ? (
+      {status.phase === "downloading" || status.phase === "installing" ? (
         <div className="space-y-2">
-          <progress
-            className="h-2 w-full overflow-hidden rounded-full bg-muted [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary [&::-moz-progress-bar]:bg-primary"
-            value={Math.min(100, status.percent)}
-            max={100}
-          />
+          {status.phase === "downloading" ? (
+            <progress
+              className="h-2 w-full overflow-hidden rounded-full bg-muted [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary [&::-moz-progress-bar]:bg-primary"
+              value={Math.min(100, status.percent)}
+              max={100}
+            />
+          ) : null}
           <Button
             variant="neutral"
             size="md"
             disabled
             icon={<Loader2 size={14} className="animate-spin" />}
           >
-            下载中…
+            {status.phase === "downloading" ? "下载中…" : "正在安装…"}
           </Button>
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
           {status.phase === "downloaded" ? (
-            <Button size="md" onClick={() => void install()}>
-              打开安装包
-            </Button>
+            auto ? (
+              <Button size="md" onClick={() => void installNow()}>
+                立即重启并安装
+              </Button>
+            ) : (
+              <Button size="md" onClick={() => void install()}>
+                打开安装包
+              </Button>
+            )
           ) : null}
           {showDownloadPageLink ? (
             <a
@@ -357,16 +378,18 @@ export function AboutSettings() {
           contentClassName="space-y-3"
         >
           <p className="text-sm text-muted-foreground">
-            {!local && <>
-              讨论请去{" "}
-              <Link
-                to="/messages"
-                className="text-foreground underline-offset-2 hover:underline"
-              >
-                消息页内测群
-              </Link>
-              ；
-            </>}
+            {!local && (
+              <>
+                讨论请去{" "}
+                <Link
+                  to="/messages"
+                  className="text-foreground underline-offset-2 hover:underline"
+                >
+                  消息页内测群
+                </Link>
+                ；
+              </>
+            )}
             意见与投诉请走官网{" "}
             <a
               href="https://fashitianxia.xyz"

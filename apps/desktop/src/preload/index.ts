@@ -344,6 +344,7 @@ const updaterApi: UpdaterApi = {
   check: () => ipcRenderer.invoke(UPDATER_CHANNELS.check),
   download: () => ipcRenderer.invoke(UPDATER_CHANNELS.download),
   openInstaller: () => ipcRenderer.invoke(UPDATER_CHANNELS.openInstaller),
+  installNow: () => ipcRenderer.invoke(UPDATER_CHANNELS.installNow),
   getStatus: () => ipcRenderer.invoke(UPDATER_CHANNELS.getStatus),
   onStatus: (cb) => {
     const listener = (_e: unknown, payload: UpdaterStatus) => cb(payload);

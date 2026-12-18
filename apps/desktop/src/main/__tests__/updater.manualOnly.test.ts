@@ -1,7 +1,9 @@
 /**
- * updater：安装包走 GitHub 本地下载，不调用 electron-updater.downloadUpdate；
- * 未签名 mac 也不再拒绝下载。
+ * updater 状态机：平台能力分支（自动安装 vs 手动回退）、失败显式化、并发/重复触发、
+ * 下载中断与安装超时。
  */
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => {
@@ -9,13 +11,17 @@ const h = vi.hoisted(() => {
   return {
     isPackaged: true,
     capable: true as boolean,
+    probeGate: null as Promise<void> | null,
     downloadUpdate: vi.fn(async () => undefined),
+    quitAndInstall: vi.fn(),
     downloadHttpToFile: vi.fn(
       async (opts: {
         url: string;
         destPath: string;
         onProgress?: (p: { transferred: number; total: number }) => void;
       }) => {
+        mkdirSync(dirname(opts.destPath), { recursive: true });
+        writeFileSync(opts.destPath, "installer");
         opts.onProgress?.({ transferred: 2_000_000, total: 2_000_000 });
         return { transferred: 2_000_000, total: 2_000_000 };
       },
@@ -70,7 +76,7 @@ vi.mock("electron-updater", () => ({
     disableDifferentialDownload: false,
     checkForUpdates: vi.fn(async () => undefined),
     downloadUpdate: () => h.downloadUpdate(),
-    quitAndInstall: vi.fn(),
+    quitAndInstall: (...args: unknown[]) => h.quitAndInstall(...args),
     on: (event: string, cb: (...args: unknown[]) => void) => h.on(event, cb),
   },
 }));
@@ -84,9 +90,10 @@ vi.mock("../installer-download", () => ({
   fetchLatestDesktopJson: () => h.fetchLatestDesktopJson(),
 }));
 
-vi.mock("../mac-auto-update-capable", () => ({
-  isMacAutoUpdateInstallCapable: async () => {
+vi.mock("../auto-install-capability", () => ({
+  detectAutoInstallCapability: async () => {
     h.probeCalls += 1;
+    if (h.probeGate) await h.probeGate;
     return h.capable;
   },
 }));
@@ -97,6 +104,9 @@ type Status = {
   phase: string;
   version?: string;
   autoInstallCapable?: boolean;
+  installMode?: "auto" | "manual";
+  stage?: string;
+  retryable?: boolean;
   message?: string;
 };
 
@@ -140,12 +150,14 @@ async function loadUpdater(enabled = true) {
     sent,
     lastStatus,
     channels: UPDATER_CHANNELS,
-    configure: () => invoke(UPDATER_CHANNELS.configure, undefined, "http://127.0.0.1:18474"),
+    configure: () =>
+      invoke(UPDATER_CHANNELS.configure, undefined, "http://127.0.0.1:18474"),
     getStatus: () => invoke(UPDATER_CHANNELS.getStatus) as Status,
     check: () => invoke(UPDATER_CHANNELS.check) as Promise<void>,
     download: () => invoke(UPDATER_CHANNELS.download) as Promise<void>,
     openInstaller: () =>
       invoke(UPDATER_CHANNELS.openInstaller) as Promise<void>,
+    installNow: () => invoke(UPDATER_CHANNELS.installNow) as Promise<void>,
     emitAvailable: (version = "1.2.3") => {
       h.emit("update-available", {
         version,
@@ -155,12 +167,31 @@ async function loadUpdater(enabled = true) {
     },
     emitChecking: () => h.emit("checking-for-update"),
     emitNotAvailable: () => h.emit("update-not-available"),
+    emitProgress: (transferred: number, total: number) =>
+      h.emit("download-progress", {
+        transferred,
+        total,
+        percent: Math.round((transferred / total) * 100),
+        bytesPerSecond: 1024,
+        delta: 0,
+      }),
+    emitDownloaded: (version = "1.2.3") =>
+      h.emit("update-downloaded", { version }),
     emitError: (message = "update check failed") =>
       h.emit("error", new Error(message)),
   };
 }
 
-describe("updater installer download (GitHub → Downloads)", () => {
+async function waitForPhase(
+  u: Awaited<ReturnType<typeof loadUpdater>>,
+  phase: string,
+) {
+  await vi.waitFor(() => {
+    expect(u.lastStatus().phase).toBe(phase);
+  });
+}
+
+describe("updater state machine", () => {
   const originalPlatform = process.platform;
 
   beforeEach(() => {
@@ -168,7 +199,10 @@ describe("updater installer download (GitHub → Downloads)", () => {
     Object.defineProperty(process, "platform", { value: "win32" });
     h.isPackaged = true;
     h.capable = true;
-    h.downloadUpdate.mockClear();
+    h.probeGate = null;
+    h.downloadUpdate.mockReset();
+    h.downloadUpdate.mockImplementation(async () => undefined);
+    h.quitAndInstall.mockReset();
     h.downloadHttpToFile.mockReset();
     h.downloadHttpToFile.mockImplementation(
       async (opts: {
@@ -176,6 +210,8 @@ describe("updater installer download (GitHub → Downloads)", () => {
         destPath: string;
         onProgress?: (p: { transferred: number; total: number }) => void;
       }) => {
+        mkdirSync(dirname(opts.destPath), { recursive: true });
+        writeFileSync(opts.destPath, "installer");
         opts.onProgress?.({ transferred: 2_000_000, total: 2_000_000 });
         return { transferred: 2_000_000, total: 2_000_000 };
       },
@@ -187,6 +223,7 @@ describe("updater installer download (GitHub → Downloads)", () => {
 
   afterEach(() => {
     Object.defineProperty(process, "platform", { value: originalPlatform });
+    vi.useRealTimers();
     vi.resetModules();
   });
 
@@ -197,11 +234,15 @@ describe("updater installer download (GitHub → Downloads)", () => {
     vi.mocked(net.fetch).mockClear();
     vi.mocked(powerMonitor.on).mockClear();
     const u = await loadUpdater(false);
-    expect(u.getStatus()).toEqual({ phase: "unsupported", autoInstallCapable: false });
+    expect(u.getStatus()).toEqual({
+      phase: "unsupported",
+      autoInstallCapable: false,
+    });
     await u.configure();
     await u.check();
     await u.download();
     await u.openInstaller();
+    await u.installNow();
     expect(h.listeners.size).toBe(0);
     expect(h.probeCalls).toBe(0);
     expect(powerMonitor.on).not.toHaveBeenCalled();
@@ -209,16 +250,17 @@ describe("updater installer download (GitHub → Downloads)", () => {
     expect(net.fetch).not.toHaveBeenCalled();
     expect(h.fetchLatestDesktopJson).not.toHaveBeenCalled();
     expect(h.downloadHttpToFile).not.toHaveBeenCalled();
+    expect(h.downloadUpdate).not.toHaveBeenCalled();
+    expect(h.quitAndInstall).not.toHaveBeenCalled();
     expect(h.openPath).not.toHaveBeenCalled();
   });
 
-  it("unsigned mac still downloads the installer and does not call downloadUpdate", async () => {
+  it("unsigned mac keeps manual fallback: GitHub installer + openInstaller", async () => {
+    Object.defineProperty(process, "platform", { value: "darwin" });
     h.capable = false;
     const u = await loadUpdater();
     u.emitAvailable("1.2.3");
-    await vi.waitFor(() => {
-      expect(u.sent.at(-1)?.phase).toBe("available");
-    });
+    await waitForPhase(u, "available");
     expect(u.lastStatus()).toMatchObject({
       phase: "available",
       version: "1.2.3",
@@ -231,28 +273,200 @@ describe("updater installer download (GitHub → Downloads)", () => {
     expect(u.getStatus()).toMatchObject({
       phase: "downloaded",
       version: "1.2.3",
+      installMode: "manual",
       autoInstallCapable: false,
+    });
+
+    await u.openInstaller();
+    expect(h.openPath).toHaveBeenCalledTimes(1);
+    expect(h.openPath.mock.calls[0]?.[0]).toMatch(/AgentCore-1\.2\.3-/);
+
+    await u.installNow();
+    expect(h.quitAndInstall).not.toHaveBeenCalled();
+    expect(u.getStatus()).toMatchObject({
+      phase: "error",
+      stage: "install",
+      retryable: false,
+      message: expect.stringMatching(/不支持自动安装/),
     });
   });
 
-  it("signed download writes GitHub installer then openInstaller uses shell.openPath", async () => {
+  it("signed mac uses electron-updater download and quitAndInstall", async () => {
+    Object.defineProperty(process, "platform", { value: "darwin" });
     h.capable = true;
     const u = await loadUpdater();
     u.emitAvailable("1.2.3");
-    await vi.waitFor(() => {
-      expect(u.sent.at(-1)?.phase).toBe("available");
-    });
+    await waitForPhase(u, "available");
+    expect(u.lastStatus().autoInstallCapable).toBe(true);
+
     await u.download();
-    expect(h.downloadUpdate).not.toHaveBeenCalled();
-    expect(h.downloadHttpToFile).toHaveBeenCalledTimes(1);
-    const call = h.downloadHttpToFile.mock.calls[0]?.[0];
-    expect(call?.destPath).toMatch(/AgentCore-1\.2\.3-/);
-    expect(call?.destPath?.replaceAll("\\", "/")).toContain("/tmp/downloads");
-    expect(call?.url).toContain("github.com");
+    expect(h.downloadUpdate).toHaveBeenCalledTimes(1);
+    expect(h.downloadHttpToFile).not.toHaveBeenCalled();
+    expect(u.getStatus()).toMatchObject({
+      phase: "downloaded",
+      version: "1.2.3",
+      installMode: "auto",
+    });
+
+    vi.useFakeTimers();
+    await u.installNow();
+    expect(h.quitAndInstall).toHaveBeenCalledWith(false, true);
+    expect(u.getStatus().phase).toBe("installing");
+    vi.clearAllTimers();
+  });
+
+  it("windows auto path reports progress, marks downloaded, and installs on demand", async () => {
+    h.capable = true;
+    let releaseDownload: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      releaseDownload = resolve;
+    });
+    h.downloadUpdate.mockImplementationOnce(async () => {
+      await held;
+    });
+
+    const u = await loadUpdater();
+    u.emitAvailable("1.2.3");
+    await waitForPhase(u, "available");
+
+    const downloading = u.download();
+    await vi.waitFor(() => {
+      expect(u.getStatus().phase).toBe("downloading");
+    });
+    u.emitProgress(95_000_000, 190_000_000);
+    expect(u.getStatus()).toMatchObject({
+      phase: "downloading",
+      percent: 50,
+      transferred: 95_000_000,
+      total: 190_000_000,
+    });
+
+    u.emitDownloaded("1.2.3");
+    expect(u.getStatus()).toMatchObject({
+      phase: "downloaded",
+      version: "1.2.3",
+      installMode: "auto",
+    });
+    releaseDownload();
+    await downloading;
     expect(u.getStatus().phase).toBe("downloaded");
 
+    vi.useFakeTimers();
+    await u.installNow();
+    expect(h.quitAndInstall).toHaveBeenCalledWith(false, true);
+    vi.clearAllTimers();
+  });
+
+  it("auto download rejection is explicit and retryable", async () => {
+    h.capable = true;
+    const u = await loadUpdater();
+    u.emitAvailable("1.2.3");
+    await waitForPhase(u, "available");
+
+    h.downloadUpdate.mockRejectedValueOnce(
+      new Error("sha512 checksum mismatch"),
+    );
+    await u.download();
+    expect(u.getStatus()).toMatchObject({
+      phase: "error",
+      stage: "verify",
+      retryable: true,
+      message: expect.stringMatching(/下载更新失败.*请重试或前往下载页/),
+    });
+
+    await u.download();
+    expect(h.downloadUpdate).toHaveBeenCalledTimes(2);
+    expect(u.getStatus()).toMatchObject({
+      phase: "downloaded",
+      installMode: "auto",
+    });
+  });
+
+  it("auto download error event fails the download and is not overwritten by late resolve", async () => {
+    h.capable = true;
+    let releaseDownload: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      releaseDownload = resolve;
+    });
+    h.downloadUpdate.mockImplementationOnce(async () => {
+      await held;
+    });
+
+    const u = await loadUpdater();
+    u.emitAvailable("1.2.3");
+    await waitForPhase(u, "available");
+    const downloading = u.download();
+    await vi.waitFor(() => {
+      expect(u.getStatus().phase).toBe("downloading");
+    });
+
+    u.emitError("network reset");
+    expect(u.getStatus()).toMatchObject({
+      phase: "error",
+      stage: "download",
+      retryable: true,
+      message: expect.stringMatching(/下载更新失败.*network reset/),
+    });
+
+    releaseDownload();
+    await downloading;
+    expect(u.getStatus().phase).toBe("error");
+  });
+
+  it("coalesces duplicate download clicks and skips checks while downloading", async () => {
+    const { autoUpdater } = await import("electron-updater");
+    vi.mocked(autoUpdater.checkForUpdates).mockClear();
+    h.capable = true;
+    let releaseDownload: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      releaseDownload = resolve;
+    });
+    h.downloadUpdate.mockImplementationOnce(async () => {
+      await held;
+    });
+
+    const u = await loadUpdater();
+    u.emitAvailable("1.2.3");
+    await waitForPhase(u, "available");
+
+    const p1 = u.download();
+    const p2 = u.download();
+    await vi.waitFor(() => {
+      expect(h.downloadUpdate).toHaveBeenCalledTimes(1);
+    });
+    await u.check();
+    expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled();
+
+    releaseDownload();
+    await Promise.all([p1, p2]);
+    expect(h.downloadUpdate).toHaveBeenCalledTimes(1);
+    expect(u.getStatus().phase).toBe("downloaded");
+  });
+
+  it("manual download failure surfaces stage/retryable and clears pending installer", async () => {
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    h.capable = false;
+    const u = await loadUpdater();
+    u.emitAvailable("1.2.3");
+    await waitForPhase(u, "available");
+
+    h.downloadHttpToFile.mockRejectedValueOnce(
+      new Error("下载失败：安装包不完整（收到 1/10 字节）"),
+    );
+    await u.download();
+    expect(u.getStatus()).toMatchObject({
+      phase: "error",
+      stage: "verify",
+      retryable: true,
+      message: expect.stringMatching(/下载安装包失败.*请重试或前往下载页/),
+    });
+
     await u.openInstaller();
-    expect(h.openPath).toHaveBeenCalledWith(call?.destPath);
+    expect(u.getStatus()).toMatchObject({
+      phase: "error",
+      stage: "open",
+      message: expect.stringMatching(/安装包已不存在/),
+    });
   });
 
   it("openInstaller without a file pushes error", async () => {
@@ -261,11 +475,14 @@ describe("updater installer download (GitHub → Downloads)", () => {
     expect(h.openPath).not.toHaveBeenCalled();
     expect(u.getStatus()).toMatchObject({
       phase: "error",
-      message: expect.stringMatching(/请先下载安装包/),
+      stage: "open",
+      message: expect.stringMatching(/安装包已不存在/),
     });
   });
 
-  it("check events during download do not interrupt; openInstaller still works", async () => {
+  it("check events during manual download do not interrupt; openInstaller still works", async () => {
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    h.capable = false;
     const { autoUpdater } = await import("electron-updater");
     vi.mocked(autoUpdater.checkForUpdates).mockClear();
 
@@ -280,6 +497,8 @@ describe("updater installer download (GitHub → Downloads)", () => {
         onProgress?: (p: { transferred: number; total: number }) => void;
       }) => {
         await held;
+        mkdirSync(dirname(opts.destPath), { recursive: true });
+        writeFileSync(opts.destPath, "installer");
         opts.onProgress?.({ transferred: 2_000_000, total: 2_000_000 });
         return { transferred: 2_000_000, total: 2_000_000 };
       },
@@ -287,9 +506,7 @@ describe("updater installer download (GitHub → Downloads)", () => {
 
     const u = await loadUpdater();
     u.emitAvailable("1.2.3");
-    await vi.waitFor(() => {
-      expect(u.sent.at(-1)?.phase).toBe("available");
-    });
+    await waitForPhase(u, "available");
 
     const downloading = u.download();
     await vi.waitFor(() => {
@@ -314,12 +531,12 @@ describe("updater installer download (GitHub → Downloads)", () => {
     expect(h.openPath.mock.calls[0]?.[0]).toMatch(/AgentCore-1\.2\.3-/);
   });
 
-  it("same version update-available after download keeps installer; different version clears", async () => {
+  it("same version update-available after manual download keeps installer; different version clears", async () => {
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    h.capable = false;
     const u = await loadUpdater();
     u.emitAvailable("1.2.3");
-    await vi.waitFor(() => {
-      expect(u.sent.at(-1)?.phase).toBe("available");
-    });
+    await waitForPhase(u, "available");
     await u.download();
     const destPath = h.downloadHttpToFile.mock.calls[0]?.[0]?.destPath;
     expect(u.getStatus().phase).toBe("downloaded");
@@ -346,7 +563,90 @@ describe("updater installer download (GitHub → Downloads)", () => {
     expect(h.openPath).not.toHaveBeenCalled();
     expect(u.getStatus()).toMatchObject({
       phase: "error",
-      message: expect.stringMatching(/请先下载安装包/),
+      message: expect.stringMatching(/安装包已不存在/),
     });
+  });
+
+  it("installNow before download completes surfaces an explicit error", async () => {
+    const u = await loadUpdater();
+    u.emitAvailable("1.2.3");
+    await waitForPhase(u, "available");
+    await u.installNow();
+    expect(h.quitAndInstall).not.toHaveBeenCalled();
+    expect(u.getStatus()).toMatchObject({
+      phase: "error",
+      stage: "install",
+      retryable: true,
+      message: expect.stringMatching(/尚未下载完成/),
+    });
+  });
+
+  it("quitAndInstall throw and timeout both surface install errors", async () => {
+    h.capable = true;
+    const u = await loadUpdater();
+    u.emitAvailable("1.2.3");
+    await waitForPhase(u, "available");
+    await u.download();
+    expect(u.getStatus().phase).toBe("downloaded");
+
+    h.quitAndInstall.mockImplementationOnce(() => {
+      throw new Error("installer missing");
+    });
+    await u.installNow();
+    expect(u.getStatus()).toMatchObject({
+      phase: "error",
+      stage: "install",
+      retryable: true,
+      message: expect.stringMatching(/自动安装启动失败.*installer missing/),
+    });
+
+    // Retry install directly from the install-error state, then simulate quitAndInstall doing nothing.
+    vi.useFakeTimers();
+    h.quitAndInstall.mockImplementationOnce(() => undefined);
+    await u.installNow();
+    expect(u.getStatus().phase).toBe("installing");
+    vi.advanceTimersByTime(15_000);
+    expect(u.getStatus()).toMatchObject({
+      phase: "error",
+      stage: "install",
+      message: expect.stringMatching(/自动安装未启动/),
+    });
+    vi.clearAllTimers();
+  });
+
+  it("coalesces concurrent checks", async () => {
+    const { autoUpdater } = await import("electron-updater");
+    vi.mocked(autoUpdater.checkForUpdates).mockClear();
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.mocked(autoUpdater.checkForUpdates).mockImplementationOnce(async () => {
+      await held;
+      return null;
+    });
+    const u = await loadUpdater();
+    const p1 = u.check();
+    const p2 = u.check();
+    await vi.waitFor(() => {
+      expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(1);
+    });
+    release();
+    await Promise.all([p1, p2]);
+  });
+
+  it("stale update-available probe does not overwrite a newer not-available result", async () => {
+    let releaseProbe: () => void = () => {};
+    h.probeGate = new Promise<void>((resolve) => {
+      releaseProbe = resolve;
+    });
+    const u = await loadUpdater();
+    u.emitAvailable("1.2.3");
+    u.emitNotAvailable();
+    expect(u.getStatus().phase).toBe("not-available");
+    releaseProbe();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(u.getStatus().phase).toBe("not-available");
   });
 });

@@ -94,6 +94,19 @@ export function shouldAutoPromptUpdate(
 /** Fallback body when feed has no releaseNotes. */
 export const UPDATE_NOTES_FALLBACK = "修复与体验改进";
 
+/**
+ * 当前状态是否走「下载后自动安装」路径。`downloaded` 以主进程下发的 `installMode`
+ * 为准（缺省回退到 `autoInstallCapable`）；其它阶段直接看能力位。
+ */
+export function usesAutoInstall(status: UpdaterStatus): boolean {
+  if (status.phase === "downloaded") {
+    return status.installMode
+      ? status.installMode === "auto"
+      : status.autoInstallCapable;
+  }
+  return status.autoInstallCapable;
+}
+
 /** True when the force-update hard gate is active (local below policy floor). */
 export function isForceUpdateActive(
   state: { outdatedMinVersion: string | null } = useUpdatesStore.getState(),
@@ -128,8 +141,10 @@ interface UpdatesState {
   remindLater: () => void;
   /** Persist skip for current available version (survives restart). No-op under hard gate. */
   skipVersion: () => void;
-  /** 打开已下载的安装包（系统默认程序）。 */
+  /** 打开已下载的安装包（系统默认程序，手动回退路径）。 */
   install: () => Promise<void>;
+  /** 自动安装路径：重启应用并安装已下载的更新（`quitAndInstall`）。 */
+  installNow: () => Promise<void>;
 }
 
 /** Next status push after a user-initiated check should force-open the dialog. */
@@ -168,9 +183,17 @@ export const useUpdatesStore = create<UpdatesState>(() => ({
           status.sizeBytes != null && status.sizeBytes > 0
             ? `（约 ${formatBytes(status.sizeBytes)}）`
             : "";
-        notifyInfo(`正在下载安装包 ${status.version}${sizeHint}`, {
-          description: "进度可在「设置 · 关于」查看",
-        });
+        const auto = usesAutoInstall(status);
+        notifyInfo(
+          auto
+            ? `正在下载更新 ${status.version}${sizeHint}`
+            : `正在下载安装包 ${status.version}${sizeHint}`,
+          {
+            description: auto
+              ? "下载完成后可重启自动安装"
+              : "进度可在「设置 · 关于」查看",
+          },
+        );
       } else if (status.phase === "error") {
         notifyInfo("正在重试下载安装包…", {
           description: "进度可在「设置 · 关于」查看",
@@ -216,6 +239,15 @@ export const useUpdatesStore = create<UpdatesState>(() => ({
     const api = getUpdaterApi();
     if (!api) return;
     await api.openInstaller();
+  },
+  installNow: async () => {
+    const api = getUpdaterApi();
+    if (!api) return;
+    try {
+      await api.installNow();
+    } catch {
+      /* error phase via status push */
+    }
   },
 }));
 
@@ -295,17 +327,31 @@ export function startUpdates(): () => void {
 
     if (status.phase === "downloaded" && status.version !== notifiedVersion) {
       notifiedVersion = status.version;
-      notifyInfo(`安装包 ${status.version} 已下载`, {
-        description: "打开后按向导完成安装",
-        duration: Number.POSITIVE_INFINITY,
-        action: {
-          label: "打开安装包",
-          onClick: () => {
-            const installApi = getUpdaterApi();
-            if (installApi) void installApi.openInstaller();
+      if (usesAutoInstall(status)) {
+        notifyInfo(`更新 ${status.version} 已下载`, {
+          description: "重启应用即可自动安装；退出应用时也会自动安装",
+          duration: Number.POSITIVE_INFINITY,
+          action: {
+            label: "立即重启安装",
+            onClick: () => {
+              const installApi = getUpdaterApi();
+              if (installApi) void installApi.installNow();
+            },
           },
-        },
-      });
+        });
+      } else {
+        notifyInfo(`安装包 ${status.version} 已下载`, {
+          description: "打开后按向导完成安装",
+          duration: Number.POSITIVE_INFINITY,
+          action: {
+            label: "打开安装包",
+            onClick: () => {
+              const installApi = getUpdaterApi();
+              if (installApi) void installApi.openInstaller();
+            },
+          },
+        });
+      }
     }
 
     // 软更新：失败不重开说明窗，toast +「关于」可重试；硬闸由门面展示错误。
