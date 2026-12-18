@@ -38,23 +38,43 @@ codex exec --json --sandbox read-only resume 01a289de-7679-7bf3-9b3b-bcd2a7e36c2
   同一命令再次运行 → session → content_delta → usage → done   codex history matched
 ```
 
-真实模型、账号授权和配额未在回环测试中验证。以下命令使用本机 CLI 的原生配置，可能向模型服务发送内容并计费。仅在获准后执行。`--live` 分别跑首轮和续聊，跳过中断轮。自行提问时 `local-agent.ts` 使用调用进程的当前工作区和原生工具权限，标准输出是逐行 JSON。续聊请在同一工作区使用同一 CLI，并把首帧返回的 UUID 作为第二个参数。
+真实模型验证于 2026-12-19 获授权执行。以下命令使用本机 CLI 的原生配置，可能向模型服务发送内容并计费。仅在获准后执行。`--live` 分别跑首轮和续聊，跳过中断轮；`--model=<id>` 可显式覆盖原生配置中的默认模型。自行提问时 `local-agent.ts` 使用调用进程的当前工作区和原生工具权限，标准输出是逐行 JSON。续聊请在同一工作区使用同一 CLI，并把首帧返回的 UUID 作为第二个参数。
 
 ```sh
-pnpm -C apps/desktop exec tsx scripts/verify-cli-adapters.ts --live
-printf '只回复 OK' | apps/desktop/node_modules/.bin/tsx apps/desktop/scripts/local-agent.ts claude
-printf '只回复 OK' | apps/desktop/node_modules/.bin/tsx apps/desktop/scripts/local-agent.ts codex
+pnpm -C apps/desktop exec tsx scripts/verify-cli-adapters.ts --live --model=691/deepseek/deepseek-v4.1-flash-1214-free
+printf '只回复 OK' | apps/desktop/node_modules/.bin/tsx apps/desktop/scripts/local-agent.ts claude --model=691/deepseek/deepseek-v4.1-flash-1214-free
+printf '只回复 OK' | apps/desktop/node_modules/.bin/tsx apps/desktop/scripts/local-agent.ts codex --model=691/deepseek/deepseek-v4.1-flash-1214-free
+```
+
+### 真实模型实测结论
+
+本机两个 CLI 的原生配置都指向 `127.0.0.1:3425` 的本机网关，但默认模型均失败：
+
+- Claude Code 默认 `9/glm-5.3-flash` 已不在网关模型列表中，返回 `result.is_error`（`unrecognized_model`）。
+- Codex 默认 `33/gpt-6.3-astra` 返回 HTTP 401（无效令牌，`turn.failed`）。
+
+显式传 `--model 691/deepseek/deepseek-v4.1-flash-1214-free` / `-m 691/deepseek/deepseek-v4.1-flash-1214-free` 后，两家 CLI 都用真实模型跑通首轮与续聊。摘要（退出码 0）：
+
+```text
+live claude ... --model 691/deepseek/deepseek-v4.1-flash-1214-free
+  session → content_delta → usage → done   claude OK 32641ms adc08292-ca1d-4356-913a-49d97bfbd293
+live claude ... --model 691/deepseek/deepseek-v4.1-flash-1214-free --resume adc08292-...
+  session → content_delta → content_delta → usage → done   claude history matched 74490ms
+live codex exec --json --sandbox read-only -m 691/deepseek/deepseek-v4.1-flash-1214-free -
+  session → content_delta → usage → done   codex OK 14573ms 01a28a73-c5b7-7b63-b410-4b7b93f4d5fe
+live codex exec --json --sandbox read-only resume -m 691/deepseek/deepseek-v4.1-flash-1214-free 01a28a73-... -
+  session → content_delta → usage → done   codex history matched 34762ms
 ```
 
 ## 能力矩阵
 
-表中支持指本次单轮接口可用。首轮、停止与恢复用真实 CLI 加回环服务验证。其余能力按当前接口和 `claude --help`、`codex exec --help`、`codex exec resume --help`、`codex exec fork --help` 核对，未对未开放能力做端到端试验。
+表中支持指本次单轮接口可用。首轮、停止与恢复用真实 CLI 加回环服务验证，首轮与续聊另经真实模型验证。其余能力按当前接口和 `claude --help`、`codex exec --help`、`codex exec resume --help`、`codex exec fork --help` 核对，未对未开放能力做端到端试验。
 
 | 能力 | Claude Code | Codex | 使用边界或替代方法 |
 |---|---|---|---|
 | 流式输出 | 支持，文本增量 | 支持，按完成的消息交付正文 | Codex 的事件流不保证逐 token 输出 |
 | 停止 | 支持 | 支持 | `AbortSignal` 结束进程树。保留已落盘历史，不承诺恢复半条消息或撤销文件修改 |
-| resume | 支持，`--resume UUID` | 支持，`exec … resume UUID -` | 拒绝 `--last`、非 UUID 和返回 ID 不一致的会话 |
+| resume | 支持，`--resume UUID` | 支持，`exec … resume UUID -` | 拒绝 `--last`、非 UUID 和返回 ID 不一致的会话；续聊可同时传 `model` 保持一致 |
 | steer | 未开放 | 未开放 | 排到下一轮，或停止后明确续聊 |
 | interact | 未开放 | 未开放 | 当前输入只写一次。需要审批时回原生客户端处理，不自动放行 |
 | fork | 未开放，CLI 有 `--fork-session` | 未开放，CLI 有 `exec fork` | 尚未验证指定回复处分叉。可在原生 CLI 操作，或开新会话并附摘要 |
@@ -65,7 +85,7 @@ printf '只回复 OK' | apps/desktop/node_modules/.bin/tsx apps/desktop/scripts/
 ## 宿主边界与接入方案
 
 - `apps/server/agentcore/runtime/runs/wave.py` 的 WaveScheduler 负责 DAG，`runs/session.py` 的 RunSession 是 worker 现场。CLI 自己有工具循环和原生历史。将其留在桌面主进程，避免服务端替本机启动程序。工作台将来按工作区、CLI、原生 UUID 绑定本地会话，由宿主串行消费同一会话的轮次。
-- `cli-adapters/protocol.ts` 声明 `CliAdapter`、能力位、每轮独立解码器。`index.ts` 的 `runCli(agent, {cwd, prompt, sessionId?, signal?})` 返回 `AsyncGenerator<CliEvent>`。`command` 和 `env` 只供可信宿主覆写，不能直接来自渲染进程。主机负责选定受信工作区、授权、超时和终止。默认按白名单传环境变量，不自动换账号或改走平台。缺少原生程序时检查 PATH。配置依赖额外环境变量时由可信宿主明确提供。
+- `cli-adapters/protocol.ts` 声明 `CliAdapter`、能力位、每轮独立解码器。`index.ts` 的 `runCli(agent, {cwd, prompt, sessionId?, model?, signal?})` 返回 `AsyncGenerator<CliEvent>`。`model` 可选，显式映射为 Claude `--model`、Codex `-m`；不接受空白或控制字符。`command` 和 `env` 只供可信宿主覆写，不能直接来自渲染进程。主机负责选定受信工作区、授权、超时和终止。默认按白名单传环境变量，不自动换账号或改走平台。缺少原生程序时检查 PATH。配置依赖额外环境变量时由可信宿主明确提供。
 - 现有 `runtime/events/sink.py` 负责 Journal 和 SSE。正文和工具帧复用 `packages/contract-types` 的 payload 形状。后续接入时由宿主把这些帧映射至已有事件，补齐会话、轮次和序号，统一由 `EventSink` 分发。连接断开只移除订阅，不能直接关闭拥有进程的迭代器。当前未改公共 SSE 协议、服务端路由或聊天 UI。
 - `runtime/interaction.py` 的 InteractionRequest 表示需要回答的挂起请求。工具帧仅用于观察，不重新执行 CLI 工具，不把普通文本当作审批。本轮保留工具名称和调用 ID，省略原始参数、结果、stderr 和推理内容。原生 CLI 的 hook 和权限仍由用户配置决定。
 

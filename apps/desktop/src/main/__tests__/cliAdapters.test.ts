@@ -106,6 +106,33 @@ describe("本地 CLI 单轮", () => {
     ).rejects.toThrow(/session/i);
   });
 
+  it.each(["claude", "codex"] as const)(
+    "%s 可以显式指定模型（含恢复）",
+    (agent) => {
+      const model = "691/deepseek/deepseek-v4.1-flash-1214-free";
+      const args = adapters[agent].args(id, model);
+      expect(args).toContain(id);
+      const index = args.indexOf(agent === "claude" ? "--model" : "-m");
+      expect(args.slice(index, index + 2)).toEqual([
+        agent === "claude" ? "--model" : "-m",
+        model,
+      ]);
+    },
+  );
+
+  it("拒绝异常的模型名", async () => {
+    await expect(
+      collect(
+        runCli("codex", {
+          cwd: process.cwd(),
+          prompt: "hi",
+          model: "bad\nmodel",
+          command: [process.execPath, "-e", "", "--"],
+        }),
+      ),
+    ).rejects.toThrow(/model/i);
+  });
+
   it.each([
     { frames: [init, message], exit: 0 },
     { frames: [init, message, done], exit: 1 },

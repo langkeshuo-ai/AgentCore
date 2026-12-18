@@ -8,7 +8,12 @@ import { join } from "node:path";
 import { adapters, runCli } from "../src/main/cli-adapters";
 
 // 默认仅让真实 CLI 访问回环测试服务。--live 使用本机原生配置，会调用模型并可能计费。
+// --model=<id> 显式指定模型，覆盖原生配置里的默认模型。
 const live = process.argv.includes("--live");
+const argv = process.argv.slice(2);
+const model =
+  argv.find((arg) => arg.startsWith("--model="))?.slice("--model=".length) ??
+  (argv.includes("--model") ? argv[argv.indexOf("--model") + 1] : undefined);
 const root = mkdtempSync(join(tmpdir(), "cli-smoke-"));
 const cwd = join(root, "repo");
 execFileSync("git", ["init", "--quiet", cwd]);
@@ -144,25 +149,28 @@ stream_max_retries = 0
     let sessionId: string | undefined;
     try {
       const interrupt = "Wait for cancellation.";
+      const startedAt = Date.now();
       for (const prompt of live
         ? [first, second]
         : [first, interrupt, second]) {
         const controller = new AbortController();
         const signal = AbortSignal.any([
           controller.signal,
-          AbortSignal.timeout(60000),
+          AbortSignal.timeout(live ? 150000 : 60000),
         ]);
         let answer = "";
         let last = "";
         console.log(
           live ? "live" : "loopback",
           agent,
-          ...adapters[agent].args(sessionId),
+          model ? `model=${model}` : "model=native",
+          ...adapters[agent].args(sessionId, model),
         );
         for await (const event of runCli(agent, {
           cwd,
           env,
           sessionId,
+          model,
           prompt,
           signal,
         })) {
@@ -181,11 +189,25 @@ stream_max_retries = 0
         }
         assert.equal(last, "done");
         assert(sessionId);
-        assert(
-          answer.trim() === (prompt === first ? "OK" : marker),
-          "Unexpected answer or missing history",
+        if (live) {
+          assert(
+            prompt === first
+              ? /^OK[.!]?$/i.test(answer.trim())
+              : answer.includes(marker),
+            "Unexpected answer or missing history",
+          );
+        } else {
+          assert(
+            answer.trim() === (prompt === first ? "OK" : marker),
+            "Unexpected answer or missing history",
+          );
+        }
+        console.log(
+          agent,
+          prompt === first ? "OK" : "history matched",
+          `${Date.now() - startedAt}ms`,
+          sessionId,
         );
-        console.log(agent, prompt === first ? "OK" : "history matched");
       }
     } catch (error) {
       console.error(agent, error);

@@ -11,6 +11,8 @@ export interface CliTurn {
   cwd: string;
   prompt: string;
   sessionId?: string;
+  /** 可选。显式传给 CLI，覆盖原生配置里的默认模型。 */
+  model?: string;
   signal?: AbortSignal;
   /** 仅限主进程受信配置，禁止从 IPC 原样透传。 */
   command?: readonly [string, ...string[]];
@@ -87,6 +89,8 @@ export async function* runCli(
   const { sessionId, signal, cwd } = turn;
   if (sessionId !== undefined && !uuid.test(sessionId))
     throw new Error("Invalid session ID");
+  if (turn.model !== undefined && !/^[\x21-\x7e]{1,200}$/.test(turn.model))
+    throw new Error("Invalid model");
   if (!isAbsolute(cwd) || !turn.prompt.trim())
     throw new Error("Expected absolute cwd and prompt");
   if (signal?.aborted) return yield { type: "stopped" };
@@ -94,12 +98,16 @@ export async function* runCli(
   if (!bin) return yield { type: "error", code: "spawn" };
   const adapter = adapters[agent];
   const decode = adapter.decoder();
-  const child = spawn(bin, [...prefix, ...adapter.args(sessionId)], {
-    cwd,
-    windowsHide: true,
-    env: turn.env ?? environment(agent),
-    ...treeSpawnOptions(),
-  });
+  const child = spawn(
+    bin,
+    [...prefix, ...adapter.args(sessionId, turn.model)],
+    {
+      cwd,
+      windowsHide: true,
+      env: turn.env ?? environment(agent),
+      ...treeSpawnOptions(),
+    },
+  );
   let failure: CliEvent | undefined;
   const closed = new Promise<number | null>((resolve) => {
     child.once("error", () => {

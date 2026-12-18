@@ -3,10 +3,19 @@ import { text } from "node:stream/consumers";
 import { runCli } from "../src/main/cli-adapters";
 
 async function main() {
-  const [agent, sessionId, ...extra] = process.argv.slice(2);
-  if ((agent !== "claude" && agent !== "codex") || extra.length) {
+  const args = process.argv.slice(2);
+  const modelFlag = args.find((arg) => arg.startsWith("--model="));
+  const model = modelFlag?.slice("--model=".length);
+  const [agent, sessionId, ...extra] = args.filter(
+    (arg) => !arg.startsWith("--model="),
+  );
+  if (
+    (agent !== "claude" && agent !== "codex") ||
+    extra.length ||
+    (modelFlag !== undefined && !model)
+  ) {
     throw new Error(
-      "Usage: local-agent.ts <claude|codex> [session-uuid] < prompt.txt",
+      "Usage: local-agent.ts <claude|codex> [session-uuid] [--model=<id>] < prompt.txt",
     );
   }
   const prompt = await text(process.stdin);
@@ -19,6 +28,7 @@ async function main() {
       cwd: process.cwd(),
       prompt,
       sessionId,
+      model,
       signal: controller.signal,
     })) {
       process.stdout.write(`${JSON.stringify(event)}\n`);

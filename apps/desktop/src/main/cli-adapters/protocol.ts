@@ -31,7 +31,7 @@ type Frame = Record<string, unknown>;
 type Decode = (frame: Frame) => CliEvent[];
 export interface CliAdapter {
   capabilities: Readonly<Record<keyof typeof capabilities, boolean>>;
-  args(sessionId?: string): string[];
+  args(sessionId?: string, model?: string): string[];
   decoder(): Decode;
 }
 
@@ -76,12 +76,13 @@ function toolEnd(id: unknown, name: string, ok: boolean): CliEvent {
 
 const claude: CliAdapter = {
   capabilities,
-  args: (id) => [
+  args: (id, model) => [
     "-p",
     "--verbose",
     "--output-format",
     "stream-json",
     "--include-partial-messages",
+    ...(model ? ["--model", model] : []),
     ...(id ? ["--resume", id] : []),
   ],
   decoder() {
@@ -132,12 +133,14 @@ const claude: CliAdapter = {
 
 const codex: CliAdapter = {
   capabilities,
-  args: (id) => [
+  args: (id, model) => [
     "exec",
     "--json",
     "--sandbox",
     "read-only",
-    ...(id ? ["resume", id] : []),
+    ...(id ? ["resume"] : []),
+    ...(model ? ["-m", model] : []),
+    ...(id ? [id] : []),
     "-",
   ],
   decoder: () => (frame) => {
