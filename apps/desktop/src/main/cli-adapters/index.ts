@@ -1,0 +1,169 @@
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
+import { createInterface } from "node:readline";
+import { killProcessTree, treeSpawnOptions } from "../proc-tree";
+import { type CliEvent, adapters, object } from "./protocol";
+
+export { adapters, type CliAdapter, type CliEvent } from "./protocol";
+type Agent = keyof typeof adapters;
+export interface CliTurn {
+  cwd: string;
+  prompt: string;
+  sessionId?: string;
+  signal?: AbortSignal;
+  /** 仅限主进程受信配置，禁止从 IPC 原样透传。 */
+  command?: readonly [string, ...string[]];
+  env?: NodeJS.ProcessEnv;
+}
+
+const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
+function executable(agent: Agent) {
+  // Windows 的 npm .cmd 需要 shell，直接找原生二进制，避免命令行插值。
+  const names =
+    process.platform === "win32"
+      ? [
+          `${agent}.exe`,
+          agent === "claude"
+            ? "node_modules/@anthropic-ai/claude-code/bin/claude.exe"
+            : `node_modules/@openai/codex/node_modules/@openai/codex-win32-${process.arch}/vendor/${process.arch === "arm64" ? "aarch64" : "x86_64"}-pc-windows-msvc/bin/codex.exe`,
+        ]
+      : [agent];
+  for (const dir of process.env.PATH?.split(delimiter) ?? []) {
+    if (!isAbsolute(dir)) continue;
+    for (const name of names) {
+      const path = join(dir, name);
+      if (existsSync(path)) return path;
+    }
+  }
+}
+
+function environment(agent: Agent) {
+  const keys = [
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "SYSTEMROOT",
+    "COMSPEC",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "LANG",
+    "LC_ALL",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "NO_PROXY",
+    "SSL_CERT_FILE",
+    "NODE_EXTRA_CA_CERTS",
+    "XDG_CONFIG_HOME",
+  ];
+  if (agent === "claude")
+    keys.push(
+      "CLAUDE_CONFIG_DIR",
+      "CLAUDE_CODE_GIT_BASH_PATH",
+      "ANTHROPIC_API_KEY",
+      "ANTHROPIC_AUTH_TOKEN",
+      "ANTHROPIC_BASE_URL",
+      "ANTHROPIC_MODEL",
+    );
+  else
+    keys.push(
+      "CODEX_HOME",
+      "OPENAI_API_KEY",
+      "OPENAI_BASE_URL",
+      "CODEX_API_KEY",
+    );
+  return Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+}
+
+/** 一个迭代器拥有一轮进程，宿主负责消费，停止或提前 return 时回收进程树。 */
+export async function* runCli(
+  agent: Agent,
+  turn: CliTurn,
+): AsyncGenerator<CliEvent> {
+  const { sessionId, signal, cwd } = turn;
+  if (sessionId !== undefined && !uuid.test(sessionId))
+    throw new Error("Invalid session ID");
+  if (!isAbsolute(cwd) || !turn.prompt.trim())
+    throw new Error("Expected absolute cwd and prompt");
+  if (signal?.aborted) return yield { type: "stopped" };
+  const [bin, ...prefix] = turn.command ?? [executable(agent)];
+  if (!bin) return yield { type: "error", code: "spawn" };
+  const adapter = adapters[agent];
+  const decode = adapter.decoder();
+  const child = spawn(bin, [...prefix, ...adapter.args(sessionId)], {
+    cwd,
+    windowsHide: true,
+    env: turn.env ?? environment(agent),
+    ...treeSpawnOptions(),
+  });
+  let failure: CliEvent | undefined;
+  const closed = new Promise<number | null>((resolve) => {
+    child.once("error", () => {
+      failure = { type: "error", code: "spawn" };
+    });
+    child.once("close", resolve);
+  });
+  let killing: Promise<void> | undefined;
+  const stop = () => {
+    killing ??= killProcessTree(child);
+  };
+  signal?.addEventListener("abort", stop, { once: true });
+  child.stderr.resume();
+  child.stdin.on("error", () => {
+    failure ??= { type: "error", code: "turn" };
+    stop();
+  });
+  const lines = createInterface({
+    input: child.stdout,
+    crlfDelay: Number.POSITIVE_INFINITY,
+  });
+  child.stdin.end(turn.prompt);
+  let started = false;
+  let finished = false;
+  try {
+    for await (const line of lines) {
+      if (signal?.aborted || failure) break;
+      if (!line.trim()) continue;
+      const frame = object(JSON.parse(line));
+      if (typeof frame.type !== "string") throw new Error("Missing event type");
+      for (const event of decode(frame)) {
+        if (event.type === "error") {
+          failure = event;
+          break;
+        }
+        if (finished) throw new Error("Event after terminal");
+        if (event.type === "session") {
+          if (
+            started ||
+            !uuid.test(event.sessionId) ||
+            (sessionId && sessionId !== event.sessionId)
+          )
+            throw new Error("Session mismatch");
+          started = true;
+        }
+        if (!started) throw new Error("Missing session ID");
+        if (event.type === "done") finished = true;
+        else yield event;
+      }
+      if (failure) break;
+    }
+  } catch {
+    failure = { type: "error", code: "protocol" };
+  } finally {
+    lines.close();
+    if (failure || !finished || signal?.aborted) stop();
+    await closed;
+    await killing;
+    signal?.removeEventListener("abort", stop);
+  }
+  const exitCode = await closed;
+  if (signal?.aborted) yield { type: "stopped" };
+  else if (failure) yield failure;
+  else if (exitCode !== 0) yield { type: "error", code: "exit", exitCode };
+  else if (!started || !finished) yield { type: "error", code: "incomplete" };
+  else yield { type: "done" };
+}
