@@ -627,7 +627,10 @@ function effortChoice(
     id: "profile-reasoning-effort",
     label: "思考强度",
     value: stored.reasoning_effort ?? spec.default,
-    items: spec.options.map((token) => ({ value: token, label: token })),
+    items: [
+      ...(spec.default ? [] : [{ value: "", label: "默认（由模型决定）" }]),
+      ...spec.options.map((token) => ({ value: token, label: token })),
+    ],
     onChange: onPick,
   };
 }

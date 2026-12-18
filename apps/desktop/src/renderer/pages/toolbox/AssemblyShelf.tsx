@@ -2,6 +2,7 @@ import { EnvelopeSwitchList } from "@/components/tools/EnvelopeSwitchList";
 import { ToolSwitchList } from "@/components/tools/ToolSwitchList";
 import { AssemblyOverview } from "@/pages/toolbox/AssemblyOverview";
 import { GuidelinesPage } from "@/pages/toolbox/GuidelinesPage";
+import { SkillConfigSection } from "@/pages/toolbox/SkillConfigSection";
 import { APP_PATHS } from "@/pages/toolbox/manual/paths";
 import { McpRoute } from "@/pages/toolbox/mcp/McpPage";
 import { useEditingAssembly } from "@/pages/toolbox/useEditingAssembly";
@@ -51,43 +52,56 @@ export function AssemblyShelfPage() {
           </div>
         )}
       />
-      <section id="tools" className="scroll-mt-24">
-        <ToolSwitchList
-          key={boardKey}
-          heading="工具"
-          layout="shelf"
-          scope={conversationId ? "conversation" : "draft"}
-          conversationId={conversationId ?? undefined}
-          conversationTitle={conversation?.title}
-          readOnlyBoundary={conversation?.permissionAxes?.boundary === "read"}
-          showBinding={false}
-          showTurnHint={false}
-          showBulk
-          locked={locked}
-        />
-      </section>
-      <section id="envelope" className="scroll-mt-24">
-        <EnvelopeSwitchList
-          key={boardKey}
-          heading="信封"
-          layout="cards"
-          scope={conversationId ? "conversation" : "draft"}
-          conversationId={conversationId ?? undefined}
-          conversationTitle={conversation?.title}
-          showBinding={false}
-          showTurnHint={false}
-          showBulk
-          locked={locked}
-        />
-      </section>
-      <section id="prompts" className="scroll-mt-24">
-        <GuidelinesPage />
-      </section>
-      {showPlugs ? (
-        <section id="plugs" className="scroll-mt-24">
-          <McpRoute />
-        </section>
-      ) : null}
+      {!profile ? (
+        <output className="text-sm text-muted-foreground">
+          请先选择能力方案，再编辑内容。
+        </output>
+      ) : (
+        <>
+          <section id="tools" className="scroll-mt-24">
+            <ToolSwitchList
+              key={boardKey}
+              heading="工具"
+              layout="shelf"
+              scope={conversationId ? "conversation" : "draft"}
+              conversationId={conversationId ?? undefined}
+              conversationTitle={conversation?.title}
+              readOnlyBoundary={
+                conversation?.permissionAxes?.boundary === "read"
+              }
+              showBinding={false}
+              showTurnHint={false}
+              showBulk
+              locked={locked}
+            />
+          </section>
+          <section id="envelope" className="scroll-mt-24">
+            <EnvelopeSwitchList
+              key={boardKey}
+              heading="信封"
+              layout="cards"
+              scope={conversationId ? "conversation" : "draft"}
+              conversationId={conversationId ?? undefined}
+              conversationTitle={conversation?.title}
+              showBinding={false}
+              showTurnHint={false}
+              showBulk
+              locked={locked}
+            />
+          </section>
+          <section id="skills" className="scroll-mt-24">
+            <SkillConfigSection />
+          </section>
+          <section id="prompts" className="scroll-mt-24">
+            <GuidelinesPage />
+          </section>
+          {showPlugs ? (
+            <section id="plugs" className="scroll-mt-24">
+              <McpRoute />
+            </section>
+          ) : null}
+        </>
+      )}
     </div>
   );
 }

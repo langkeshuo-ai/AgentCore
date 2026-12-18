@@ -72,6 +72,14 @@ def _bind_runtime_user_stop_closer() -> None:
     set_user_stop_closer(close_user_stop_turn)
 
 
+def _bind_runtime_cloud_deliveries() -> None:
+    from agentcore.conversation.deliveries import cancel_cloud_delivery, claim_cloud_delivery
+    from agentcore.runtime.turn.cloud_deliveries import bind_cloud_delivery_handlers
+
+    bind_cloud_delivery_handlers(claim_cloud_delivery, cancel_cloud_delivery)
+
+
 _bind_runtime_turn_driver()
 _bind_runtime_conversation_store()
 _bind_runtime_user_stop_closer()
+_bind_runtime_cloud_deliveries()

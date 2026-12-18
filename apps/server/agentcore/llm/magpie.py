@@ -321,3 +321,17 @@ class MagpieConnection:
 
 
 magpie_connection = MagpieConnection()
+
+
+async def default_chat_model(connection: MagpieConnection | None = None) -> str:
+    """Stable first available chat model for a mainless fresh local default.
+
+    Catalog order is deterministic (same gateway response → same id). Never used
+    to replace an explicit selection; Magpie faults and empty catalogs raise the
+    existing MagpieError states so callers keep their empty state + guide.
+    """
+    conn = connection or magpie_connection
+    rows = [row for row in await conn.models() if is_chat_model(row)]
+    if not rows:
+        raise MagpieError("empty_catalog")
+    return str(rows[0]["id"])

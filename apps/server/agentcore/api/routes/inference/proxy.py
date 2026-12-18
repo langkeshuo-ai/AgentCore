@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import ClientDisconnect
 
 from agentcore.api.dependencies import get_cost_event_repo, get_db
-from agentcore.api.routes.inference.token import inference_user
+from agentcore.api.routes.inference.token import (
+    inference_token_claims,
+    inference_user,
+)
 from agentcore.api.sse import release_request_db_before_sse
 from agentcore.billing.call_meter import PROXY_LLM_SCENARIO
 from agentcore.billing.gate import preflight_llm_credentials
@@ -51,6 +56,7 @@ from agentcore.llm.resolve import (
     resolve_conversation_model_selection,
 )
 from agentcore.runtime.error_fields import error_fields_for
+from agentcore.security.tokens import InferenceSelectionSnapshot
 
 logger = get_logger(__name__)
 
@@ -155,6 +161,7 @@ async def _resolve_inference_credentials(
     conversation_id: str | None = None,
     cost_role: str | None = None,
     requested_model: str | None = None,
+    selection_snapshot: InferenceSelectionSnapshot | None = None,
 ) -> ModelConfig:
     from agentcore.db.repositories import ConversationRepository, UserRepository
     from agentcore.llm.catalog import validate_model_choice
@@ -174,8 +181,22 @@ async def _resolve_inference_credentials(
             conversation_id, user_id=user.user_id
         )
     explicit = _explicit_selection_from_requested(requested_model)
+    # A running turn's token freezes the provider/model chosen when it started.
+    # Mid-turn conversation/profile changes must not move it to another payer.
+    snapshot: ModelSelection | None = None
+    if is_local_mode() and selection_snapshot is not None:
+        origin = selection_snapshot.origin
+        if origin not in ("byok", "magpie"):
+            raise ValidationError("本地版不使用平台模型，请重新选择模型来源。")
+        snapshot = ModelSelection(
+            model=selection_snapshot.model,
+            origin=origin,  # type: ignore[arg-type]
+            provider_id=selection_snapshot.provider_id,
+        )
     if is_local_mode() and explicit is not None:
         selection = explicit
+    elif snapshot is not None:
+        selection = snapshot
     elif conv is not None:
         selection = await resolve_conversation_model_selection(session, conv, user.user_id)
     else:
@@ -370,9 +391,13 @@ async def _resolve_profile_reasoning_effort(
             expanded = await svc.expand(user_id, None)
     except (ValidationError, MagpieError) as exc:
         # An explicit, already-validated local choice must not inherit knobs
-        # (or selection errors) from an old profile. Gateway failures still fail.
+        # (or selection errors) from an old profile. A frozen BYOK selection
+        # never depends on the gateway, so profile drift (including a broken
+        # Magpie profile) must not fail the running turn either.
         if not (is_local_mode() and selected_model):
             raise
+        if selected_origin == "byok":
+            return None
         if isinstance(exc, MagpieError) and exc.state != "policy_blocked":
             raise
         return None
@@ -464,6 +489,8 @@ async def inference_chat_completions(
     from agentcore.billing.attribution import parse_attribution_headers
 
     attribution = parse_attribution_headers(request.headers)
+    token_claims = inference_token_claims(request.headers.get("authorization"))
+    selection_snapshot = token_claims.selection if token_claims is not None else None
 
     with log_context(
         trace_id=trace_id,
@@ -491,6 +518,7 @@ async def inference_chat_completions(
                 requested_model=payload.get("model")
                 if isinstance(payload.get("model"), str)
                 else None,
+                selection_snapshot=selection_snapshot,
             )
         except BYOKKeyMissingError as e:
             return JSONResponse(
@@ -534,6 +562,7 @@ async def inference_chat_completions(
             return await _forward_stream(
                 provider,
                 llm_request,
+                client_request=request,
                 user_id=user.user_id,
                 conversation_id=conversation_id,
                 trace_id=trace_id,
@@ -655,6 +684,7 @@ async def _forward_stream(
     provider,
     request: LLMRequest,
     *,
+    client_request: Request | None = None,
     user_id: str,
     conversation_id: str | None,
     trace_id: str | None = None,
@@ -721,10 +751,40 @@ async def _forward_stream(
             yield "data: [DONE]\n\n"
 
     sse_gen = _iter_sse()
+
+    async def first_line_or_disconnect():
+        if client_request is None:
+            return await sse_gen.__anext__()
+
+        async def disconnected():
+            while True:
+                if (await client_request.receive())["type"] == "http.disconnect":
+                    return
+
+        # StreamingResponse cannot watch disconnects until this preflight returns.
+        first = asyncio.create_task(sse_gen.__anext__())
+        disconnect = asyncio.create_task(disconnected())
+        try:
+            done, _ = await asyncio.wait({first, disconnect}, return_when=asyncio.FIRST_COMPLETED)
+            if disconnect in done:
+                disconnect.result()
+                raise ClientDisconnect()
+            return first.result()
+        finally:
+            first.cancel()
+            disconnect.cancel()
+            await asyncio.gather(first, disconnect, return_exceptions=True)
+
     try:
-        first_line = await sse_gen.__anext__()
+        first_line = await first_line_or_disconnect()
     except StopAsyncIteration:
         first_line = None
+    except (ClientDisconnect, asyncio.CancelledError) as e:
+        await sse_gen.aclose()
+        await provider.close()
+        if isinstance(e, asyncio.CancelledError):
+            raise
+        return Response(status_code=499)
     except Exception as e:
         logger.warning("inference.proxy_stream_error", error=str(e))
         await provider.close()

@@ -5,8 +5,8 @@
  */
 import { getRuntime, useConversationStore } from "@/stores/conversation";
 import type { Message } from "@/stores/conversation";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { useEffect } from "react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { useEffect, useRef } from "react";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -27,11 +27,14 @@ const jumpToMessage = vi.fn<typeof import("@/services/messages").jumpToMessage>(
 const getConversations = vi.fn(
   () => [] as import("@/stores/conversation").Conversation[],
 );
+const groupedSettled = vi.fn(() => true);
 vi.mock("@/hooks/useConversations", () => ({
   getConversations: () => getConversations(),
-  useConversations: () => [],
-  // 本文件只看 hydrate。列表未落定，分屏不会因空名单把对话导航走。
-  useGroupedConversationsSettled: () => false,
+  useConversations: () => getConversations(),
+  useGroupedConversationsSettled: () => {
+    useRef(null);
+    return groupedSettled();
+  },
 }));
 
 const scheduleHydrateAttachSettle =
@@ -148,6 +151,7 @@ function Switcher() {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  groupedSettled.mockReturnValue(true);
   getConversations.mockReturnValue([]);
   useConversationStore.setState({ currentConversationId: null, byId: {} });
 });
@@ -298,6 +302,46 @@ describe("ConversationPage cold empty GET reveal gate", () => {
     fetchMessageWindow.mockReset();
     loadRecovery.mockReset();
     getConversations.mockReturnValue([listedConversation("conv-empty-get", 3)]);
+  });
+
+  it("keeps loading until a late grouped list confirms the conversation is empty", async () => {
+    groupedSettled.mockReturnValue(false);
+    getConversations.mockReturnValue([]);
+    fetchMessageWindow.mockResolvedValue({
+      messages: [],
+      total: 0,
+      hasMoreBefore: false,
+      hasMoreAfter: false,
+      memoryUpdates: [],
+    });
+    loadRecovery.mockResolvedValue({
+      sidecarLive: false,
+      cloudLive: false,
+      cloudKnown: true,
+      pausedCount: 0,
+      unsynced: [],
+    });
+
+    const { rerender } = render(<StaticHarness id="conv-empty-get" />);
+    await waitFor(() => {
+      expect(fetchMessageWindow).toHaveBeenCalled();
+      expect(loadRecovery).toHaveBeenCalled();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByText("对话加载失败")).toBeNull();
+    expect(screen.getByLabelText("正在加载对话")).toBeTruthy();
+
+    getConversations.mockReturnValue([listedConversation("conv-empty-get", 0)]);
+    groupedSettled.mockReturnValue(true);
+    rerender(<StaticHarness id="conv-empty-get" />);
+    await waitFor(() => {
+      expect(screen.queryByLabelText("正在加载对话")).toBeNull();
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(fetchMessageWindow).toHaveBeenCalledTimes(1);
+    expect(loadRecovery).toHaveBeenCalledTimes(1);
   });
 
   it("shows load failure when cold GET and recovery stay empty but list says messages exist", async () => {

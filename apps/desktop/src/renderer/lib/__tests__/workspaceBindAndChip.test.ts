@@ -313,6 +313,18 @@ describe("resolveEffectiveWorkspace (chip status source)", () => {
     );
   });
 
+  it("local deployment labels API-managed workspace without a remote promise", () => {
+    const ws = resolveEffectiveWorkspace({
+      binding: cloud,
+      localContainerRootId: null,
+      roots,
+    });
+    expect(formatWorkspaceChipLabel(ws, true)).toBe("应用工作区");
+    expect(formatWorkspaceChipTitle(ws, true)).toBe(
+      "应用工作区（未选择工作文件夹）",
+    );
+  });
+
   it("shows 云端对话 when neither bind nor container is set", () => {
     const ws = resolveEffectiveWorkspace({
       binding: cloud,

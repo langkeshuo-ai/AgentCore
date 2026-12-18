@@ -378,6 +378,8 @@ export interface RunNode {
    * 「先后追加的两批任务」与拓扑波次。协议 / ProjectedTurn 不承载此字段。
    */
   delegateBatch?: number;
+  /** Attested immutable dispatch grouping; absent/null means unknown, never inferred. */
+  dispatchBatchId?: string | null;
   /** Leftover DAG pause badge after this run; null when the run never gated.
    * Live plan_review no longer stamps this field. */
   checkpoint: RunCheckpoint | null;
@@ -567,11 +569,12 @@ export interface ExecutionPlan {
     /** 幕归属：该 run 所属幕的 actId。缺省按 act-1。 */
     actId?: string;
     /**
-     * 同回合第几次 `run_plan` / delegate 追加（1-based）。呈现层专用：协议不携带批次元数据，
-     * 由 {@link planFromRunPlan} / {@link mergePlanInto} 在 ingest 时盖戳，供协作图画
-     * 「第 N 次委派」泳道。不进 ProjectedTurn。
+     * 同回合追加的呈现序号（1-based），由 plan ingest 生成，供旧协作图画泳道。
+     * 不是权威 dispatchBatchId，不进 ProjectedTurn。
      */
     delegateBatch?: number;
+    /** Attested immutable dispatch grouping; absent/null means unknown. */
+    dispatchBatchId?: string | null;
   }[];
 }
 

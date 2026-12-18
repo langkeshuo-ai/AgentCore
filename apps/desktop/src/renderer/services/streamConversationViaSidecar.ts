@@ -368,9 +368,10 @@ export async function streamConversationViaSidecar({
   // Event/cancel routing remains separate from the stable assistant/journal ID.
   const turnId = newTurnId();
   // 云推理 / folders / account / workspaces 窄票：TTL+skew 内复用，临近过期才 mint；四张并行。
-  // 推理票：开跑前无票 → force remint 一次 → 仍无则 INFERENCE_TOKEN_EXPIRED、不发 RPC
-  // （引擎硬拒空凭据；无本机平台模型回退）。folders / account / workspaces 缺票仍可下发，工具侧诚实失败。
-  // 开跑前鉴权失败（尚无事件）可对各票 force remint 一次，不对每回合 force。
+  // 推理票：每回合开跑强制重铸一次，把服务端当前 provider/model 选择冻结进 token 快照；
+  // 回合进行中继续持有这枚旧 token，改模型不会影响在跑回合。无票 → force remint 一次 →
+  // 仍无则 INFERENCE_TOKEN_EXPIRED、不发 RPC（引擎硬拒空凭据；无本机平台模型回退）。
+  // folders / account / workspaces 缺票仍可下发，工具侧诚实失败；开跑前鉴权失败（尚无事件）可各票 force remint 一次。
   // 调用方已确认（含空窗）则不再拉；regenerate 必须等 occupy 截断后再由 sidecar 拉。
   // 先等上一轮 outbox 落云，再读 chat-context，避免停完立刻再发读到空助手行。
   await settlePriorOutbox(conversationId);
@@ -382,7 +383,7 @@ export async function streamConversationViaSidecar({
     workspacesAuthRaw,
     cookieWindow,
   ] = await Promise.all([
-    resolveSidecarInference({ conversationId }),
+    resolveSidecarInference({ force: true, conversationId }),
     resolveSidecarFoldersAuth(),
     resolveSidecarAccountAuth(),
     resolveSidecarWorkspacesAuth(),
@@ -518,11 +519,11 @@ export async function resumeConversationViaSidecar({
   console.warn(
     `[Resume] resumeConversationViaSidecar start conversationId=${conversationId} messageId=${messageId} decision=${decision} rootId=${rootId} subpath=${subpath}`,
   );
-  // 续跑同 startTurn：TTL+skew 内复用四张窄票，并行解析；开跑前鉴权失败可各票 force remint 一次。
+  // 续跑同 startTurn：四张窄票并行解析；推理票每回合强制重铸以冻结当前 provider/model 快照。
   // inference 铸票带本会话 id，使 model 与该会话组合一致；无票同样 force remint → 仍无则诚实失败。
   const [inferenceRaw, foldersAuthRaw, accountAuthRaw, workspacesAuthRaw] =
     await Promise.all([
-      resolveSidecarInference({ conversationId }),
+      resolveSidecarInference({ force: true, conversationId }),
       resolveSidecarFoldersAuth(),
       resolveSidecarAccountAuth(),
       resolveSidecarWorkspacesAuth(),
@@ -872,7 +873,7 @@ export async function startQueuedSidecarTurn(
     }
     const [inferenceRaw, foldersAuthRaw, accountAuthRaw, workspacesAuthRaw] =
       await Promise.all([
-        resolveSidecarInference({ conversationId }),
+        resolveSidecarInference({ force: true, conversationId }),
         resolveSidecarFoldersAuth(),
         resolveSidecarAccountAuth(),
         resolveSidecarWorkspacesAuth(),

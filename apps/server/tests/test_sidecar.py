@@ -196,14 +196,13 @@ def test_sidecar_runs_a_turn_on_the_local_dir(tmp_path, monkeypatch):
             ],
         ]
     )
+
     # The engine builds its provider via build_turn_router — swap that seam for the
     # scripted one (mirrors the eval harness note: team path has no provider injection seam).
     async def _fake_build_turn_router(*_a, **_k):
         return provider
 
-    monkeypatch.setattr(
-        "agentcore.runtime.pipeline.build_turn_router", _fake_build_turn_router
-    )
+    monkeypatch.setattr("agentcore.runtime.pipeline.build_turn_router", _fake_build_turn_router)
 
     sent, write_line = _recorder()
     server = SidecarServer(write_line)
@@ -275,6 +274,143 @@ def test_sidecar_runs_a_turn_on_the_local_dir(tmp_path, monkeypatch):
     assert done["result"]["turnId"] == "t1"
     # initialize 传入了 inference ⇒ 结果如实回报该档模型（非 platform 回退）。
     assert done["result"]["model"] == _FAKE_INFERENCE["model"]
+
+
+@pytest.mark.parametrize("prefer_delegate", [False, True])
+@pytest.mark.parametrize("delegate_available", [False, True])
+def test_sidecar_delegation_preference_reaches_real_worker(
+    tmp_path, monkeypatch, prefer_delegate, delegate_available
+):
+    """Scripted-provider integration, not real-model or native-client E2E."""
+    import httpx
+
+    from agentcore.db.base import _TicketGuardedSessionFactory
+    from agentcore.db.errors import SidecarLocalDbForbiddenError
+
+    def no_database(*_args, **_kwargs):
+        raise SidecarLocalDbForbiddenError("synthetic sidecar test has no database")
+
+    async def no_http(*_args, **_kwargs):
+        pytest.fail("synthetic sidecar test must not send HTTP")
+
+    monkeypatch.setattr(_TicketGuardedSessionFactory, "__call__", no_database)
+    monkeypatch.setattr(httpx.AsyncClient, "send", no_http)
+    offered: list[list[dict[str, Any]]] = []
+    rounds = (
+        [
+            [
+                LLMChunk(
+                    delta_tool_calls=[
+                        ToolCallDelta(
+                            index=0,
+                            id="delegate_probe",
+                            function_name="delegate",
+                            arguments_delta=json.dumps(
+                                {
+                                    "tasks": [{"role": "摘要员", "task": "概括这条合成测试请求"}],
+                                    "coordinate": False,
+                                }
+                            ),
+                        )
+                    ]
+                ),
+                LLMChunk(finish_reason="tool_calls"),
+            ],
+            [LLMChunk(delta_content="WORKER_SYNTHETIC_RESULT"), LLMChunk(finish_reason="stop")],
+            [LLMChunk(delta_content="CAPTAIN_SYNTHETIC_RESULT"), LLMChunk(finish_reason="stop")],
+        ]
+        if delegate_available
+        else [[LLMChunk(delta_content="DIRECT_SYNTHETIC_RESULT"), LLMChunk(finish_reason="stop")]]
+    )
+
+    class ProbeProvider(_ScriptedProvider):
+        async def stream(self, request):
+            offered.append(request.tools or [])
+            async for chunk in super().stream(request):
+                yield chunk
+
+    provider = ProbeProvider(rounds)
+
+    async def scripted_router(*_args, **_kwargs):
+        return provider
+
+    monkeypatch.setattr("agentcore.runtime.pipeline.build_turn_router", scripted_router)
+    sent, write_line = _recorder()
+    server = SidecarServer(write_line)
+    session = sidecar_session(
+        folderId="synthetic-folder",
+        delegateMode=prefer_delegate,
+        capability=sidecar_capability(
+            assemblyId="synthetic-owned-assembly",
+            disabledTools=[] if delegate_available else ["delegate"],
+        ),
+    )
+
+    async def drive() -> None:
+        await server.handle_line(
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "userId": "synthetic-user",
+                        "workspaceRoot": str(tmp_path),
+                        "approvalsEnabled": False,
+                        "inference": _FAKE_INFERENCE,
+                    },
+                }
+            )
+        )
+        await server.handle_line(
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "startTurn",
+                    "params": {
+                        **_CLIENT_TURN_IDS,
+                        "session": session,
+                        "turnId": "synthetic-turn",
+                        "conversationId": "synthetic-conversation",
+                        "userMessage": "概括这条合成测试请求",
+                    },
+                }
+            )
+        )
+        await asyncio.wait_for(asyncio.gather(*list(server._turns.values())), timeout=20)
+
+    asyncio.run(drive())
+    result = _response(sent, 2)["result"]
+    definitions = {item["function"]["name"]: item["function"] for item in offered[0]}
+    assert ("delegate" in definitions) is delegate_available
+    if delegate_available:
+        assert ("优先把任务交给队员" in definitions["delegate"]["description"]) is prefer_delegate
+    events = _events(sent)
+    started = [
+        event
+        for event in events
+        if event["type"] == "run_started" and event["payload"].get("kind") == "agent"
+    ]
+    completed = [
+        event
+        for event in events
+        if event["type"] == "run_completed" and event["payload"].get("role") == "member"
+    ]
+    if delegate_available:
+        assert provider.calls >= 3
+        assert len(started) == len(completed) == 1
+        assert started[0]["payload"]["run_id"] == completed[0]["payload"]["run_id"]
+        assert "WORKER_SYNTHETIC_RESULT" in json.dumps(result, ensure_ascii=False)
+        assert result["content"] == "CAPTAIN_SYNTHETIC_RESULT"
+    else:
+        assert not started and not completed
+        assert result["content"] == "DIRECT_SYNTHETIC_RESULT"
+    for note in sent:
+        if note.get("method") == "turn/event":
+            assert note["params"]["conversationId"] == "synthetic-conversation"
+            assert note["params"]["turnId"] == "synthetic-turn"
+    assert result["turnId"] == "synthetic-turn"
 
 
 # --- respond (审批 / 交互结算回 sidecar) -------------------------------------
@@ -468,19 +604,13 @@ def test_resolve_rpc_folder_binding_key_presence():
     from agentcore.sidecar.server_pkg.turns import resolve_rpc_folder_binding
 
     assert resolve_rpc_folder_binding({}) == (False, None, "")
-    assert resolve_rpc_folder_binding(
-        {"session": sidecar_session(localRootId="  root-1  ")}
-    ) == (
+    assert resolve_rpc_folder_binding({"session": sidecar_session(localRootId="  root-1  ")}) == (
         True,
         "root-1",
         "",
     )
     assert resolve_rpc_folder_binding(
-        {
-            "session": sidecar_session(
-                localRootId="root-1", localSubpath="  apps/api  "
-            )
-        }
+        {"session": sidecar_session(localRootId="root-1", localSubpath="  apps/api  ")}
     ) == (True, "root-1", "apps/api")
     assert resolve_rpc_folder_binding({"session": sidecar_session(localRootId=None)}) == (
         True,
@@ -524,15 +654,11 @@ def test_apply_rpc_folder_binding_overlays_folder_id():
     assert overwritten.folder_id == "fold-new"
 
     cleared = _frame()
-    apply_rpc_folder_binding_to_suspension(
-        cleared, {"session": sidecar_session(folderId=None)}
-    )
+    apply_rpc_folder_binding_to_suspension(cleared, {"session": sidecar_session(folderId=None)})
     assert cleared.folder_id is None
 
     blank = _frame()
-    apply_rpc_folder_binding_to_suspension(
-        blank, {"session": sidecar_session(folderId="  ")}
-    )
+    apply_rpc_folder_binding_to_suspension(blank, {"session": sidecar_session(folderId="  ")})
     assert blank.folder_id is None
 
     bound = _frame(folder_id="fold-keep")
@@ -1099,15 +1225,9 @@ def test_sidecar_threads_permission_axes_per_turn(tmp_path, monkeypatch):
                 }
             )
         )
-        await start_turn(
-            "t1", {"session": sidecar_session(permissionAxes=managed.to_dict())}
-        )
-        await start_turn(
-            "t2", {"session": sidecar_session(permissionAxes=cautious.to_dict())}
-        )
-        await start_turn(
-            "t3", {"session": sidecar_session(permissionAxes=cautious.to_dict())}
-        )
+        await start_turn("t1", {"session": sidecar_session(permissionAxes=managed.to_dict())})
+        await start_turn("t2", {"session": sidecar_session(permissionAxes=cautious.to_dict())})
+        await start_turn("t3", {"session": sidecar_session(permissionAxes=cautious.to_dict())})
 
     asyncio.run(drive())
     assert captured == [managed, cautious, cautious]

@@ -8,6 +8,7 @@ import {
 import { canRevealSidePanel, persistOpen } from "./chrome";
 import { floatingIdSet } from "./helpers";
 import {
+  ACTIVITY_TAB_ID,
   CHANGES_TAB_ID,
   type SidePanelGet,
   type SidePanelSet,
@@ -20,6 +21,7 @@ import {
   contentDetailTabId,
   fileTabId,
   runDetailTabId,
+  sidePanelConversationId,
   simpleTurnDetailTabId,
   terminalDismissKey,
   turnTraceTabId,
@@ -54,6 +56,7 @@ type FacadeActions = Pick<
   | "showSimpleTurnDetail"
   | "showTurnTrace"
   | "showWorkspace"
+  | "showActivity"
   | "showChanges"
   | "closeChanges"
   | "clearChangesFocus"
@@ -153,6 +156,30 @@ export function createFacadeActions(
         open: true,
         activeTabId: WORKSPACE_TAB_ID,
         workspaceConversationId,
+        pendingBadge: 0,
+        focusSurface: { type: "dock" },
+      });
+    },
+
+    showActivity: (section, explicitConversationId) => {
+      const state = get();
+      const pageConversationId =
+        useConversationStore.getState().currentConversationId;
+      const activityConversationId =
+        explicitConversationId !== undefined
+          ? explicitConversationId
+          : sidePanelConversationId(
+              state,
+              state.activeTabId,
+              pageConversationId,
+            );
+      if (!canRevealSidePanel()) return;
+      persistOpen(true);
+      set({
+        open: true,
+        activeTabId: ACTIVITY_TAB_ID,
+        activityConversationId,
+        activitySection: section ?? "activity",
         pendingBadge: 0,
         focusSurface: { type: "dock" },
       });

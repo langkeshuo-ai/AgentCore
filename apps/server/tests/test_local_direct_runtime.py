@@ -220,7 +220,6 @@ async def test_local_mint_echo_keeps_target_slot_identity(
     selection = AsyncMock(return_value=main)
     monkeypatch.setattr(token, "resolve_conversation_model_selection", selection)
     monkeypatch.setattr(proxy, "resolve_conversation_model_selection", selection)
-    monkeypatch.setattr(token, "resolve_user_chat_model", AsyncMock(return_value=main.model))
     monkeypatch.setattr(resolve, "resolve_account_default_model", AsyncMock(return_value=main))
     monkeypatch.setattr(resolve, "resolve_account_worker_selection", AsyncMock(return_value=worker))
 

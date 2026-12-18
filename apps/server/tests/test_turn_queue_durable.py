@@ -100,13 +100,13 @@ async def test_delivery_acceptance_is_not_recreated_by_a_late_best_effort_mirror
 
 
 async def test_delivery_claim_transport_error_does_not_authorize_execution(monkeypatch):
-    from agentcore.conversation import deliveries
+    from agentcore.runtime.turn import cloud_deliveries
     from agentcore.runtime.turn.durable import claim_durable_start
 
     async def unavailable(*_args):
         raise ConnectionError("fixture: commit receipt unavailable")
 
-    monkeypatch.setattr(deliveries, "claim_cloud_delivery", unavailable)
+    monkeypatch.setattr(cloud_deliveries, "_claim", unavailable)
     item = new_queued_turn(content="accepted", user_id="fixture")
     item.queue_id = "delivery:11111111-1111-4111-8111-111111111111"
     try:

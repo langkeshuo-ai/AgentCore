@@ -1,3 +1,5 @@
+import { ActivityEnvironment } from "@/components/activity/ActivityEnvironment";
+import { ActivityNavigation } from "@/components/activity/ActivityNavigation";
 import { TurnTracePanel } from "@/components/chat/detail/TurnTracePanel";
 import { FileTypeIcon } from "@/components/files/FileTypeIcon";
 import { closeOsFloatWindowsForTabs } from "@/components/layout/DesktopFloatWindowBridge";
@@ -5,6 +7,7 @@ import {
   SideChatDock,
   SideChatMenuItems,
 } from "@/components/layout/SideChatDock";
+import { SideChatTabMenu } from "@/components/layout/SideChatTabMenu";
 import { SidePanelSurfaceBody } from "@/components/layout/SidePanelSurfaceBody";
 import {
   TerminalPanelBody,
@@ -25,6 +28,7 @@ import {
 import { SimpleTooltip } from "@/components/ui/tooltip";
 import { useBrowserRegion } from "@/components/workspace/BrowserLivePanel";
 import { BrowserPanel } from "@/components/workspace/BrowserPanel";
+import { ChatPaneProvider } from "@/lib/chatPaneContext";
 import {
   shouldBounceChangesTabToWorkspace,
   shouldPinChangesTab,
@@ -40,6 +44,8 @@ import {
   useExecutionStore,
 } from "@/stores/execution";
 import {
+  ACTIVITY_TAB_ID,
+  type ActivitySection,
   CHANGES_TAB_ID,
   type DetailTab,
   TEAM_BROWSER_TAB_ID,
@@ -48,6 +54,7 @@ import {
   browserDismissKey,
   canFloatTabId,
   confirmFileTabDiscard,
+  sidePanelConversationId,
   terminalDismissKey,
   useSidePanelStore,
 } from "@/stores/sidePanel";
@@ -135,9 +142,20 @@ export function SidePanel() {
   const bindTerminalSession = useSidePanelStore((s) => s.bindTerminalSession);
   const openFileTab = useSidePanelStore((s) => s.openFileTab);
   const showBrowser = useSidePanelStore((s) => s.showBrowser);
-  const showChanges = useSidePanelStore((s) => s.showChanges);
   const closeChanges = useSidePanelStore((s) => s.closeChanges);
   const changesOpen = useSidePanelStore((s) => s.changesOpen);
+  const activitySection = useSidePanelStore((s) => s.activitySection);
+  const selectActivitySection = (section: ActivitySection) => {
+    const state = useSidePanelStore.getState();
+    const owner = sidePanelConversationId(
+      state,
+      state.activeTabId,
+      currentConversationId,
+    );
+    if (section === "files") state.showWorkspace(owner);
+    else if (section === "changes") state.showChanges(null, owner);
+    else state.showActivity(section, owner);
+  };
   const floatingIds = useMemo(
     () => new Set(floats.map((f) => f.tabId)),
     [floats],
@@ -152,6 +170,9 @@ export function SidePanel() {
   );
   const currentConversationId = useConversationStore(
     (s) => s.currentConversationId,
+  );
+  const environmentConversationId = useSidePanelStore((state) =>
+    sidePanelConversationId(state, state.activeTabId, currentConversationId),
   );
   const sideChatAccountId = useAuthStore((state) =>
     state.status === "authenticated" ? (state.user?.id ?? null) : null,
@@ -218,7 +239,10 @@ export function SidePanel() {
       prevConversationId !== undefined &&
       prevConversationId !== currentConversationId;
     if (!switched) return;
-    useSidePanelStore.setState({ workspaceConversationId: undefined });
+    useSidePanelStore.setState({
+      workspaceConversationId: undefined,
+      activityConversationId: undefined,
+    });
     closeChanges();
     const stillActive = useSidePanelStore.getState().activeTabId;
     if (
@@ -471,8 +495,8 @@ export function SidePanel() {
             />
           )}
           <div className="mx-0.5 h-4 w-px shrink-0 bg-border" aria-hidden />
-          {visibleTabs.map((tab) => (
-            <SortableTab key={tab.id} id={tab.id} getItemProps={getItemProps}>
+          {visibleTabs.map((tab) => {
+            const chip = (
               <TabChip
                 active={tab.id === activeTab?.id}
                 icon={detailTabIcon(tab)}
@@ -487,8 +511,22 @@ export function SidePanel() {
                     : undefined
                 }
               />
-            </SortableTab>
-          ))}
+            );
+            return (
+              <SortableTab key={tab.id} id={tab.id} getItemProps={getItemProps}>
+                {tab.kind === "side-chat" ? (
+                  <SideChatTabMenu
+                    tab={tab}
+                    onClose={() => onCloseContentTab(tab.id)}
+                  >
+                    {chip}
+                  </SideChatTabMenu>
+                ) : (
+                  chip
+                )}
+              </SortableTab>
+            );
+          })}
         </HorizontalTabStrip>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -515,10 +553,6 @@ export function SidePanel() {
               <Radio size={14} />
               浏览器
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => showChanges()}>
-              <Diff size={14} />
-              改动
-            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
         <SimpleTooltip label="隐藏侧面板 (Ctrl/Cmd+I)">
@@ -528,7 +562,25 @@ export function SidePanel() {
         </SimpleTooltip>
       </div>
 
+      <ChatPaneProvider id={environmentConversationId}>
+        <ActivityEnvironment key={environmentConversationId ?? "empty"} />
+      </ChatPaneProvider>
+      <ActivityNavigation
+        selected={
+          activeTabId === ACTIVITY_TAB_ID
+            ? activitySection
+            : workspaceActive
+              ? "files"
+              : changesActive
+                ? "changes"
+                : null
+        }
+        onSelect={selectActivitySection}
+      />
       <div className="relative min-h-0 flex-1">
+        {activeTabId === ACTIVITY_TAB_ID && (
+          <SidePanelSurfaceBody tabId={ACTIVITY_TAB_ID} />
+        )}
         {sideChatAccountId && currentConversationId && (
           <SideChatDock
             key={`${sideChatAccountId}:${currentConversationId}`}

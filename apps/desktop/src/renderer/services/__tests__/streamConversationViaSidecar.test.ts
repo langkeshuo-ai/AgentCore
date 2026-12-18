@@ -316,7 +316,7 @@ describe("streamConversationViaSidecar", () => {
       }),
     );
   });
-  it("mints inference with conversationId on startTurn", async () => {
+  it("force-mints inference with conversationId on startTurn", async () => {
     seedOriginalUserBubble("c1", "u-opt", "你好");
     startTurnMock.mockResolvedValue(turnResult());
 
@@ -329,6 +329,7 @@ describe("streamConversationViaSidecar", () => {
     });
 
     expect(resolveSidecarInferenceMock).toHaveBeenCalledWith({
+      force: true,
       conversationId: "c1",
     });
     expect(startTurnMock).toHaveBeenCalledWith(
@@ -369,6 +370,7 @@ describe("streamConversationViaSidecar", () => {
     });
 
     expect(resolveSidecarInferenceMock).toHaveBeenNthCalledWith(1, {
+      force: true,
       conversationId: "c1",
     });
     expect(resolveSidecarInferenceMock).toHaveBeenNthCalledWith(2, {
@@ -1445,13 +1447,14 @@ describe("resumeConversationViaSidecar", () => {
     );
   });
 
-  it("mints inference with conversationId on resume", async () => {
+  it("force-mints inference with conversationId on resume", async () => {
     seedOriginalUserBubble("c1", "u-orig", "原始问题");
     resumeMock.mockResolvedValue(turnResult());
 
     await resumeConversationViaSidecar(baseRequest);
 
     expect(resolveSidecarInferenceMock).toHaveBeenCalledWith({
+      force: true,
       conversationId: "c1",
     });
   });
@@ -1477,6 +1480,7 @@ describe("resumeConversationViaSidecar", () => {
     await resumeConversationViaSidecar(baseRequest);
 
     expect(resolveSidecarInferenceMock).toHaveBeenNthCalledWith(1, {
+      force: true,
       conversationId: "c1",
     });
     expect(resolveSidecarInferenceMock).toHaveBeenNthCalledWith(2, {

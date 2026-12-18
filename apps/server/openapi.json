@@ -25683,6 +25683,80 @@
         ]
       }
     },
+    "/v1/conversations/{conversation_id}/detach-side-chat": {
+      "post": {
+        "operationId": "detach_side_chat_v1_conversations__conversation_id__detach_side_chat_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "access_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Access Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Detach Side Chat",
+        "tags": [
+          "conversations"
+        ]
+      }
+    },
     "/v1/conversations/{conversation_id}/duplicate": {
       "post": {
         "description": "Clone the transcript through one message into a new conversation (克隆对话).\n\nOwner-scoped (404 for a non-owner / missing source / cutoff not in this chat).\n``until_message_id`` is required: the copy includes that row and every earlier\nrow; later turns stay on the source. The original is unchanged. Inherits folder\n(same workspace) and local-first intent. Title is ``{stem} (n)`` with n from 1\namong the caller's live chats (empty source uses the sidebar fallback, then\n「新对话」). Content-level fields only — ``MessageRepository.copy_through``\ndoes not copy the team-graph journal. A still-generating cutoff is 409.\nReturns the new conversation summary.",

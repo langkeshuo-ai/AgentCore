@@ -66,6 +66,17 @@ export const SIDE_PANEL_MAX_FLOATS = MAX_FLOATS;
 /** Reserved id of the fixed 「工作区」 home tab (always first; 不可销毁、可 detach). */
 export const WORKSPACE_TAB_ID = "workspace";
 
+/** Fixed activity home; it is not a closable DetailTab. */
+export const ACTIVITY_TAB_ID = "activity";
+
+export type ActivitySection =
+  | "activity"
+  | "orchestration"
+  | "context"
+  | "files"
+  | "changes"
+  | "stats";
+
 /**
  * Reserved id of the 「改动」 tab（§十 · P0c 按需打开：仅 `showChanges` /
  * 顶栏 `+` 显式打开；可关、可 detach；写盘 / 基线 / 深链不自动挂）。
@@ -343,11 +354,19 @@ export function sidePanelFocusTabId(state: {
 export function sidePanelConversationId(
   state: Pick<
     SidePanelState,
-    "tabs" | "workspaceConversationId" | "changesConversationId"
+    | "tabs"
+    | "workspaceConversationId"
+    | "changesConversationId"
+    | "activityConversationId"
   >,
   tabId: string,
   fallback: string | null,
 ): string | null {
+  if (tabId === ACTIVITY_TAB_ID) {
+    return state.activityConversationId === undefined
+      ? fallback
+      : state.activityConversationId;
+  }
   if (tabId === WORKSPACE_TAB_ID) {
     return state.workspaceConversationId === undefined
       ? fallback
@@ -407,6 +426,9 @@ export interface SidePanelState {
   /** Undefined follows the page; explicit null must never borrow another owner. */
   workspaceConversationId?: string | null;
   changesConversationId?: string | null;
+  /** Selected activity section's captured conversation owner. */
+  activityConversationId?: string | null;
+  activitySection: ActivitySection;
   /**
    * Session-level memory of contexts where the user explicitly closed the panel,
    * blocking auto-surface until the panel is opened again or the context clears.
@@ -504,6 +526,11 @@ export interface SidePanelState {
   openPanel: () => void;
   /** Reveal the panel on the 工作区 home tab (the chat toggle / Ctrl+J). */
   showWorkspace: (conversationId?: string | null) => void;
+  /** Reveal the activity surface without replacing content tabs. */
+  showActivity: (
+    section?: ActivitySection,
+    conversationId?: string | null,
+  ) => void;
   /**
    * 揭示面板并激活「改动」tab（无货时仍可先挂再看）；可选聚焦某回合。
    * 置 `changesOpen` —— 仅此与顶栏 `+` → 改动 可挂 tab。

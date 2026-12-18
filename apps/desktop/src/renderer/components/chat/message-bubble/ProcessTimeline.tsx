@@ -168,7 +168,7 @@ const ProcessRow = memo(function ProcessRow({
   return null;
 });
 
-export function TimelineNodeView({
+export const TimelineNodeView = memo(function TimelineNodeView({
   node,
   nodeKey,
   live,
@@ -254,7 +254,7 @@ export function TimelineNodeView({
       conversationId={conversationId}
     />
   );
-}
+});
 
 /** Marker that anchors the collaboration graph slot. */
 export function graphSlotExecutionId(

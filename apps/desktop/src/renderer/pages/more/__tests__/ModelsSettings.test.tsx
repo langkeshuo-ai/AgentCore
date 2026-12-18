@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   cleanup,
@@ -35,11 +36,13 @@ afterEach(cleanup);
 
 function renderPage() {
   return render(
-    <MemoryRouter>
-      <QueryClientProvider client={new QueryClient()}>
-        <ModelsSettings />
-      </QueryClientProvider>
-    </MemoryRouter>,
+    <TooltipProvider>
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <ModelsSettings />
+        </QueryClientProvider>
+      </MemoryRouter>
+    </TooltipProvider>,
   );
 }
 

@@ -5,13 +5,14 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, parse, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const evidence = resolve(process.argv[2] ?? join(desktop, "../../..", "magpie-validation-20261206"));
 const packageArg = process.argv.find(arg => arg.startsWith("--packaged-dir="));
 const packaged = Boolean(packageArg);
+const delegationUx = process.argv.includes("--delegation-ux");
 const require = createRequire(join(desktop, "package.json"));
 const { _electron } = require("playwright");
 const playwrightRequire = createRequire(require.resolve("playwright"));
@@ -81,10 +82,17 @@ try {
   const allowed = new Set(["PATH", "SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "PROCESSOR_ARCHITECTURE", "PROGRAMFILES", "PROGRAMFILES(X86)", "COMMONPROGRAMFILES", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "TEMP", "TMP"]);
   for (const [key, value] of Object.entries(process.env)) if (allowed.has(key.toUpperCase()) && value !== undefined) env[key] = value;
   Object.assign(env, { NODE_ENV: "production", AGENTCORE_SIDECAR_RELOAD: "0", APPDATA: appData, LOCALAPPDATA: join(runRoot, "localAppData"), TEMP: join(runRoot, "temp"), TMP: join(runRoot, "temp") });
-  for (const key of ["APPDATA", "LOCALAPPDATA", "TEMP"]) mkdirSync(env[key], { recursive: true });
+  if (delegationUx) {
+    env.HOME = join(runRoot, "home");
+    env.USERPROFILE = env.HOME;
+    env.HOMEDRIVE = parse(env.HOME).root.replace(/[\\/]+$/, "");
+    env.HOMEPATH = env.HOME.slice(env.HOMEDRIVE.length);
+  }
+  for (const key of ["APPDATA", "LOCALAPPDATA", "TEMP", ...(delegationUx ? ["HOME"] : [])]) mkdirSync(env[key], { recursive: true });
   // Let Playwright resolve Electron and install its own documented loader hook.
   app = await _electron.launch({ ...(packaged ? { executablePath, args: [] } : { args: [bootstrap] }), cwd: targetApp, env, timeout: 150_000, chromiumSandbox: true, bypassCSP: false });
-  page = await app.firstWindow({ timeout: 150_000 });
+  // The first window waits for initdb and authentication as well as the 5-minute API readiness budget.
+  page = await app.firstWindow({ timeout: 480_000 });
   page.setDefaultTimeout(30_000);
   page.on("pageerror", (error) => result.page_errors.push(error.message));
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 960));
@@ -99,6 +107,68 @@ try {
   assert.equal(state.nodeIntegration, false);
   result.electron_version = state.version;
   pass("native_electron_isolated_profile_and_sandbox");
+  if (delegationUx) {
+    await page.goto("http://127.0.0.1:18474/index.html#/");
+    await page.getByRole("button", { name: "更多", exact: true }).waitFor();
+    assert.equal(await page.getByRole("switch", { name: "优先委派", exact: true }).count(), 0);
+    await page.getByRole("button", { name: "更多", exact: true }).click();
+    const draftStrategy = page.getByRole("switch", { name: "优先委派", exact: true });
+    assert.equal(await draftStrategy.isEnabled(), true);
+    await draftStrategy.click();
+    assert.equal(await draftStrategy.getAttribute("aria-checked"), "true");
+    await page.keyboard.press("Escape");
+    await page.getByRole("status", { name: "优先委派已开启" }).waitFor();
+    await page.screenshot({ path: join(evidence, "delegation-draft-wide.png"), animations: "disabled" });
+    pass("draft_more_strategy_and_visible_active_status");
+    await page.getByLabel("在哪工作", { exact: true }).click();
+    await page.getByRole("button", { name: /应用工作区/ }).waitFor();
+    assert.equal(await page.getByText("关电脑、手机网页也能接着改", { exact: true }).count(), 0);
+    await page.keyboard.press("Escape");
+    pass("local_managed_workspace_copy_without_remote_promise");
+    const proof = await page.evaluate(async () => {
+      const me = await fetch("/v1/auth/me", { credentials: "include" });
+      const csrf = me.headers.get("x-csrf-token");
+      if (!csrf) throw new Error("Missing real CSRF token");
+      const headers = { "Content-Type": "application/json", "X-CSRF-Token": csrf };
+      const response = await fetch("/v1/conversations", { method: "POST", credentials: "include", headers, body: JSON.stringify({ title: "Delegation QA", delegate_mode: true }) });
+      if (response.status !== 201) throw new Error(`Create HTTP ${response.status}`);
+      const row = await response.json();
+      return { id: row.id, delegateMode: row.delegate_mode, permissionAxes: row.permission_axes };
+    });
+    result.conversation_id = proof.id;
+    result.real_model_e2e = false;
+    result.native_ui_only = true;
+    assert.equal(proof.delegateMode, true);
+    await page.goto(`http://127.0.0.1:18474/index.html#/conversations/${proof.id}`);
+    await page.reload();
+    await page.getByRole("button", { name: "更多", exact: true }).waitFor();
+    await page.getByRole("status", { name: "优先委派已开启" }).waitFor();
+    await page.getByRole("button", { name: "更多", exact: true }).click();
+    const response = page.waitForResponse(r => new URL(r.url()).pathname === `/v1/conversations/${proof.id}` && r.request().method() === "PATCH");
+    await page.getByRole("switch", { name: "优先委派", exact: true }).click();
+    assert.equal((await response).status(), 200);
+    const stored = await page.evaluate(async id => (await fetch(`/v1/conversations/${id}`, { credentials: "include" })).json(), proof.id);
+    assert.equal(stored.delegate_mode, false);
+    assert.deepEqual(stored.permission_axes, proof.permissionAxes);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.getByRole("status", { name: "优先委派已开启" }).count(), 0);
+    await page.reload();
+    await page.getByRole("button", { name: "更多", exact: true }).click();
+    assert.equal(await page.getByRole("switch", { name: "优先委派", exact: true }).getAttribute("aria-checked"), "false");
+    await page.keyboard.press("Escape");
+    pass("conversation_strategy_persists_real_database_without_permission_change");
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(560, 840));
+    await page.getByRole("button", { name: "更多", exact: true }).click();
+    await page.getByRole("switch", { name: "优先委派", exact: true }).waitFor();
+    await page.screenshot({ path: join(evidence, "delegation-conversation-narrow.png"), animations: "disabled" });
+    await page.keyboard.press("Escape");
+    pass("narrow_composer_more_menu_remains_reachable");
+    await page.goto("http://127.0.0.1:18474/index.html#/toolbox");
+    await page.getByText(/正在编辑能力方案/).waitFor();
+    await page.getByText(/新建始终以标准为起点/).waitFor();
+    await page.screenshot({ path: join(evidence, "delegation-toolbox-narrow.png"), animations: "disabled" });
+    pass("toolbox_explains_editing_object_and_new_from_standard");
+  } else {
   await page.goto("http://127.0.0.1:18474/index.html#/more/providers");
   await page.getByRole("heading", { name: "Magpie", exact: true }).waitFor();
   assert.equal(await page.getByText("自动连接，不收集供应商地址、Key 或协议。", { exact: false }).count(), 0);
@@ -205,7 +275,8 @@ try {
   });
   assert.deepEqual(updates, { phase: "unsupported", autoInstallCapable: false });
   pass("local_updater_ipc_registered_without_network_updates");
-  const screenshot = join(evidence, `${prefix}-magpie.png`);
+  }
+  const screenshot = join(evidence, `${prefix}-${delegationUx ? "delegation" : "magpie"}.png`);
   await page.screenshot({ path: screenshot, animations: "disabled" });
   result.screenshot = screenshot;
   console.log(`SCREENSHOT ${screenshot}`);

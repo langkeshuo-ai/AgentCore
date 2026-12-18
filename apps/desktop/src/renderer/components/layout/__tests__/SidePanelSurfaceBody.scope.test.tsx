@@ -14,7 +14,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const { pending } = vi.hoisted(() => ({
   pending: vi.fn(() => [{ id: "approval" }]),
 }));
-vi.mock("@/stores/interactions", () => ({ usePendingApprovals: pending }));
+vi.mock("@/stores/interactions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/stores/interactions")>()),
+  usePendingApprovals: pending,
+}));
 vi.mock("@/components/chat/ApprovalPrompt", () => ({
   ApprovalPrompt: () => <div>approval:{useChatPaneId()}</div>,
 }));

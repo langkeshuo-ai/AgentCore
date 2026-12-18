@@ -343,8 +343,8 @@ async def update_durable_payload(
 
 async def delete_durable_item(queue_id: str) -> bool:
     if queue_id.startswith("delivery:"):
-        from agentcore.conversation.deliveries import cancel_cloud_delivery
         from agentcore.db.base import async_session_factory
+        from agentcore.runtime.turn.cloud_deliveries import cancel_cloud_delivery
 
         try:
             async with async_session_factory() as session:
@@ -374,8 +374,8 @@ async def claim_durable_start(item: Any) -> bool:
     API workers cannot both run it. A live enqueue starts even if the mirror
     has not landed yet.
     """
-    from agentcore.conversation.deliveries import claim_cloud_delivery
     from agentcore.db.repositories.conversation_deliveries import DELIVERY_QUEUE_PREFIX
+    from agentcore.runtime.turn.cloud_deliveries import claim_cloud_delivery
 
     if item.queue_id.startswith(DELIVERY_QUEUE_PREFIX):
         from agentcore.db.base import async_session_factory

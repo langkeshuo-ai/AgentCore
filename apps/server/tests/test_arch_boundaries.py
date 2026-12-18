@@ -228,7 +228,8 @@ def test_runtime_does_not_import_turn_persistence() -> None:
 
 
 # Named runtime → conversation edges. Ports (TurnDriver, store bind, user-stop
-# closer) are injections and do not appear here. A new import fails this test.
+# Named runtime → conversation edges. TurnDriver, stores, user-stop close, and
+# cloud-delivery handlers are injected ports. New reverse imports fail this test.
 _RUNTIME_CONVERSATION_ALLOWLIST: frozenset[tuple[str, str]] = frozenset(
     {
         ("context/working_set.py", "agentcore.conversation.compact_prompt"),

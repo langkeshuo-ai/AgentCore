@@ -2,9 +2,12 @@
 
 from types import SimpleNamespace
 
+import pytest
+
 from agentcore.tools.builtin import build_worker_registry
 from agentcore.tools.registry import ToolRegistry
 from agentcore.tools.switchboard import (
+    SWITCHES,
     bind_disabled_tool_groups,
     normalize_disabled_tools,
     omit_disabled_tools,
@@ -12,6 +15,12 @@ from agentcore.tools.switchboard import (
     switch_member_names,
     withheld_names,
 )
+
+
+def test_delegate_switch_explains_capability_separately_from_preference():
+    delegate = next(switch for switch in SWITCHES if switch.id == "delegate")
+    assert delegate.label == "允许委派子 Agent"
+    assert "优先委派偏好" in (delegate.note or "")
 
 
 def test_normalize_drops_unknown_and_rejects_a_bare_string():
@@ -89,13 +98,18 @@ def test_roster_skips_bound_names_before_register():
     assert "read" in names
 
 
-def test_ceo_roster_skips_delegate_and_ask_user():
+@pytest.mark.parametrize("location", ["local", "cloud"])
+@pytest.mark.parametrize("prefer_delegate", [False, True])
+@pytest.mark.parametrize("delegate_available", [False, True])
+def test_ceo_roster_keeps_capability_separate_from_preference(
+    location, prefer_delegate, delegate_available
+):
     from agentcore.llm.profiles import default_turn_profiles
     from agentcore.runtime.events import EventSink
     from agentcore.runtime.skills import build_system_skill_registry
     from agentcore.tools.ceo_toolset import _assemble_ceo_toolset
 
-    token = bind_disabled_tool_groups(["delegate", "ask_user"])
+    token = bind_disabled_tool_groups(["ask_user"] + ([] if delegate_available else ["delegate"]))
     try:
         _delegate, _debate, chat_tools = _assemble_ceo_toolset(
             llm=object(),
@@ -116,15 +130,19 @@ def test_ceo_roster_skips_delegate_and_ask_user():
             message_id="m",
             suspension_saver=None,
             suspension_deleter=None,
-            backend_location="cloud",
+            backend_location=location,
+            prefer_delegate=prefer_delegate,
             skill_registry=build_system_skill_registry(),
         )
     finally:
         reset_disabled_tool_groups(token)
     names = set(chat_tools.names)
-    assert "delegate" not in names
-    assert "replan" not in names
-    assert "cancel_worker" not in names
+    assert ("delegate" in names) is delegate_available
+    assert ("replan" in names) is delegate_available
+    assert ("cancel_worker" in names) is delegate_available
+    if delegate_available:
+        description = chat_tools.get("delegate").schema.description
+        assert ("优先把任务交给队员" in description) is prefer_delegate
     assert "ask_user" not in names
     assert "debate" in names
 

@@ -60,6 +60,18 @@ export type TurnRecovery = {
   retryAfterSec?: number | null;
 };
 
+/**
+ * Team-graph failure that owns a recovery bar on the strip.
+ * `partial` = some product landed; `error` = the turn failed.
+ */
+export type OrchestrationFailure = {
+  kind: "partial" | "error";
+  /** Failed runs in the team graph (0 when only execution.status failed). */
+  failedRunCount: number;
+  /** Attested Retry-After seconds when the failure is rate-limit gated. */
+  retryAfterSec: number | null;
+};
+
 export type StructuredErr = {
   code?: string | null;
   message?: string | null;
@@ -189,6 +201,11 @@ export type TurnOutcome = {
    * status strip never host it.
    */
   supportPackHost: TurnSupportPackHost;
+  /**
+   * Team-graph failure owns the recovery bar on the failed / partial strip.
+   * Off when a named recovery already owns the sole primary action.
+   */
+  showOrchestrationRecovery: boolean;
 };
 
 export const PARTIAL_STATUS_LABEL = "部分完成";
@@ -217,6 +234,39 @@ export function isAttestedPauseContinue(outcome: {
   recovery: Pick<TurnRecovery, "kind">;
 }): boolean {
   return outcome.kind === "paused" && outcome.recovery.kind === "continue";
+}
+
+/**
+ * Team-graph failure that should own a recovery bar. `null` when there is no
+ * team strip, the turn is not a failure (`ok` / `paused`), or a named
+ * recovery (`configure` / `send_next` / `continue` / `resume`) already owns
+ * the sole primary action. `wait_then_retry` stays recoverable and carries
+ * its Retry-After.
+ */
+export function orchestrationFailureFor(args: {
+  outcome: {
+    kind: TurnOutcomeKind;
+    recovery: Pick<TurnRecovery, "kind"> & { retryAfterSec?: number | null };
+  };
+  hasTeamStrip: boolean;
+  executionStatus?: string | null;
+  runs?: readonly TurnFailedRun[] | null;
+}): OrchestrationFailure | null {
+  if (!args.hasTeamStrip) return null;
+  const { kind, recovery } = args.outcome;
+  if (kind !== "error" && kind !== "partial") return null;
+  if (recovery.kind !== "none" && recovery.kind !== "wait_then_retry") {
+    return null;
+  }
+  const failedRunCount = (args.runs ?? []).filter(
+    (run) => run.status === "failed",
+  ).length;
+  if (failedRunCount === 0 && args.executionStatus !== "failed") return null;
+  return {
+    kind,
+    failedRunCount,
+    retryAfterSec: recovery.retryAfterSec ?? null,
+  };
 }
 
 const WIRE_KINDS = new Set<TurnOutcomeKind>([
@@ -457,6 +507,7 @@ function quietFlags(): Pick<
   | "showStripIdle"
   | "showTurnWarning"
   | "supportPackHost"
+  | "showOrchestrationRecovery"
 > {
   return {
     showComposerHint: false,
@@ -469,6 +520,7 @@ function quietFlags(): Pick<
     showStripIdle: false,
     showTurnWarning: false,
     supportPackHost: "none",
+    showOrchestrationRecovery: false,
   };
 }
 
@@ -488,6 +540,7 @@ function footerFlags(args: {
   input: TurnOutcomeInput;
   recoveryKind: TurnRecoveryKind;
   errorFaceCopyable: boolean;
+  orchestrationRecovery?: boolean;
 }): Pick<TurnOutcome, "showFooter" | "showRegenerate"> {
   const showFooter =
     !args.hideEmptyBubble &&
@@ -495,7 +548,8 @@ function footerFlags(args: {
       (args.errorFaceCopyable && args.recoveryKind === "none"));
   return {
     showFooter,
-    showRegenerate: showFooter && args.recoveryKind === "none",
+    showRegenerate:
+      showFooter && args.recoveryKind === "none" && !args.orchestrationRecovery,
   };
 }
 
@@ -546,6 +600,13 @@ export function arbitrateTurnOutcome(input: TurnOutcomeInput): TurnOutcome {
 
   const sessionCopy = (input.conversationError ?? "").trim();
   const hasTeamStrip = Boolean(input.hasTeamStrip);
+  const showOrchestrationRecovery =
+    orchestrationFailureFor({
+      outcome: { kind, recovery },
+      hasTeamStrip,
+      executionStatus: input.executionStatus,
+      runs: input.runs,
+    }) != null;
   const decisionOwns =
     Boolean(input.hasPendingDecision) ||
     Boolean(input.hasDedicatedPauseOrAskUi);
@@ -581,6 +642,7 @@ export function arbitrateTurnOutcome(input: TurnOutcomeInput): TurnOutcome {
       input,
       recoveryKind: recovery.kind,
       errorFaceCopyable: false,
+      orchestrationRecovery: false,
     });
     let message: string | null = null;
     if (attestedContinue) {
@@ -618,6 +680,7 @@ export function arbitrateTurnOutcome(input: TurnOutcomeInput): TurnOutcome {
         showStripFailure: false,
         showSessionBanner,
       }),
+      showOrchestrationRecovery: false,
     };
   }
 
@@ -658,6 +721,7 @@ export function arbitrateTurnOutcome(input: TurnOutcomeInput): TurnOutcome {
     recoveryKind: recovery.kind,
     errorFaceCopyable:
       Boolean(showStripFailure && face) && !isCancelCode(face?.code),
+    orchestrationRecovery: showOrchestrationRecovery,
   });
 
   const supportPackHost = supportPackHostFor({
@@ -705,6 +769,7 @@ export function arbitrateTurnOutcome(input: TurnOutcomeInput): TurnOutcome {
     showStripIdle,
     showTurnWarning,
     supportPackHost,
+    showOrchestrationRecovery,
   };
 }
 

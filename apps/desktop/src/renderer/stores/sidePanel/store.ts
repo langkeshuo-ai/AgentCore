@@ -18,6 +18,7 @@ export const useSidePanelStore = create<SidePanelState>((set, get) => ({
   focusSurface: { type: "dock" },
   changesOpen: false,
   changesFocusMessageId: null,
+  activitySection: "activity",
   dismissedContexts: new Set(),
   pendingBadge: 0,
   fileTabChrome: {},

@@ -3,6 +3,7 @@ import { EvidenceBadge } from "@/components/chat/EvidenceBadge";
 import { ComposerGitStatusChip } from "@/components/chat/message-input/ComposerGitStatusChip";
 import { FileTabSurface } from "@/components/layout/FileTabSurface";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { GitChangesSection } from "@/components/workspace/GitChangesSection";
 import { ChatPaneProvider } from "@/lib/chatPaneContext";
 import type { FileSource } from "@/lib/fileSource";
 import { useConversationStore } from "@/stores/conversation";
@@ -108,6 +109,68 @@ describe("scoped file and repository entry points", () => {
       });
     },
   );
+
+  it.each(["task-owner", null])(
+    "keeps repository file owner %s for conflicts, staged and unstaged entries",
+    (owner) => {
+      render(
+        <ChatPaneProvider id={owner}>
+          <GitChangesSection
+            rootId="owner-root"
+            subpath="owner-repository"
+            status={{
+              present: true,
+              branch: "task-branch",
+              dirty: true,
+              ahead: 0,
+              behind: 0,
+              conflicted: ["conflict.txt"],
+              staged: [{ path: "staged.txt", code: "M " }],
+              unstaged: [{ path: "unstaged.txt", code: " M" }],
+            }}
+            onRefresh={() => {}}
+          />
+        </ChatPaneProvider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: /未暂存/ }));
+      for (const path of ["conflict.txt", "staged.txt", "unstaged.txt"]) {
+        fireEvent.click(screen.getByRole("button", { name: path }));
+        expect(useSidePanelStore.getState().tabs.at(-1)).toMatchObject({
+          kind: "file",
+          path,
+          conversationId: owner,
+        });
+        expect(useConversationStore.getState().currentConversationId).toBe(
+          "other",
+        );
+      }
+    },
+  );
+
+  it("keeps the global file owner default when no pane scope exists", () => {
+    render(
+      <GitChangesSection
+        rootId="global-root"
+        status={{
+          present: true,
+          branch: "global-branch",
+          dirty: true,
+          ahead: 0,
+          behind: 0,
+          conflicted: ["global.txt"],
+          staged: [],
+          unstaged: [],
+        }}
+        onRefresh={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "global.txt" }));
+    expect(useSidePanelStore.getState().tabs.at(-1)).toMatchObject({
+      kind: "file",
+      path: "global.txt",
+      conversationId: "other",
+    });
+  });
 
   it("retains a file tab's landing workspace and conversation while opening a directory entry", async () => {
     render(

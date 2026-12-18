@@ -255,6 +255,7 @@ def build_run_plan(
     *,
     valid_tools: set[str] | None = None,
     id_prefix: str = "",
+    dispatch_batch_id: str | None = None,
     counter_start: int = 0,
     max_tasks: int = MAX_DELEGATION_TASKS,
     parent_run_id: str | None = None,
@@ -342,6 +343,8 @@ def build_run_plan(
         from agentcore.runtime.runs.artifact_dir import apply_artifact_dir_to_plan
 
         apply_artifact_dir_to_plan(plan)
+        for node in plan.nodes:
+            node.dispatch_batch_id = dispatch_batch_id
     return plan, errors
 
 
@@ -510,6 +513,8 @@ def build_added_nodes(
     from agentcore.runtime.runs.artifact_dir import apply_artifact_dir_to_specs
 
     apply_artifact_dir_to_specs(specs)
+    for spec in specs:
+        spec.dispatch_batch_id = prefix
     return specs, []
 
 

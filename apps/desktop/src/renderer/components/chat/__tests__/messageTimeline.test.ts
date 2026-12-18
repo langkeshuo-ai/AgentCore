@@ -246,4 +246,15 @@ describe("mergeTimeline", () => {
     );
     expect(items.some((i) => i.kind === "compaction")).toBe(false);
   });
+
+  it("reuses timeline item identity for unchanged messages (streaming tail)", () => {
+    const u1 = um("u1", "2026-01-01T00:00:00Z");
+    const a1 = am("a1", "2026-01-01T01:00:00Z");
+    const first = mergeTimeline([u1, a1], []);
+    const a1Next = { ...a1, content: "streaming" } as Message;
+    const second = mergeTimeline([u1, a1Next], []);
+    expect(second[0]).toBe(first[0]);
+    expect(second[1]).not.toBe(first[1]);
+    expect(second[1]).toMatchObject({ kind: "message", key: "m:a1" });
+  });
 });

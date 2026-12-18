@@ -16,7 +16,7 @@ import {
   useComposerProfileDraftStore,
 } from "@/lib/composerModelProfile";
 import { llmModelProfileKeys } from "@/lib/queryKeys";
-import { notifyError } from "@/lib/toast";
+import { notifyError, notifyWarning } from "@/lib/toast";
 import { setConversationModelProfile } from "@/services/conversations";
 import {
   type LlmModelProfileView,
@@ -24,10 +24,17 @@ import {
   resolveDefaultProfile,
 } from "@/services/llmModelProfiles";
 import { getLastUsedAssemblyId } from "@/services/models";
+import { getAuthGeneration, useAuthStore } from "@/stores/auth";
 import type { Conversation } from "@/stores/conversation";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, Layers, Loader2, Settings2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useNavigate } from "react-router-dom";
 import { ComposerPlusBackHeader, useComposerPlusRow } from "./ComposerPlusMenu";
 
@@ -82,6 +89,19 @@ export function AssemblyPicker({ disabled }: { disabled?: boolean }) {
   const plus = useComposerPlusRow("assembly");
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
+  const generation = useSyncExternalStore(
+    useAuthStore.subscribe,
+    getAuthGeneration,
+  );
+  const lifetime = useRef(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: identity keys expire pending operations
+  useEffect(() => {
+    lifetime.current += 1;
+    setPending(false);
+    return () => {
+      lifetime.current += 1;
+    };
+  }, [conversationId, generation]);
   const draftId = useComposerProfileDraftStore((s) => s.assemblyId);
   const setDraftId = useComposerProfileDraftStore((s) => s.setAssemblyId);
 
@@ -125,17 +145,29 @@ export function AssemblyPicker({ disabled }: { disabled?: boolean }) {
 
   const apply = async (assemblyId: string) => {
     if (disabled || pending) return;
-    if (plus.mode === "panel" || plus.mode === "row") plus.close();
-    else setOpen(false);
+    const request = lifetime.current;
+    const current = () =>
+      request === lifetime.current && generation === getAuthGeneration();
+    const closeMenu =
+      plus.mode === "panel" || plus.mode === "row" ? plus.close : undefined;
+    // Closing More unmounts this picker: keep the operation alive until it settles.
+    if (!closeMenu) setOpen(false);
     if (!conversationId) {
-      setDraftId(assemblyId);
+      setPending(true);
       try {
-        await rememberAssemblySelection(assemblyId);
+        await rememberAssemblySelection(assemblyId, current);
+        if (!current()) return;
+        setDraftId(assemblyId);
         void queryClient.invalidateQueries({
           queryKey: llmModelProfileKeys.list,
         });
       } catch (e) {
-        notifyError(e, "切换能力失败");
+        if (current()) notifyError(e, "切换能力失败");
+      } finally {
+        if (current()) {
+          setPending(false);
+          closeMenu?.();
+        }
       }
       return;
     }
@@ -145,17 +177,27 @@ export function AssemblyPicker({ disabled }: { disabled?: boolean }) {
         conversationId,
         assemblyId,
       );
+      if (!current()) return;
       patchConversationCache(conversationId, {
         assemblyId: saved.assemblyId ?? null,
       });
-      await rememberAssemblySelection(assemblyId);
+      try {
+        await rememberAssemblySelection(assemblyId, current);
+      } catch {
+        if (current()) notifyWarning("这场已切换；账号默认未更新");
+        return;
+      }
+      if (!current()) return;
       void queryClient.invalidateQueries({
         queryKey: llmModelProfileKeys.list,
       });
     } catch (e) {
-      notifyError(e, "切换能力失败");
+      if (current()) notifyError(e, "切换能力失败");
     } finally {
-      setPending(false);
+      if (current()) {
+        setPending(false);
+        closeMenu?.();
+      }
     }
   };
 

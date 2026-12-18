@@ -107,7 +107,26 @@ export function AssemblyOverview({
   if (!profile) {
     const names = (
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-        <p className="text-sm text-muted-foreground">还没有能力。</p>
+        <p className="text-sm text-muted-foreground">
+          请先为这场选择能力方案。未绑定时不会编辑其他方案。
+        </p>
+        {profiles
+          .filter(
+            (row) =>
+              row.kind === "user" ||
+              (row.kind === "system" && isToolboxCapsule(row)),
+          )
+          .map((row) => (
+            <button
+              key={row.id}
+              type="button"
+              disabled={pending}
+              className="inline-flex h-8 items-center rounded-full border border-border bg-card px-3 text-sm hover:bg-muted"
+              onClick={() => void select(row.id)}
+            >
+              {row.name}
+            </button>
+          ))}
         <AssemblyCreateButton
           disabled={pending}
           onClick={() => void create()}
@@ -236,9 +255,21 @@ export function AssemblyOverview({
   );
 
   const hint = officialHint(profile);
-  const hintLine = hint ? (
-    <p className="text-xs text-muted-foreground">{hint}</p>
-  ) : null;
+  const hintLine = (
+    <div className="space-y-1 text-xs text-muted-foreground">
+      <p>正在编辑能力方案「{profile.name}」</p>
+      {hint ? (
+        <p>{hint}</p>
+      ) : (
+        <p>
+          修改会影响所有引用这份方案的会话；正在生成的这一轮不换，从后续回合生效。
+        </p>
+      )}
+      <p>
+        新建始终以标准为起点，不复制当前方案。切换方案不会更改工作区、运行位置或权限。
+      </p>
+    </div>
+  );
 
   if (renderNames) {
     return (

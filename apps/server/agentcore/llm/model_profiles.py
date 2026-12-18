@@ -267,12 +267,27 @@ def _slot_from_mapping(raw: object) -> ProfileSlot | None:
     )
 
 
-async def _provider_first_fallback(session: AsyncSession, user_id: str) -> ModelSelection:
+def _is_empty_local_magpie_main(row: object) -> bool:
+    """Newly copied local recipes carry origin=magpie with no selected model."""
+    return (
+        is_local_mode()
+        and getattr(row, "main_origin", None) == "magpie"
+        and not (getattr(row, "main_model", None) or "").strip()
+        and getattr(row, "main_provider_id", None) is None
+    )
+
+
+async def _provider_first_fallback(
+    session: AsyncSession,
+    user_id: str,
+    *,
+    allow_first_magpie: bool = False,
+) -> ModelSelection:
     """BYOK first provider / keyless platform — no profile expand (avoids recursion)."""
     from agentcore.llm.resolve import _default_chat_provider_row
 
     if is_local_mode():
-        from agentcore.llm.magpie import magpie_connection
+        from agentcore.llm.magpie import default_chat_model, magpie_connection
         from agentcore.llm.resolve import _decrypt_provider
 
         row = await _default_chat_provider_row(session, user_id)
@@ -281,9 +296,14 @@ async def _provider_first_fallback(session: AsyncSession, user_id: str) -> Model
             if creds is None:
                 raise ValidationError("所选服务商 Key 不可解密，请重新配置；不会替换来源")
             model = (creds.default_model or "").strip()
-            if not model:
+            if model:
+                return ModelSelection(model=model, origin="byok", provider_id=row.id)
+            if not allow_first_magpie:
                 raise ValidationError("请为直连服务商明确选择模型")
-            return ModelSelection(model=model, origin="byok", provider_id=row.id)
+        if allow_first_magpie:
+            # Fresh local default assemblies have no stored main; take the
+            # stable first catalog chat model without persisting anything.
+            return ModelSelection(model=await default_chat_model(), origin="magpie")
         return ModelSelection(model=await magpie_connection.require_model(None), origin="magpie")
     row = await _default_chat_provider_row(session, user_id)
     if row is not None:
@@ -355,7 +375,31 @@ class LlmModelProfileService:
             return None
         return getattr(user, "default_assembly_id", None)
 
-    def _view_system(self, profile_id: str, *, is_default: bool) -> ModelProfileView:
+    async def _local_default_slot(self, user_id: str) -> ProfileSlot | None:
+        """Computed main for a local default assembly with no stored main.
+
+        Derived view state only: never persists, never replaces explicit
+        choices, and collapses Magpie/BYOK faults back to the empty state.
+        """
+        if not is_local_mode():
+            return None
+        from agentcore.llm.magpie import MagpieError
+
+        try:
+            selection = await _provider_first_fallback(
+                self._session, user_id, allow_first_magpie=True
+            )
+        except (ValidationError, MagpieError):
+            return None
+        return ProfileSlot(selection.origin, selection.model, selection.provider_id)
+
+    def _view_system(
+        self,
+        profile_id: str,
+        *,
+        is_default: bool,
+        local_main: ProfileSlot | None = None,
+    ) -> ModelProfileView:
         from agentcore.assembly.recipes import (
             capability_recipe_for_id,
             surface_from_recipe,
@@ -364,10 +408,15 @@ class LlmModelProfileService:
         recipe = capability_recipe_for_id(profile_id)
         assert recipe is not None
         surface = surface_from_recipe(recipe)
-        model_id = None if is_local_mode() else _capability_main_model_id()
-        main = (
-            ProfileSlot(origin="platform", model=model_id, provider_id=None) if model_id else None
-        )
+        if is_local_mode():
+            main = local_main
+        else:
+            model_id = _capability_main_model_id()
+            main = (
+                ProfileSlot(origin="platform", model=model_id, provider_id=None)
+                if model_id
+                else None
+            )
         return ModelProfileView(
             id=profile_id,
             name=recipe.name,
@@ -465,21 +514,54 @@ class LlmModelProfileService:
 
         return await skill_maps(self._session, assembly_ids)
 
-    async def _owned_view(self, row: LlmModelProfile, *, is_default: bool) -> ModelProfileView:
+    async def _owned_view(
+        self, user_id: str, row: LlmModelProfile, *, is_default: bool
+    ) -> ModelProfileView:
         maps = await self._skill_maps([row.id])
-        return self._view_row(row, is_default=is_default, skills=maps.get(row.id, {}))
+        view = self._view_row(row, is_default=is_default, skills=maps.get(row.id, {}))
+        if is_default and view.main is None and _is_empty_local_magpie_main(row):
+            slot = await self._local_default_slot(user_id)
+            if slot is not None:
+                view = replace(view, main=slot)
+        return view
 
     async def list_profiles(self, user_id: str) -> list[ModelProfileView]:
         default_id = await self._default_id(user_id)
-        views = [
-            self._view_system(pid, is_default=False) for pid in self._visible_system_ids()
-        ]
         rows = await self._repo.list_for_user(user_id, include_implicit=False)
+        system_default = bool(default_id and is_system_profile_id(default_id))
+        owned_default_empty = bool(
+            default_id
+            and any(
+                row.id == default_id and _is_empty_local_magpie_main(row)
+                for row in rows
+            )
+        )
+        local_main = (
+            await self._local_default_slot(user_id)
+            if is_local_mode() and (system_default or owned_default_empty)
+            else None
+        )
+        views = [
+            self._view_system(
+                pid,
+                is_default=False,
+                local_main=local_main if system_default else None,
+            )
+            for pid in self._visible_system_ids()
+        ]
         maps = await self._skill_maps([row.id for row in rows])
         for row in rows:
-            views.append(
-                self._view_row(row, is_default=False, skills=maps.get(row.id, {}))
+            view = self._view_row(
+                row, is_default=False, skills=maps.get(row.id, {})
             )
+            if (
+                row.id == default_id
+                and owned_default_empty
+                and view.main is None
+                and local_main is not None
+            ):
+                view = replace(view, main=local_main)
+            views.append(view)
         return self._mark_default(views, default_id)
 
     async def snapshot_default_profile_id(self, user_id: str) -> str | None:
@@ -538,7 +620,9 @@ class LlmModelProfileService:
         row = await self._repo.get(profile_id, user_id=user_id)
         if row is None:
             raise NotFoundError("模型组合不存在")
-        return await self._owned_view(row, is_default=(row.id == default_id))
+        return await self._owned_view(
+            user_id, row, is_default=(row.id == default_id)
+        )
 
     async def _validate_slot(self, user_id: str, slot: ProfileSlot, *, label: str) -> None:
         if not (slot.model or "").strip():
@@ -660,7 +744,7 @@ class LlmModelProfileService:
         await seed_assembly_skills_from_account(self._session, user_id, row.id)
         if set_as_default:
             await self._users.set_default_model_profile(user_id, row.id)
-        return await self._owned_view(row, is_default=set_as_default)
+        return await self._owned_view(user_id, row, is_default=set_as_default)
 
     async def update_profile(
         self,
@@ -777,7 +861,9 @@ class LlmModelProfileService:
         updated = await self._repo.update(profile_id, user_id=user_id, **kwargs)
         assert updated is not None
         default_id = await self._default_id(user_id)
-        view = await self._owned_view(updated, is_default=(updated.id == default_id))
+        view = await self._owned_view(
+            user_id, updated, is_default=(updated.id == default_id)
+        )
         if fields_set & {"main", "worker"}:
             from agentcore.llm.model_visibility import byok_refs_from_slots
 
@@ -849,7 +935,12 @@ class LlmModelProfileService:
     async def set_default(self, user_id: str, profile_id: str) -> ModelProfileView:
         if is_system_profile_id(profile_id):
             await self._users.set_default_model_profile(user_id, profile_id)
-            return self._view_system(profile_id, is_default=True)
+            local_main = (
+                await self._local_default_slot(user_id) if is_local_mode() else None
+            )
+            return self._view_system(
+                profile_id, is_default=True, local_main=local_main
+            )
         row = await self._repo.get(profile_id, user_id=user_id)
         if row is None:
             raise NotFoundError("模型组合不存在")
@@ -858,7 +949,7 @@ class LlmModelProfileService:
         if is_local_mode():
             await self._expand_row(user_id, row)
         await self._users.set_default_model_profile(user_id, profile_id)
-        return await self._owned_view(row, is_default=True)
+        return await self._owned_view(user_id, row, is_default=True)
 
     async def ensure_profile_usable(self, user_id: str, profile_id: str) -> str:
         """Return an assembly id that this account may pin. Official recipes stay virtual."""
@@ -880,7 +971,9 @@ class LlmModelProfileService:
                 if row.main_origin != "magpie" or row.main_provider_id is not None:
                     raise ValidationError("所选主模型为空，请重新选择；不会替换来源")
                 # Newly copied local recipes have no model selection yet.
-                initial = await _provider_first_fallback(self._session, user_id)
+                initial = await _provider_first_fallback(
+                    self._session, user_id, allow_first_magpie=True
+                )
                 main_slot = ProfileSlot(initial.origin, initial.model, initial.provider_id)
         assert main_slot is not None
         main = await _live_selection(self._session, user_id, main_slot)
@@ -922,7 +1015,11 @@ class LlmModelProfileService:
             return ExpandedProfile(
                 profile_id=effective,
                 name=recipe.name if recipe is not None else "本地模型", kind="system",
-                main=await _provider_first_fallback(self._session, user_id),
+                main=await _provider_first_fallback(
+                    self._session,
+                    user_id,
+                    allow_first_magpie=is_system_profile_id(profile_id),
+                ),
             )
         model_id = _capability_main_model_id()
         if model_id is None or not platform_catalog_visible():

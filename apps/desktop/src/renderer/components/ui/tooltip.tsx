@@ -1,15 +1,6 @@
 import { cn } from "@/lib/utils";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
-import {
-  type ComponentProps,
-  type FocusEvent,
-  type PointerEvent,
-  type ReactElement,
-  type ReactNode,
-  cloneElement,
-  isValidElement,
-  useState,
-} from "react";
+import type { ComponentProps, ReactNode } from "react";
 
 /**
  * Tooltip primitives over Radix — hover + keyboard-focus triggering, delay
@@ -51,40 +42,17 @@ interface SimpleTooltipProps {
   align?: ComponentProps<typeof TooltipPrimitive.Content>["align"];
 }
 
-interface ArmProps {
-  onPointerEnter?: (event: PointerEvent) => void;
-  onFocus?: (event: FocusEvent) => void;
-}
-
 export function SimpleTooltip({
   label,
   children,
   side,
   align,
 }: SimpleTooltipProps) {
-  // Every mounted Tooltip drags in Radix's Popper + context providers, and a busy
-  // screen holds hundreds that never open — that tree is deferred until the pointer
-  // or focus actually reaches the trigger. Radix opens on `pointermove` rather than
-  // `pointerenter`, so an in-flight hover still opens normally once mounted; focus
-  // already fired by then, hence `defaultOpen` on that path only.
-  const [armedBy, setArmedBy] = useState<"pointer" | "focus" | null>(null);
-
-  if (armedBy === null && isValidElement(children)) {
-    const trigger = children as ReactElement<ArmProps>;
-    return cloneElement(trigger, {
-      onPointerEnter: (event: PointerEvent) => {
-        trigger.props.onPointerEnter?.(event);
-        setArmedBy("pointer");
-      },
-      onFocus: (event: FocusEvent) => {
-        trigger.props.onFocus?.(event);
-        setArmedBy("focus");
-      },
-    });
-  }
-
+  // Keep the trigger's tree stable: inserting Root/Trigger on first hover or
+  // focus replaces the native element, dropping focus and in-flight clicks.
+  // Radix Portal still defers the content/positioning tree until it opens.
   return (
-    <Tooltip defaultOpen={armedBy === "focus"}>
+    <Tooltip>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
       <TooltipContent side={side} align={align}>
         {label}

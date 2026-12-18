@@ -48,10 +48,10 @@ SWITCHES: tuple[ToolSwitch, ...] = (
     ),
     ToolSwitch(
         "delegate",
-        "派人",
-        "叫人一起做。",
+        "允许委派子 Agent",
+        "允许主 Agent 把执行工作交给子 Agent；不等于开启优先委派。",
         "delegate",
-        "关掉之后不再叫人，这场只剩主管自己干。",
+        "关掉之后不会委派子 Agent；已保存的优先委派偏好仍会保留。",
     ),
     ToolSwitch("host", "本机", "操作这台电脑。", "host"),
     ToolSwitch("look", "看文件", "读这个文件夹里的文件、列出和搜索。", "read"),

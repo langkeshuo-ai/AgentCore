@@ -1,3 +1,4 @@
+import { ActivityPanel } from "@/components/activity/ActivityPanel";
 import { ApprovalPrompt } from "@/components/chat/ApprovalPrompt";
 import { Markdown } from "@/components/chat/Markdown";
 import { RunDetailScroll } from "@/components/chat/detail/RunDetailScroll";
@@ -9,6 +10,7 @@ import { ChatPaneProvider } from "@/lib/chatPaneContext";
 import { useActiveMessageContent } from "@/stores/conversation";
 import { usePendingApprovals } from "@/stores/interactions";
 import {
+  ACTIVITY_TAB_ID,
   CHANGES_TAB_ID,
   type DetailTab,
   WORKSPACE_TAB_ID,
@@ -64,7 +66,9 @@ function ScopedSurfaceBody({
 
   let body: ReactNode = null;
 
-  if (tabId === WORKSPACE_TAB_ID) {
+  if (tabId === ACTIVITY_TAB_ID) {
+    body = <ActivityPanel />;
+  } else if (tabId === WORKSPACE_TAB_ID) {
     body = <WorkspaceMode />;
   } else if (tabId === CHANGES_TAB_ID) {
     body = <ConversationChangesPanel />;

@@ -18,8 +18,8 @@ import {
 import { SimpleTooltip } from "@/components/ui/tooltip";
 import { useLlmModelProfiles } from "@/hooks/useLlmModelProfiles";
 import { useLlmProviders, useMagpieStatus } from "@/hooks/useLlmProviders";
-import { useModels } from "@/hooks/useModels";
 import { useLocalDeployment } from "@/hooks/useLocalDeployment";
+import { useModels } from "@/hooks/useModels";
 import {
   catalogComposerKnobs,
   restoreComposerKnobs,
@@ -1165,7 +1165,15 @@ export function ProfileEditor({
 
   if (shelf) {
     const effortItems = effortSpec
-      ? effortSpec.options.map((token) => ({ value: token, label: token }))
+      ? [
+          ...(effortSpec.default
+            ? []
+            : [{ value: "", label: "默认（由模型决定）" }]),
+          ...effortSpec.options.map((token) => ({
+            value: token,
+            label: token,
+          })),
+        ]
       : null;
     const budgetItems = budgetSteps
       ? budgetSteps.map((step) => ({
@@ -1279,10 +1287,15 @@ export function ProfileEditor({
               value={effortValue}
               disabled={busy}
               onChange={(token) => setReasoningEffort(token)}
-              items={effortSpec.options.map((token) => ({
-                value: token,
-                label: token,
-              }))}
+              items={[
+                ...(effortSpec.default
+                  ? []
+                  : [{ value: "", label: "默认（由模型决定）" }]),
+                ...effortSpec.options.map((token) => ({
+                  value: token,
+                  label: token,
+                })),
+              ]}
             />
           </SettingField>
         ) : null}

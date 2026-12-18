@@ -5,6 +5,8 @@ import {
 } from "@/hooks/useConversations";
 import { useChatPaneId } from "@/lib/chatPane";
 import { queryClient } from "@/lib/queryClient";
+import { workspaceKeys } from "@/lib/queryKeys";
+import { notifyError } from "@/lib/toast";
 import { api } from "@/services/api";
 import { loadLatestWindow } from "@/services/messages";
 import { openSideChatView } from "@/services/sideChats";
@@ -29,7 +31,9 @@ const leases = vi.hoisted(() => ({
   retained: [] as string[],
   released: [] as string[],
 }));
-vi.mock("@/services/api", () => ({ api: { get: vi.fn(), post: vi.fn() } }));
+vi.mock("@/services/api", () => ({
+  api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
+}));
 vi.mock("@/services/messages", () => ({
   loadLatestWindow: vi.fn(async () => true),
 }));
@@ -96,7 +100,16 @@ function renderPanel() {
   );
 }
 beforeEach(() => {
+  vi.mocked(api.get)
+    .mockReset()
+    .mockImplementation(async (path) => {
+      if (path === "/v1/workspaces") return { data: [] };
+      throw new Error(`Unexpected GET request: ${path}`);
+    });
+  vi.mocked(api.post).mockReset();
+  vi.mocked(api.patch).mockReset();
   queryClient.clear();
+  queryClient.setQueryData(workspaceKeys.list, []);
   useSidePanelStore.setState({
     open: true,
     tabs: [],
@@ -131,6 +144,219 @@ afterEach(() => {
   cleanup();
   queryClient.clear();
   useAuthStore.getState().setUnauthenticated();
+});
+
+async function openTabMenu(title = "旁聊一") {
+  fireEvent.contextMenu(await screen.findByRole("button", { name: title }));
+  return screen.findByRole("menuitem", { name: "Rename side chat" });
+}
+const detachedReceipt = {
+  id: "side",
+  title: side.title,
+  parent_conversation_id: null,
+  side_chat_owner_id: null,
+  side_chat_saved: true,
+  updated_at: side.updatedAt,
+  message_count: 0,
+};
+
+// These fail if the real tab has no menu, rename loses rollback, detach only saves
+// visibility, or closing the view deletes/cancels the conversation instead.
+describe("SidePanel side chat tab menu", () => {
+  it("matches the screenshot order and separator on the captured tab", async () => {
+    renderPanel();
+    act(() => openSideChatView("a", "owner", side));
+    await openTabMenu();
+    expect(
+      screen.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual(["Rename side chat", "分离到顶层", "关闭侧边聊天"]);
+    const close = screen.getByRole("menuitem", { name: "关闭侧边聊天" });
+    expect(close.previousElementSibling?.getAttribute("role")).toBe(
+      "separator",
+    );
+    expect(useConversationStore.getState().currentConversationId).toBe("owner");
+  });
+
+  it("renames the same conversation through the normal mutation and updates its tab", async () => {
+    vi.mocked(api.patch).mockResolvedValueOnce(undefined);
+    renderPanel();
+    act(() => openSideChatView("a", "owner", side));
+    fireEvent.click(await openTabMenu());
+    fireEvent.change(await screen.findByRole("textbox", { name: "旁聊名称" }), {
+      target: { value: "  新名称  " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await screen.findByRole("button", { name: "新名称" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.patch).toHaveBeenCalledExactlyOnceWith(
+      "/v1/conversations/side",
+      { title: "新名称" },
+    );
+    expect(getConversations().find((row) => row.id === "owner")?.title).toBe(
+      "主聊",
+    );
+    expect(useConversationStore.getState().currentConversationId).toBe("owner");
+  });
+
+  it("rolls back the title and keeps the rename dialog on request failure", async () => {
+    vi.mocked(api.patch).mockRejectedValueOnce(new Error("rename refused"));
+    renderPanel();
+    act(() => openSideChatView("a", "owner", side));
+    fireEvent.click(await openTabMenu());
+    fireEvent.change(await screen.findByRole("textbox", { name: "旁聊名称" }), {
+      target: { value: "不该保存" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(notifyError).toHaveBeenCalledWith("rename refused"),
+    );
+    expect(getConversations().find((row) => row.id === "side")?.title).toBe(
+      "旁聊一",
+    );
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(await screen.findByRole("button", { name: "旁聊一" })).toBeTruthy();
+  });
+
+  it("detaches the same row to the sidebar without replacing history, config or runtime", async () => {
+    vi.mocked(api.post).mockResolvedValueOnce(detachedReceipt);
+    renderPanel();
+    act(() => openSideChatView("a", "owner", side));
+    const runtime = useExecutionStore.getState().byId;
+    await openTabMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "分离到顶层" }));
+    await waitFor(() =>
+      expect(useSidePanelStore.getState().tabs).toHaveLength(0),
+    );
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(
+      "/v1/conversations/side/detach-side-chat",
+    );
+    expect(getConversations().find((row) => row.id === "side")).toMatchObject({
+      id: "side",
+      parentConversationId: null,
+      sideChatOwnerId: null,
+      sideChatSaved: true,
+      messageCount: 4,
+      delegateMode: true,
+      lastMessagePreview: "原摘要",
+    });
+    expect(useExecutionStore.getState().byId).toBe(runtime);
+    expect(useConversationStore.getState().currentConversationId).toBe("owner");
+    expect(api.delete).not.toHaveBeenCalled();
+  });
+
+  it("keeps the relationship and view after a failed detach", async () => {
+    vi.mocked(api.post).mockRejectedValueOnce(new Error("detach refused"));
+    renderPanel();
+    act(() => openSideChatView("a", "owner", side));
+    await openTabMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "分离到顶层" }));
+    await waitFor(() =>
+      expect(notifyError).toHaveBeenCalledWith("detach refused"),
+    );
+    expect(
+      getConversations().find((row) => row.id === "side")?.sideChatOwnerId,
+    ).toBe("owner");
+    expect(useSidePanelStore.getState().tabs).toHaveLength(1);
+    expect(screen.getByTestId("ordinary-chat-owner").textContent).toBe("side");
+  });
+
+  it("closes only the selected side view, preserving the other view and execution stores", async () => {
+    renderPanel();
+    act(() => {
+      openSideChatView("a", "owner", side);
+      const second = { ...side, id: "second", title: "另一个旁聊" };
+      upsertConversationFront(second);
+      openSideChatView("a", "owner", second);
+    });
+    const runtime = useExecutionStore.getState().byId;
+    await openTabMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "关闭侧边聊天" }));
+    await waitFor(() =>
+      expect(useSidePanelStore.getState().tabs).toHaveLength(1),
+    );
+    expect(useSidePanelStore.getState().tabs[0]?.id).toContain("second");
+    expect(getConversations().find((row) => row.id === "side")).toMatchObject(
+      side,
+    );
+    expect(useExecutionStore.getState().byId).toBe(runtime);
+    expect(useConversationStore.getState().currentConversationId).toBe("owner");
+    expect(api.post).not.toHaveBeenCalled();
+    expect(api.patch).not.toHaveBeenCalled();
+    expect(api.delete).not.toHaveBeenCalled();
+  });
+
+  it("does not roll a late rename failure into another account's cache", async () => {
+    let reject!: (error: Error) => void;
+    vi.mocked(api.patch).mockReturnValueOnce(
+      new Promise((_done, fail) => {
+        reject = fail;
+      }),
+    );
+    renderPanel();
+    act(() => openSideChatView("a", "owner", side));
+    fireEvent.click(await openTabMenu());
+    fireEvent.change(await screen.findByRole("textbox", { name: "旁聊名称" }), {
+      target: { value: "旧账号改名" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
+    act(() => {
+      useAuthStore.getState().setAuthenticated({
+        id: "b",
+        username: "b",
+        displayName: "b",
+        email: null,
+        emailVerifiedAt: null,
+        avatarUrl: null,
+        role: "user",
+      });
+      queryClient.clear();
+      upsertConversationFront({ ...side, title: "新账号数据" });
+    });
+    await act(async () => {
+      reject(new Error("late rename"));
+    });
+    expect(getConversations().find((row) => row.id === "side")?.title).toBe(
+      "新账号数据",
+    );
+  });
+
+  it("does not apply a late detach receipt to another account's cache or tabs", async () => {
+    let resolve!: (value: typeof detachedReceipt) => void;
+    vi.mocked(api.post).mockReturnValueOnce(
+      new Promise((done) => {
+        resolve = done;
+      }),
+    );
+    renderPanel();
+    act(() => openSideChatView("a", "owner", side));
+    await openTabMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "分离到顶层" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    act(() => {
+      useAuthStore.getState().setAuthenticated({
+        id: "b",
+        username: "b",
+        displayName: "b",
+        email: null,
+        emailVerifiedAt: null,
+        avatarUrl: null,
+        role: "user",
+      });
+      queryClient.clear();
+      upsertConversationFront({ ...side, title: "新账号数据" });
+    });
+    await act(async () => {
+      resolve(detachedReceipt);
+    });
+    expect(getConversations().find((row) => row.id === "side")).toMatchObject({
+      title: "新账号数据",
+      sideChatOwnerId: "owner",
+      sideChatSaved: false,
+    });
+    expect(useSidePanelStore.getState().tabs).toHaveLength(1);
+  });
 });
 
 describe("SidePanel ordinary side chat wiring", () => {

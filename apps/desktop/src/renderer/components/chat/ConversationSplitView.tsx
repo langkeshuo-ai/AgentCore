@@ -15,6 +15,8 @@ import {
 } from "@/lib/conversationSplitActions";
 import { cn } from "@/lib/utils";
 import { loadLatestWindow } from "@/services/messages";
+import { loadRecovery } from "@/services/resume";
+import { runHydrateAttachSettle } from "@/services/turns/hydrateAttachSettle";
 import { hasLocalConversationStream } from "@/services/turns/streamOwnership";
 import { getRuntime, useConversationStore } from "@/stores/conversation";
 import { useConversationSplitStore } from "@/stores/conversationSplit";
@@ -45,18 +47,25 @@ export function useBesideHydrate(
       setPhase("ready");
       return;
     }
-    const rt = getRuntime(id);
-    if (rt.messages.length > 0 || hasLocalConversationStream(id)) {
+    if (hasLocalConversationStream(id)) {
       setPhase("ready");
       return;
     }
+    const warm = getRuntime(id).messages.length > 0;
     // attempt 只当「再试一次」的计数，变了就重跑。
     void attempt;
     let cancelled = false;
-    setPhase("loading");
+    setPhase(warm ? "ready" : "loading");
     useConversationStore.getState().ensureResidentSlice(id);
-    void loadLatestWindow(id)
-      .then((ok) => {
+    // Warm panes still need recovery: a REST window is not a live Sidecar sink.
+    void Promise.all([
+      warm ? true : loadLatestWindow(id).catch(() => false),
+      loadRecovery(id),
+    ])
+      .then(async ([ok, recovery]) => {
+        if (cancelled) return;
+        // Unlike the page wrapper, this also works for a non-focused pane.
+        await runHydrateAttachSettle(id, recovery, { waitForAttach: false });
         if (cancelled) return;
         setPhase(ok || getRuntime(id).messages.length > 0 ? "ready" : "error");
       })

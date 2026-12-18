@@ -5,7 +5,6 @@ import { IconButton } from "@/components/ui";
 import { useConversationFileSourceState } from "@/hooks/useConversationFileSource";
 import { useConversations } from "@/hooks/useConversations";
 import { useFolders } from "@/hooks/useFolders";
-import { useLocalDeployment } from "@/hooks/useLocalDeployment";
 import { assemblyIsChatOnly } from "@/lib/assemblyLock";
 import { hasLocalFiles, hasNativeMediaCapture } from "@/lib/capabilities";
 import { useChatPaneId, useChatPaneSliceKey } from "@/lib/chatPane";
@@ -15,7 +14,6 @@ import {
 } from "@/lib/composerContinueHint";
 import {
   resolveOccupiedShortcutDelivery,
-  useClassicToolStepOpen,
   useLiveCoordinatingTurn,
 } from "@/lib/composerDelivery";
 import { useComposerActiveProfile } from "@/lib/composerModelProfile";
@@ -64,7 +62,14 @@ import {
 import { usePausedTurnStore } from "@/stores/pausedTurns";
 import { useServerHealthStore } from "@/stores/serverHealth";
 import { useUIStore } from "@/stores/ui";
-import { Loader2, Plus, Send, Square, X } from "lucide-react";
+import {
+  CornerDownLeft,
+  Loader2,
+  Plus,
+  Sparkles,
+  Undo2,
+  X,
+} from "lucide-react";
 import type { ChangeEvent, SetStateAction } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AssemblyPicker } from "./AssemblyPicker";
@@ -110,6 +115,7 @@ import {
   COMPOSER_DEBATE_STEER_PLACEHOLDER,
   useLiveDebateSteer,
 } from "./liveDebateSteer";
+import { enhancePromptDraft } from "./promptEnhance";
 import { decideDraftFolderAssign } from "./resolveAttachmentFolder";
 import { useComposerDrop } from "./useComposerDrop";
 import { useComposerSend } from "./useComposerSend";
@@ -161,7 +167,7 @@ const DEFAULT_COMPOSER_PLACEHOLDER = "输入消息，@ 引用内容…";
  * `variant="bar"` is the compact chrome used only by the chat bottom dock.
  * 宽屏同一行：更多|＋ · 编辑区 · 改动? · 模型 · 语音 · 发送。
  * 窄屏两行：上行输入，下行更多|＋ · 改动? · 模型 · 语音 · 发送。
- * 空草稿：工作区 / Git / 能力 / 委派 / 权限挂在卡片上方常显（`data-composer-world`），＋打开引用目录。
+ * 空草稿：工作区 / Git / 能力 / 权限挂在卡片上方常显；执行策略统一在更多，＋打开引用目录。
  * 有会话：世界行与＋收进「更多」（第一行添加引用目录）。`@` 在输入里打字引用。
  * 有可回滚改动时「改动」chip 留在更多旁边。
  * 窗口环贴在整块输入框外侧右边，不进卡片、不占输入列宽；与有发送的那一行同一行盒。
@@ -194,14 +200,19 @@ export function TurnComposer({
 }) {
   const isBar = variant === "bar";
   const { isNarrow } = useNarrowLayoutState();
-  const stackBar = isBar && isNarrow;
+  const shellRef = useRef<HTMLDivElement>(null);
+  const [composerWidth, setComposerWidth] = useState<number | null>(null);
+  // 旁聊/浮窗也可能很窄，不能只用整窗断点挤压横排编辑区。
+  const compactInput =
+    isNarrow ||
+    (composerWidth !== null && composerWidth > 0 && composerWidth < 640);
+  const stackBar = isBar && compactInput;
   const sendOnEnter = useUIStore((s) => s.sendOnEnter);
   const minComposerHeight = isBar
     ? MIN_COMPOSER_HEIGHT_BAR
     : MIN_COMPOSER_HEIGHT_CARD;
   const isGenerating = useActiveGenerating();
   const teamLive = useLiveCoordinatingTurn();
-  const toolStepOpen = useClassicToolStepOpen();
   const liveDebate = useLiveDebateSteer();
   const turnPhase = useActiveTurnPhase();
   const isStopping = turnPhase === "stopping";
@@ -218,7 +229,9 @@ export function TurnComposer({
       : "unresolved",
   );
   const hasVisibleColdResume = useConversationStore((s) => {
-    if (!conversationId) return false;
+    // 流式性能：占用中不展示冷恢复提示（showPendingHint 已按 !deskOccupied 门控），
+    // 而 selectVisibleColdResumes 会扫全部消息 journal 事件——流式每 delta 都跑太贵。
+    if (!conversationId || deskOccupied) return false;
     return (
       selectVisibleColdResumes({
         conversationId,
@@ -278,7 +291,7 @@ export function TurnComposer({
   }, [liveDebate, deskOccupied, lastMessage, placeholder]);
   // 窄屏只藏默认占位。继续 / 辩论占位仍是当场提示，不跟这句一起删。
   const hideDefaultPlaceholder =
-    isNarrow && resolvedPlaceholder === DEFAULT_COMPOSER_PLACEHOLDER;
+    compactInput && resolvedPlaceholder === DEFAULT_COMPOSER_PLACEHOLDER;
   const draftKey = draftKeyFor(conversationId);
   const composerError = useComposerSendError(draftKey);
   const sessionAction = useActiveErrorAction();
@@ -364,6 +377,38 @@ export function TurnComposer({
       useComposerDraftStore.getState().setAgentMentions(draftKey, action),
     [draftKey],
   );
+  // 提示词增强：保存增强前草稿，再点一次恢复；切会话时清掉快照。
+  const [enhanceSnapshot, setEnhanceSnapshot] = useState<string | null>(null);
+  const [enhancing, setEnhancing] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: draftKey is the reset key.
+  useEffect(() => {
+    setEnhanceSnapshot(null);
+  }, [draftKey]);
+  const enhanceActive = enhanceSnapshot !== null;
+  const enhanceDisabled = enhancing || !plainText(value).trim();
+  const togglePromptEnhance = useCallback(async () => {
+    if (enhancing) return;
+    if (enhanceSnapshot !== null) {
+      setValue(enhanceSnapshot);
+      setEnhanceSnapshot(null);
+      return;
+    }
+    const draft =
+      useComposerDraftStore.getState().drafts[draftKey]?.value ?? "";
+    if (!plainText(draft).trim()) return;
+    setEnhancing(true);
+    try {
+      const next = await enhancePromptDraft(draft);
+      if (next) {
+        setEnhanceSnapshot(draft);
+        setValue(next);
+      }
+    } catch (e) {
+      notifyError(e, "提示词增强失败");
+    } finally {
+      setEnhancing(false);
+    }
+  }, [draftKey, enhancing, enhanceSnapshot, setValue]);
 
   const bodyRef = useRef<ComposerBodyHandle | null>(null);
   const bodyHostRef = useRef<HTMLDivElement>(null);
@@ -539,10 +584,21 @@ export function TurnComposer({
     )}px`;
   }, [minComposerHeight]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: value is an intentional re-run key
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return;
+    const measure = () => setComposerWidth(shell.getBoundingClientRect().width);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(shell);
+    return () => observer.disconnect();
+  }, []);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: value and width remeasure wrapped text after input or pane resizing.
   useEffect(() => {
     adjustHeight();
-  }, [value, adjustHeight]);
+  }, [value, composerWidth, adjustHeight]);
 
   // 回填 focus hint: the fill's text arrives through the store subscription; the token
   // only asks the mounted composer to refocus. Seeding the ref with the current token
@@ -726,75 +782,134 @@ export function TurnComposer({
 
   const menuOpen = mention.menuMode !== null;
 
-  // 空草稿：卡片上方工作区 · Git? · 权限 · 能力 · 统筹；卡片内＋打开引用目录。
+  // 空草稿：卡片上方工作区 · Git? · 权限 · 能力 · 优先委派；卡片内＋打开引用目录。
   // 有会话：世界行与＋收进「更多」。否决 Composer 并排「本地引擎/云端过桥」切换器。
+  // 输入性能：这些芯片/菜单元素按稳定依赖 useMemo 复用同一 React element，
+  // 每次按键只重渲染编辑区与发送簇，不连带重渲染各选择器/状态芯片。
   const chatOnly = assemblyIsChatOnly(activeAssembly);
   const compactWorld = Boolean(conversationId);
-  const workspaceChip = (
-    <ComposerWorkspaceChip conversationId={conversationId} />
+  const workspaceChip = useMemo(
+    () => <ComposerWorkspaceChip conversationId={conversationId} />,
+    [conversationId],
   );
-  const gitChip = <ComposerGitStatusChip conversationId={conversationId} />;
-  const changesChip = <ComposerChangesChip conversationId={conversationId} />;
-  const modelChip = <ModelPicker disabled={deskOccupied} />;
-  const local = useLocalDeployment();
-  const delegateChip = local ? null : (
-    <ComposerDelegateMode disabled={deskOccupied} chatOnly={chatOnly} />
+  const gitChip = useMemo(
+    () => <ComposerGitStatusChip conversationId={conversationId} />,
+    [conversationId],
   );
-  const assemblyChip = <AssemblyPicker disabled={deskOccupied} />;
-  const permissionChip = <PermissionAxesBadge disabled={deskOccupied} />;
-  const attachButton = liveDebate ? null : nativeCapture ? (
-    <AttachSourcePopover
-      trigger={
-        <IconButton
-          size="md"
-          aria-label="添加"
-          title="添加"
-          data-testid="composer-plus"
-        >
-          <Plus size={16} />
-        </IconButton>
-      }
-      onCamera={() => attachSourceRef.current?.pickCamera()}
-      onGallery={() => attachSourceRef.current?.pickGallery()}
-      onFiles={() => attachSourceRef.current?.pickFiles()}
-      onCite={mention.openBrowse}
-    />
-  ) : (
-    <ComposerPlusButton onBrowse={mention.openBrowse} />
+  const changesChip = useMemo(
+    () => <ComposerChangesChip conversationId={conversationId} />,
+    [conversationId],
   );
-  const addFolder = async () => {
-    if (!conversationId) return;
-    const result = await pickAndGrantConversationFolder(conversationId);
-    if (!result.ok && result.reason !== "cancelled") {
-      if (result.reason === "unavailable") return;
-      notifyError(new Error(result.message), "添加文件夹失败");
-    }
-  };
-  const moreMenu = compactWorld ? (
-    <ComposerPlusMenu>
-      {liveDebate ? null : nativeCapture ? (
-        <AttachSourceRows
+  const modelChip = useMemo(
+    () => <ModelPicker disabled={deskOccupied} />,
+    [deskOccupied],
+  );
+  const delegateAvailable =
+    Boolean(activeAssembly) &&
+    !activeAssembly?.disabled_tools?.includes("delegate");
+  const delegateChip = useMemo(
+    () => (
+      <ComposerDelegateMode
+        disabled={deskOccupied}
+        chatOnly={chatOnly}
+        delegateAvailable={delegateAvailable}
+      />
+    ),
+    [deskOccupied, chatOnly, delegateAvailable],
+  );
+  const assemblyChip = useMemo(
+    () => <AssemblyPicker disabled={deskOccupied} />,
+    [deskOccupied],
+  );
+  const permissionChip = useMemo(
+    () => <PermissionAxesBadge disabled={deskOccupied} />,
+    [deskOccupied],
+  );
+  const attachButton = useMemo(
+    () =>
+      liveDebate ? null : nativeCapture ? (
+        <AttachSourcePopover
+          trigger={
+            <IconButton
+              size="md"
+              aria-label="添加"
+              title="添加"
+              data-testid="composer-plus"
+            >
+              <Plus size={16} />
+            </IconButton>
+          }
           onCamera={() => attachSourceRef.current?.pickCamera()}
           onGallery={() => attachSourceRef.current?.pickGallery()}
           onFiles={() => attachSourceRef.current?.pickFiles()}
           onCite={mention.openBrowse}
         />
       ) : (
-        <ComposerMoreAddRow onBrowse={mention.openBrowse} />
-      )}
-      {liveDebate || !hasLocalFiles() ? null : (
-        <ComposerAddFolderRow onAddFolder={() => void addFolder()} />
-      )}
-      {workspaceChip}
-      {gitChip}
-      {permissionChip}
-      {assemblyChip}
-      {delegateChip}
-    </ComposerPlusMenu>
-  ) : null;
+        <ComposerPlusButton onBrowse={mention.openBrowse} />
+      ),
+    [liveDebate, nativeCapture, mention.openBrowse],
+  );
+  const addFolder = useCallback(async () => {
+    if (!conversationId) return;
+    const result = await pickAndGrantConversationFolder(conversationId);
+    if (!result.ok && result.reason !== "cancelled") {
+      if (result.reason === "unavailable") return;
+      notifyError(new Error(result.message), "添加文件夹失败");
+    }
+  }, [conversationId]);
+  const moreMenu = useMemo(
+    () => (
+      <ComposerPlusMenu>
+        {compactWorld ? (
+          <>
+            {liveDebate ? null : nativeCapture ? (
+              <AttachSourceRows
+                onCamera={() => attachSourceRef.current?.pickCamera()}
+                onGallery={() => attachSourceRef.current?.pickGallery()}
+                onFiles={() => attachSourceRef.current?.pickFiles()}
+                onCite={mention.openBrowse}
+              />
+            ) : (
+              <ComposerMoreAddRow onBrowse={mention.openBrowse} />
+            )}
+            {liveDebate || !hasLocalFiles() ? null : (
+              <ComposerAddFolderRow onAddFolder={() => void addFolder()} />
+            )}
+            {workspaceChip}
+            {gitChip}
+            {permissionChip}
+            {assemblyChip}
+          </>
+        ) : null}
+        {delegateChip}
+      </ComposerPlusMenu>
+    ),
+    [
+      compactWorld,
+      liveDebate,
+      nativeCapture,
+      mention.openBrowse,
+      addFolder,
+      workspaceChip,
+      gitChip,
+      permissionChip,
+      assemblyChip,
+      delegateChip,
+    ],
+  );
+  const strategyStatus = useMemo(
+    () => (
+      <ComposerDelegateMode
+        statusOnly
+        chatOnly={chatOnly}
+        delegateAvailable={delegateAvailable}
+      />
+    ),
+    [chatOnly, delegateAvailable],
+  );
 
-  // 生成中：停止常显。有草稿时复用空闲「发送」钮（Enter = 排队，挂在输入框上方）。
-  // 整轮停在这枚停止钮。Ctrl/Cmd+Enter 只在队还在或工具步还在执行时送进当前回合。
+  // 生成中：单主图标。有草稿显示回车（发送 / 排队），无草稿显示转圈圆（停止）。
+  // 不再并排两枚图标。Ctrl/Cmd+Enter 只在队还在或工具步还在执行时送进当前回合。
   // 辩论进行中：发送=continue；隐藏排队；收场靠裁判收敛，不在此露出结论。
   // 离线 / 只读协作桌硬禁用发送（按钮 disabled + title；键盘走 handleKeyDown）。
   // 辩论进行中主框是「对这场说话」：发送只看正文。添加行 / @ 入口已藏，mention 芯片不得单独点亮发送。
@@ -802,10 +917,7 @@ export function TurnComposer({
     ? Boolean(plainText(value).trim())
     : composerHasSendableDraft(value, attachments, agentMentions);
   const sendReady = !sendBlocked && (hasDraft || isSending);
-  const midFlightHint =
-    teamLive || toolStepOpen
-      ? occupiedQueueHint(sendOnEnter)
-      : "排队至本回合结束后发送";
+  const midFlightHint = occupiedQueueHint(sendOnEnter);
   const stopLabel = isStopping ? "停止中…" : "停止生成";
   const stopButton = (
     <IconButton
@@ -817,11 +929,7 @@ export function TurnComposer({
       aria-busy={isStopping || undefined}
       className={isStopping ? "touch-target opacity-75" : "touch-target"}
     >
-      {isStopping ? (
-        <Loader2 size={16} className="animate-spin" aria-hidden />
-      ) : (
-        <Square size={16} aria-hidden />
-      )}
+      <Loader2 size={16} className="animate-spin" aria-hidden />
     </IconButton>
   );
   const sendButton = (readyTitle?: string) => (
@@ -841,32 +949,38 @@ export function TurnComposer({
       {isSending ? (
         <Loader2 size={16} className="animate-spin" aria-hidden />
       ) : (
-        <Send size={16} />
+        <CornerDownLeft size={16} aria-hidden />
       )}
     </IconButton>
   );
   const primarySendButton = sendButton();
-  const classicMidFlightSend = (
-    <div className="flex items-center gap-1.5">
-      {sendButton(midFlightHint)}
-      {stopButton}
-    </div>
+  const enhanceLabel = enhanceActive ? "撤销提示词增强" : "增强提示词";
+  const enhanceButton = (
+    <IconButton
+      size="md"
+      onClick={() => void togglePromptEnhance()}
+      disabled={enhanceDisabled}
+      aria-label={enhanceLabel}
+      aria-busy={enhancing || undefined}
+      title={enhanceActive ? "恢复增强前的草稿" : "用 AI 增强当前提示词"}
+      data-testid="composer-enhance"
+      className={enhanceActive ? "touch-target text-primary" : "touch-target"}
+    >
+      {enhancing ? (
+        <Loader2 size={16} className="animate-spin" aria-hidden />
+      ) : enhanceActive ? (
+        <Undo2 size={16} aria-hidden />
+      ) : (
+        <Sparkles size={16} aria-hidden />
+      )}
+    </IconButton>
   );
-  // 辩论进行中：隐藏排队/插队；发送=continue。勿扫正文猜「够了收」，勿另放收场键。
-  const sendControls = liveDebate ? (
-    <div className="flex items-center gap-1.5">
-      {hasDraft ? primarySendButton : null}
-      {isGenerating || isStopping ? stopButton : null}
-    </div>
-  ) : deskOccupied ? (
-    hasDraft ? (
-      classicMidFlightSend
-    ) : (
-      stopButton
-    )
-  ) : (
-    primarySendButton
-  );
+  // 占用中只留一枚主图标：有草稿=回车（发送 / 排队），无草稿=转圈圆（停止）。
+  const sendControls = deskOccupied
+    ? hasDraft
+      ? sendButton(midFlightHint)
+      : stopButton
+    : primarySendButton;
   const voiceControl = voice.isSupported ? (
     <VoiceButton state={voice.state} onClick={voice.toggle} />
   ) : null;
@@ -907,8 +1021,44 @@ export function TurnComposer({
     </div>
   );
 
+  const composerHints = useMemo(
+    () => (
+      <>
+        <ComposerConnectionNotice />
+        <ComposerVisionHint />
+        <ComposerContextCompactedHint />
+      </>
+    ),
+    [],
+  );
+  const imageThumbStrip = useMemo(
+    () => (
+      <ImageThumbStrip
+        attachments={attachments}
+        source={fileSource}
+        sourcePending={fileSourcePending}
+        onRemove={removeAttachment}
+        className={isBar ? "px-2 pt-2" : "px-4 pt-3"}
+      />
+    ),
+    [attachments, fileSource, fileSourcePending, removeAttachment, isBar],
+  );
+  const endcap = useMemo(
+    () => (
+      <div
+        data-composer-endcap={isBar ? "bar" : "card"}
+        className={`${COMPOSER_ENDCAP_PLACE} ${isBar ? COMPOSER_BAR_ROW : COMPOSER_CARD_ENDCAP}`}
+      >
+        <div className={isBar ? COMPOSER_BAR_CLUSTER : "flex items-center"}>
+          <ComposerReceivedContextButton />
+        </div>
+      </div>
+    ),
+    [isBar],
+  );
+
   return (
-    <div data-composer-shell="" className="relative w-full">
+    <div ref={shellRef} data-composer-shell="" className="relative w-full">
       <div className="flex min-w-0 w-full flex-col">
         {failureNotice && (
           <ComposerFailureBanner
@@ -926,7 +1076,6 @@ export function TurnComposer({
             <div className="composer-fill-git">{gitChip}</div>
             {permissionChip}
             {assemblyChip}
-            {delegateChip}
           </div>
         )}
         <div
@@ -1026,25 +1175,13 @@ export function TurnComposer({
           )}
 
           {/* 失败横幅亮着时，连接 / 看图 / 压缩让位。 */}
-          {!failureNotice && (
-            <>
-              <ComposerConnectionNotice />
-              <ComposerVisionHint />
-              <ComposerContextCompactedHint />
-            </>
-          )}
+          {!failureNotice && composerHints}
 
           {voice.isRecording && (
             <RecordingBar duration={voice.duration} onCancel={voice.cancel} />
           )}
 
-          <ImageThumbStrip
-            attachments={attachments}
-            source={fileSource}
-            sourcePending={fileSourcePending}
-            onRemove={removeAttachment}
-            className={isBar ? "px-2 pt-2" : "px-4 pt-3"}
-          />
+          {imageThumbStrip}
 
           {isBar ? (
             stackBar ? (
@@ -1055,7 +1192,9 @@ export function TurnComposer({
                   data-composer-actions=""
                 >
                   <div className={COMPOSER_BAR_CLUSTER}>
-                    {compactWorld ? moreMenu : attachButton}
+                    {moreMenu}
+                    {compactWorld ? null : attachButton}
+                    {strategyStatus}
                     {changesChip}
                   </div>
                   <div className={COMPOSER_BAR_MODEL}>{modelChip}</div>
@@ -1063,6 +1202,7 @@ export function TurnComposer({
                     className={`${COMPOSER_BAR_CLUSTER} ml-auto gap-1`}
                     data-composer-send-cluster=""
                   >
+                    {enhanceButton}
                     {voiceControl}
                     {sendControls}
                   </div>
@@ -1074,7 +1214,9 @@ export function TurnComposer({
                 data-composer-actions=""
               >
                 <div className={COMPOSER_BAR_CLUSTER}>
-                  {compactWorld ? moreMenu : attachButton}
+                  {moreMenu}
+                  {compactWorld ? null : attachButton}
+                  {strategyStatus}
                   {changesChip}
                 </div>
                 {editorBlock}
@@ -1083,6 +1225,7 @@ export function TurnComposer({
                   data-composer-send-cluster=""
                 >
                   {modelChip}
+                  {enhanceButton}
                   {voiceControl}
                   {sendControls}
                 </div>
@@ -1096,7 +1239,9 @@ export function TurnComposer({
                 data-composer-actions=""
               >
                 <div className="flex items-center gap-1">
-                  {compactWorld ? moreMenu : attachButton}
+                  {moreMenu}
+                  {compactWorld ? null : attachButton}
+                  {strategyStatus}
                   {changesChip}
                 </div>
                 <div
@@ -1104,6 +1249,7 @@ export function TurnComposer({
                   data-composer-send-cluster=""
                 >
                   {modelChip}
+                  {enhanceButton}
                   {voiceControl}
                   {sendControls}
                 </div>
@@ -1112,14 +1258,7 @@ export function TurnComposer({
           )}
         </div>
       </div>
-      <div
-        data-composer-endcap={isBar ? "bar" : "card"}
-        className={`${COMPOSER_ENDCAP_PLACE} ${isBar ? COMPOSER_BAR_ROW : COMPOSER_CARD_ENDCAP}`}
-      >
-        <div className={isBar ? COMPOSER_BAR_CLUSTER : "flex items-center"}>
-          <ComposerReceivedContextButton />
-        </div>
-      </div>
+      {endcap}
     </div>
   );
 }

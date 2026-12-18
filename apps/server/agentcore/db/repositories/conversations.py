@@ -1045,6 +1045,15 @@ class ConversationRepository:
         await self._session.refresh(conv)
         return conv
 
+    async def detach_side_chat(self, conversation_id: str, *, user_id: str) -> Conversation:
+        """Idempotently promote the same row; keep its birth project and execution."""
+        conv = await self.set_parent(conversation_id, None, user_id=user_id, commit=False)
+        conv.side_chat_owner_id = None
+        conv.side_chat_saved = True
+        await self._session.commit()
+        await self._session.refresh(conv)
+        return conv
+
     async def soft_delete(self, conversation_id: str, *, user_id: str) -> bool:
         """Owner-scoped soft delete (user-facing, recoverable from 最近删除).
 

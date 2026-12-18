@@ -75,13 +75,15 @@ function toConversation(c: BackendConversation): Conversation {
 }
 
 /** Persist an independent empty row. No message, turn or history is created. */
-export async function createEmptyConversation(options: {
-  title: string;
-  clientRequestId: string;
-} & (
-  | { parentConversationId: string; sideChatOwnerId?: never }
-  | { sideChatOwnerId: string; parentConversationId?: never }
-)): Promise<Conversation> {
+export async function createEmptyConversation(
+  options: {
+    title: string;
+    clientRequestId: string;
+  } & (
+    | { parentConversationId: string; sideChatOwnerId?: never }
+    | { sideChatOwnerId: string; parentConversationId?: never }
+  ),
+): Promise<Conversation> {
   const body = {
     title: options.title,
     ...(options.sideChatOwnerId !== undefined
@@ -97,7 +99,20 @@ export async function createEmptyConversation(options: {
 
 /** Expose the same durable side chat; the server enforces strict ownership. */
 export async function saveSideChatToSidebar(id: string): Promise<Conversation> {
-  return toConversation(await api.post<BackendConversation>(`/v1/conversations/${id}/save-to-sidebar`));
+  return toConversation(
+    await api.post<BackendConversation>(
+      `/v1/conversations/${id}/save-to-sidebar`,
+    ),
+  );
+}
+
+/** Detach the existing row, not a clone or a new execution. */
+export async function detachSideChat(id: string): Promise<Conversation> {
+  return toConversation(
+    await api.post<BackendConversation>(
+      `/v1/conversations/${id}/detach-side-chat`,
+    ),
+  );
 }
 
 /** Load the user's conversations, pinned-first then most-recent (server-ordered).

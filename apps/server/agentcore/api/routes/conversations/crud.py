@@ -642,6 +642,16 @@ async def save_side_chat_to_sidebar(
     return await _orm_summary(repo, user.user_id, conv)
 
 
+@router.post("/{conversation_id}/detach-side-chat", response_model=ConversationSummary)
+async def detach_side_chat(
+    conversation_id: str,
+    user: AuthUser,
+    repo: ConversationRepository = Depends(get_conversation_repo),
+):
+    conv = await repo.detach_side_chat(conversation_id, user_id=user.user_id)
+    return await _orm_summary(repo, user.user_id, conv)
+
+
 @router.post("/{conversation_id}/auto-title", response_model=AutoTitleResponse)
 async def auto_title_conversation(
     conversation_id: str,

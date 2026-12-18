@@ -4,6 +4,7 @@ import {
   resolvedProfileEffort,
   setLastUsedAssemblyId,
 } from "@/services/models";
+import { getAuthGeneration } from "@/stores/auth";
 import type { components } from "@/types/api.generated";
 
 /**
@@ -26,9 +27,26 @@ export type CreateLlmModelProfileInput =
 export type UpdateLlmModelProfileInput =
   Schemas["UpdateLlmModelProfileRequest"];
 
+// A Query fetch keeps its signal across retries; a retry must not adopt a new account.
+const listGenerations = new WeakMap<AbortSignal, number>();
+
 /** 列出账号可用组合（系统预置 + 用户 + 隐式）与默认组合 id。 */
-export function listLlmModelProfiles(): Promise<LlmModelProfileListResponse> {
-  return api.get<LlmModelProfileListResponse>("/v1/users/me/assemblies");
+export async function listLlmModelProfiles(context?: {
+  signal: AbortSignal;
+}): Promise<LlmModelProfileListResponse> {
+  const signal = context?.signal;
+  const generation =
+    (signal && listGenerations.get(signal)) ?? getAuthGeneration();
+  if (signal) listGenerations.set(signal, generation);
+  const current = () => generation === getAuthGeneration() && !signal?.aborted;
+  if (!current()) throw new Error("Assembly account changed");
+  const list = await api.get<LlmModelProfileListResponse>(
+    "/v1/users/me/assemblies",
+    { signal },
+  );
+  // Reject before React Query can publish a previous account's response.
+  if (!current()) throw new Error("Assembly account changed");
+  return list;
 }
 
 /** 新建用户组合。 */
@@ -68,9 +86,15 @@ export function setDefaultLlmModelProfile(
 /** 人选的这份：本机 last-used + 账号回落。没打开对话时工具/信封写回落。 */
 export async function rememberAssemblySelection(
   assemblyId: string,
+  isCurrent: () => boolean = () => true,
 ): Promise<LlmModelProfileView> {
+  const generation = getAuthGeneration();
+  const current = () => generation === getAuthGeneration() && isCurrent();
+  if (!current()) throw new Error("Assembly selection expired");
+  const saved = await setDefaultLlmModelProfile(assemblyId);
+  if (!current()) throw new Error("Assembly selection expired");
   setLastUsedAssemblyId(assemblyId);
-  return setDefaultLlmModelProfile(assemblyId);
+  return saved;
 }
 
 /** 账号回落装配（`is_default` 或 `default_assembly_id`）。人侧不露。 */

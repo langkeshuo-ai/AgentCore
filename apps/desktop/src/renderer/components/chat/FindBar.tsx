@@ -7,7 +7,7 @@ import {
 } from "@/stores/conversation";
 import { useUIStore } from "@/stores/ui";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 /**
  * 会话内查找 (对话基础功能补齐) — a lightweight find bar over the *loaded* messages of the
@@ -20,7 +20,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
  * loaded-message affordance sees. Deep-history search across unloaded pages is a separate
  * (server-side) feature and intentionally out of scope for this bar.
  */
-export function FindBar({
+export const FindBar = memo(function FindBar({
   open,
   onClose,
 }: {
@@ -148,4 +148,4 @@ export function FindBar({
       )}
     </div>
   );
-}
+});

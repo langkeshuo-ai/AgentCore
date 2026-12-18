@@ -23,6 +23,7 @@ import {
 } from "@/services/conversations";
 import type { FolderMeta } from "@/services/folders";
 import { cacheShellMeta } from "@/services/offlineCache";
+import { useAuthStore } from "@/stores/auth";
 import type { Conversation } from "@/stores/conversation";
 import { getRuntime } from "@/stores/conversation/selectors";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -209,10 +210,13 @@ export function useRenameConversation() {
       patchConversationCache(id, { title });
       // Keep the files-hub rail label in sync when that cache is warm.
       patchConversationScratch(id, { name: title });
-      return { id, prev };
+      return { id, prev, accountId: useAuthStore.getState().user?.id };
     },
     onError: (_err, _vars, ctx) => {
-      if (ctx?.prev != null) {
+      if (
+        ctx?.prev != null &&
+        ctx.accountId === useAuthStore.getState().user?.id
+      ) {
         patchConversationCache(ctx.id, { title: ctx.prev });
         patchConversationScratch(ctx.id, { name: ctx.prev });
       }

@@ -6,6 +6,7 @@ import {
 } from "@/components/ui/popover";
 import { getConversations } from "@/hooks/useConversations";
 import { getFolders } from "@/hooks/useFolders";
+import { useLocalDeployment } from "@/hooks/useLocalDeployment";
 import {
   WORKSPACE_BINDING_CHANGED,
   localPickerFailureCopy,
@@ -178,7 +179,8 @@ export function WorkspaceModeTrigger({
 }) {
   const { isLocal } = effective;
   const needsRelocate = localRootNeedsRelocate(effective);
-  const label = formatWorkspaceChipLabel(effective);
+  const localDeployment = useLocalDeployment();
+  const label = formatWorkspaceChipLabel(effective, localDeployment);
   return (
     <span
       className={`inline-flex min-w-0 items-center gap-1.5 overflow-hidden ${className}`}

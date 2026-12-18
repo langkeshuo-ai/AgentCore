@@ -167,14 +167,17 @@ async def test_soft_delete_does_not_restamp_updated_at():
 
     assert await ConversationRepository(session).soft_delete(CONV_ID, user_id=USER_ID)
 
-    set_clause = _updates(session)[0].split("WHERE")[0]
-    assert "updated_at=conversations.updated_at" in set_clause
+    updates = _updates(session)
+    assert updates
+    for sql in updates:
+        set_clause = sql.split("WHERE", 1)[0]
+        assert "updated_at=conversations.updated_at" in set_clause
+        # 若误写成绑定值（编译期渲染成 <ts:…>），就是把「最近活动」改成了删除时刻。
+        assert "updated_at=<ts:" not in set_clause
     deleted_tables = [
         s.table.name for s in session.statements if isinstance(s, Delete)
     ]
     assert "turn_queue_items" in deleted_tables
-    # 若误写成绑定值（编译期渲染成 <ts:…>），就是把「最近活动」改成了删除时刻。
-    assert "updated_at=<ts:" not in set_clause
 
 
 async def test_soft_delete_stamps_utc_aware_deleted_at():
@@ -183,12 +186,14 @@ async def test_soft_delete_stamps_utc_aware_deleted_at():
 
     await ConversationRepository(session).soft_delete(CONV_ID, user_id=USER_ID)
 
-    stmt = next(
-        s
-        for s in session.statements
-        if isinstance(s, Update) and s.table.name == "conversations"
-    )
-    stamped = stmt.compile(dialect=postgresql.dialect()).params["deleted_at"]
+    updates = [
+        stmt.compile(dialect=postgresql.dialect()).params
+        for stmt in session.statements
+        if isinstance(stmt, Update) and stmt.table.name == "conversations"
+    ]
+    stamps = [params["deleted_at"] for params in updates if "deleted_at" in params]
+    assert len(stamps) == 1
+    stamped = stamps[0]
     assert stamped.tzinfo is not None
     assert stamped.utcoffset() == timedelta(0)
     assert session.commits == 1

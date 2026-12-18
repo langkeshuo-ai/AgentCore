@@ -676,18 +676,23 @@ async def test_cancel_worker_keeps_escalations_and_member_usage():
             self._escalate_workers = escalate_workers
             self.escalate_done = asyncio.Event()
             self._escalated = 0
+            self._received: set[str] = set()
             self._lock = asyncio.Lock()
 
         async def stream(self, request):  # noqa: ANN001
-            already = any(m.role == "tool" for m in request.messages)
-            if already:
+            replies = {
+                m.tool_call_id for m in request.messages if m.role == "tool" and m.tool_call_id
+            }
+            if replies:
+                self._received.update(replies)
+                if len(self._received) == self._escalate_workers:
+                    self.escalate_done.set()
                 await asyncio.sleep(30)
                 yield LLMChunk(delta_content="unreachable")
                 return
             async with self._lock:
                 idx = self._escalated
                 self._escalated += 1
-                done = self._escalated >= self._escalate_workers
             # Every worker escalates then hangs on the next round so cancel_worker
             # hits mid-flight AFTER escalate + usage are already on the transcript.
             yield LLMChunk(
@@ -697,8 +702,7 @@ async def test_cancel_worker_keeps_escalations_and_member_usage():
                         id=f"e{idx}",
                         function_name="escalate",
                         arguments_delta=(
-                            f'{{"question": "Q{idx}?", '
-                            f'"assumption": "A{idx}", "reason": "adjust"}}'
+                            f'{{"question": "Q{idx}?", "assumption": "A{idx}", "reason": "adjust"}}'
                         ),
                     )
                 ]
@@ -710,8 +714,6 @@ async def test_cancel_worker_keeps_escalations_and_member_usage():
                     output_tokens=100,
                 )
             )
-            if done:
-                self.escalate_done.set()
             return
 
     n = 3
@@ -722,13 +724,6 @@ async def test_cancel_worker_keeps_escalations_and_member_usage():
     provider = _EscalateThenHang(escalate_workers=n)
     reg = ToolRegistry()
     reg.register(EscalateTool())
-    cancel_all = asyncio.Event()
-
-    async def _arm_cancel() -> None:
-        await provider.escalate_done.wait()
-        cancel_all.set()
-
-    arm = asyncio.create_task(_arm_cancel())
     metrics: list[BatchMetrics] = []
     executor = build_agent_executor(
         plan=plan,
@@ -745,12 +740,13 @@ async def test_cancel_worker_keeps_escalations_and_member_usage():
     results = await WaveScheduler().run(
         plan,
         executor,
-        cancel_run_ids=lambda: frozenset(node.run_id for node in plan.nodes)
-        if cancel_all.is_set()
-        else frozenset(),
+        cancel_run_ids=lambda: (
+            frozenset(node.run_id for node in plan.nodes)
+            if provider.escalate_done.is_set()
+            else frozenset()
+        ),
         metrics_sink=metrics,
     )
-    await arm
 
     assert all(s.phase is RunPhase.CANCELLED for s in results.values())
     assert all(len(s.escalations) == 1 for s in results.values())

@@ -218,6 +218,8 @@ class RunSpec:
     stance: str = ""
     group: str = ""
     round: int = 0
+    # Written once for new dispatch nodes; grouping only, never execution/permission identity.
+    dispatch_batch_id: str | None = None
     # ── topology / governance ──
     depends_on: list[str] = field(default_factory=list)
     parent_run_id: str | None = None
