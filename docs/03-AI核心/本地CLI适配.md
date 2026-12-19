@@ -75,7 +75,7 @@ live codex exec --json --sandbox read-only resume -m 691/deepseek/deepseek-v4.1-
 | 流式输出 | 支持，文本增量 | 支持，按完成的消息交付正文 | Codex 的事件流不保证逐 token 输出 |
 | 停止 | 支持 | 支持 | `AbortSignal` 结束进程树。保留已落盘历史，不承诺恢复半条消息或撤销文件修改 |
 | resume | 支持，`--resume UUID` | 支持，`exec … resume UUID -` | 拒绝 `--last`、非 UUID 和返回 ID 不一致的会话；续聊可同时传 `model` 保持一致 |
-| steer | 未开放 | 未开放 | 排到下一轮，或停止后明确续聊 |
+| steer | 未开放（2026-12-20 实测见下） | 未开放（2026-12-20 实测见下） | 轮次运行中追加的消息进入该会话待发队列，上一轮结束后按顺序发出；界面显示 steer 降级提示 |
 | interact | 未开放 | 未开放 | 当前输入只写一次。需要审批时回原生客户端处理，不自动放行 |
 | fork | 未开放，CLI 有 `--fork-session` | 未开放，CLI 有 `exec fork` | 尚未验证指定回复处分叉。可在原生 CLI 操作，或开新会话并附摘要 |
 | rewind | 未开放 | 未开放 | 在末尾重新提问，代码恢复另行处理 |
@@ -133,7 +133,7 @@ live codex exec --json --sandbox read-only resume -m 691/deepseek/deepseek-v4.1-
 ### 降级与边界
 
 - `interact` 仍未开放：`capabilities()` 返回 `agents.{claude,codex}.interact=false` 与 `interaction.fallback` 文案，桌面页面显示该提示（`data-testid="local-cli-interact-fallback"`）；需要审批时去原生客户端，工作台不自动放行。
-- `steer`、`fork`、`rewind`、`importHistory`、`contextBreakdown` 仍按能力矩阵的替代做法处理，本阶段未实现。
+- `steer` 实测未开放（见下节）：运行中发送的消息进入会话队列，不注入当前轮；`fork`、`rewind`、`importHistory`、`contextBreakdown` 仍按能力矩阵的替代做法处理，本阶段未实现。
 - 输入约束：提示词非空且不超过 32,000 字符；`model` 仅允许 1–200 个可打印 ASCII 非空白字符。
 
 ### 验证
@@ -194,3 +194,75 @@ pnpm conformance
 ```
 
 无新增依赖。复用仓库 `proc-tree.ts`、Node 子进程及 readline、tsx 和 Vitest。本机 npm 包 `@anthropic-ai/claude-code` 和 `@openai/codex` 的说明指向 [Claude Code](https://github.com/anthropics/claude-code) 和 [Codex](https://github.com/openai/codex)。
+
+## 队列与并行窗格（2026-12-20）
+
+### 边界与文件
+
+- 共享契约：`apps/desktop/src/shared/local-cli-contract.ts` 新增队列条目与状态（`queued` / `sending` / `completed` / `failed` / `cancelled`）、队列快照、`LocalCliSendTurnResult`、`steering` 能力报告与 `LOCAL_CLI_STEER_FALLBACK`；通道新增 `localCli:cancelQueued` 与队列广播 `localCli:queue`。
+- 主进程内核：`apps/desktop/src/main/cli-sessions/manager.ts` 为每个会话维护独立待发队列与消费循环。不同会话各自启动 CLI 子进程、各自事件流互不阻塞；同一会话仍串行消费，运行中追加的消息保持 `queued`，上一轮结束（含停止/失败）后按入队顺序自动发出。`send` 立即返回 `{ turnId, queueId, queued }`，其中 `turnId` 在入队时预分配，便于界面与 JSONL 对应。
+- 队列状态流转：入队 `queued` → 开始执行 `sending` → 轮次结束映射为 `completed` / `failed` / `cancelled`（用户停止当前轮次时该条目为 `cancelled`）。`cancelQueued(sessionId, queueId)` 只允许取消仍处于 `queued` 的条目并返回取消后的条目；已 `sending` 的条目返回 `null`，需用停止当前轮次。队列只在主进程内存中保存（每会话最多保留 50 条终态历史，重开应用清空），轮次事件与终态仍按原规则落 JSONL。参数校验沿用安全 UUID 约束，非法 `sessionId` / `queueId` 直接拒绝。
+- 主进程 IPC：`local-cli-service.ts` 注册 `localCli:cancelQueued`，并通过 `localCli:queue` 向所有窗口广播队列快照；原有事件 `localCli:event` 仍广播到所有窗口，工作区授权校验与路径安全约束不变。
+- preload / 渲染层：`window.localCliApi` 新增 `cancelQueued` 与 `onQueue`。`lib/localCliPanes.ts` 管理窗格布局纯函数与持久化（统一走 `uiStorage`，键 `agentcore:local-cli:panes`），`pages/local-cli/LocalCliPane.tsx` 为独立窗格，`LocalCliPage.tsx` 负责侧栏、新建会话与窗格网格。
+- 「召回」的最小定义：取消仍在排队的消息，并把其原文放回该窗格输入框；不撤销已开始发送或已完成的轮次。界面在同一队列行同时提供「召回」与「取消排队」（后者只取消不填充输入框）。
+
+### 并行窗格 UI
+
+- 最多 4 个窗格：1 个单列，2 个左右并排，3–4 个 2×2 网格。每个窗格独立加载会话详情、订阅事件与队列、显示流式正文、工具调用、状态、输入框、发送与停止按钮；运行中仍可发送，消息进入该会话队列。
+- 支持「添加窗格」、窗格内「切换会话」下拉、侧栏点击会话放入当前聚焦窗格（若已在其他窗格则聚焦该窗格；同一会话不重复占两个窗格，切换时与原窗格交换会话）、窗格「聚焦」与「关闭窗格」（至少保留一个空窗格）。布局与聚焦窗格写入 `uiStorage`，重新打开页面（刷新）后恢复。
+- 队列面板显示每条消息的状态标签（排队中 / 发送中 / 完成 / 失败 / 已取消）；排队中的条目可召回或取消排队。侧栏列表实时显示会话运行态与排队数。
+- `interact=false` 与 `steer=false` 均在窗格内显示提示（`data-testid="local-cli-interact-fallback"` / `local-cli-steer-fallback`），不把排队到下一轮伪称为运行中 steer。
+
+### steer 实测（2026-12-20）
+
+本机版本 Claude Code 2.1.353、codex-cli 0.178.0。使用回环模型服务记录服务端请求数与到达时序，不调用真实模型：
+
+- Claude Code：以 `-p --verbose --input-format stream-json --output-format stream-json --include-partial-messages` 启动并保持 stdin 打开；第一轮 SSE 响应挂起时经 stdin 写入第二条用户消息。挂起期间服务端只收到 1 个请求；放开第一轮后服务端收到第 2 个请求，且 CLI 先输出第一轮 `result`，随后才以新的 `system/init` 与第二次请求处理第二条消息。结论：stream-json 输入只是把第二条消息排到本轮之后（同一进程内顺序执行），不会注入正在运行的轮次。当前适配器默认用文本 stdin 一次性传入提示并在启动后关闭 stdin，更没有运行中追加通道。
+- Codex：`codex exec --json --sandbox read-only -` 从 stdin 读取到 EOF 才开始执行；探测中保持 stdin 打开并先后写入两条文本时服务端请求数为 0，关闭 stdin 后只发出 1 个请求，且请求内容包含两段文本合并后的单条提示。`codex queue --thread <id> --message <text>` 面向本地 daemon/TUI 会话队列，`codex app-server` 的 JSON Schema 中存在实验性 `turn/steer`，但当前 `codex exec` 适配层未接入、也未验证指定轮次 steer。
+- 因此两家 `capabilities().agents.*.steer` 均为 `false`，`capabilities().steering` 返回 `{ supported: false, fallback: LOCAL_CLI_STEER_FALLBACK }`；运行中追加消息按会话队列排队到下一轮。
+
+### 验证
+
+单测与门禁（2026-12-20 实测，退出码 0）：
+
+```sh
+pnpm -C apps/desktop exec vitest run \
+  src/main/__tests__/cliSessions.test.ts \
+  src/main/__tests__/localCliService.test.ts \
+  src/renderer/lib/__tests__/localCliView.test.ts \
+  src/renderer/lib/__tests__/localCliPanes.test.ts \
+  src/renderer/pages/local-cli/__tests__/LocalCliPage.test.tsx
+pnpm -C apps/desktop typecheck
+pnpm conformance
+pnpm -C apps/desktop build
+```
+
+单测 `5 passed (5)`、`29 passed (29)`，覆盖两会话并发互不阻塞、同会话排队顺序与状态流转、取消排队与非法入参拒绝、窗格布局纯函数与页面持久化、多窗格独立流式/聚焦/关闭/切换、召回放回输入框。类型检查、conformance（36 vectors）与桌面构建均退出码 0。
+
+真实 Electron 桌面实测（真实模型，Playwright 启动构建产物，一次性 profile 离线壳；若 shell 导出 `ELECTRON_RUN_AS_NODE=1` 需先在子 shell `unset`）：
+
+```sh
+pnpm -C apps/desktop build
+node apps/desktop/scripts/verify-local-cli-panes-desktop.mjs \
+  --model=691/deepseek/deepseek-v4.1-flash-1214-free
+```
+
+2026-12-20 实测输出（退出码 0）：
+
+```text
+STEP desktop shell ready
+STEP create claude session in pane 1
+STEP add second pane and create codex session
+STEP concurrent turns in two panes
+PASS concurrent overlap ms=94603
+STEP queue while running and recall
+PASS queue order prompts=3 statuses=completed,completed,completed,cancelled
+STEP stop running turn in second pane
+PASS stop status=已停止
+STEP layout persistence across page reload
+PASS layout persisted panes=2
+LOCAL_CLI_PANES_DESKTOP_PASS
+EVIDENCE C:\Users\C\AppData\Local\Temp\agentcore-local-cli-panes-OWvpDD\result.json
+```
+
+同次 `result.json`：`passed: true`、`page_errors: []`、`concurrent_observed: true`；两个会话首轮时间区间重叠 94603ms 且 `overlap: true`；Claude 会话 3 个 `message_start` 依次为并发首轮、排队第一问、排队第二问，后两轮均在前一轮 `message_end` 之后开始，队列状态为 `completed,completed,completed,cancelled`（第四条为召回条目）；Codex 会话停止状态为「已停止」；刷新后窗格数量、会话顺序与聚焦窗格一致。证据目录含 `desktop-concurrent.png`、`desktop-queue.png`、`desktop-panes.png` 与 `result.json`。

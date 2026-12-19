@@ -15,18 +15,22 @@ import { basename, dirname, isAbsolute, resolve } from "node:path";
 import {
   LOCAL_CLI_AGENTS,
   LOCAL_CLI_INTERACT_FALLBACK,
+  LOCAL_CLI_STEER_FALLBACK,
   type LocalCliAgent,
   type LocalCliCapabilities,
   type LocalCliCapabilityReport,
   type LocalCliCreateSessionInput,
   type LocalCliEventRecord,
+  type LocalCliQueueEntry,
+  type LocalCliQueueSnapshot,
+  type LocalCliSendTurnResult,
   type LocalCliSessionDetail,
   type LocalCliSessionMeta,
   type LocalCliSessionView,
   type LocalCliTurnStatus,
 } from "@shared/local-cli-contract";
 import { type CliEvent, type CliTurn, adapters, runCli } from "../cli-adapters";
-import { LocalCliSessionStore } from "./store";
+import { LocalCliSessionStore, isSafeCliSessionId } from "./store";
 
 export type RunTurn = (
   agent: LocalCliAgent,
@@ -70,6 +74,7 @@ export class LocalCliEventSink {
 }
 
 const MAX_PROMPT_CHARS = 32_000;
+const MAX_QUEUE_ENTRIES = 50;
 const modelPattern = /^[\x21-\x7e]{1,200}$/;
 
 function defaultCapabilities(agent: LocalCliAgent): LocalCliCapabilities {
@@ -120,6 +125,20 @@ interface ActiveTurn {
   controller: AbortController;
 }
 
+interface SessionQueueState {
+  entries: LocalCliQueueEntry[];
+  runner: Promise<void> | null;
+}
+
+interface TurnOutcome {
+  status: LocalCliTurnStatus;
+  error?: string;
+}
+
+function copyQueueEntry(entry: LocalCliQueueEntry): LocalCliQueueEntry {
+  return { ...entry };
+}
+
 export class CliSessionManager {
   readonly sink: LocalCliEventSink;
   private readonly store: LocalCliSessionStore;
@@ -127,8 +146,12 @@ export class CliSessionManager {
   private readonly now: () => Date;
   private readonly validateWorkspace: (cwd: string) => Promise<void> | void;
   private readonly active = new Map<string, ActiveTurn>();
-  private readonly chains = new Map<string, Promise<void>>();
+  private readonly queues = new Map<string, SessionQueueState>();
+  private readonly queueListeners = new Set<
+    (snapshot: LocalCliQueueSnapshot) => void
+  >();
   private readonly nextSeq = new Map<string, number>();
+  private shuttingDown = false;
 
   constructor(private readonly options: CliSessionManagerOptions) {
     this.store = new LocalCliSessionStore(options.rootDir);
@@ -147,16 +170,77 @@ export class CliSessionManager {
   }
 
   capabilities(): LocalCliCapabilityReport {
+    const agents = {
+      claude: defaultCapabilities("claude"),
+      codex: defaultCapabilities("codex"),
+    };
     return {
-      agents: {
-        claude: defaultCapabilities("claude"),
-        codex: defaultCapabilities("codex"),
-      },
+      agents,
       interaction: {
         interact: false,
         fallback: LOCAL_CLI_INTERACT_FALLBACK,
       },
+      steering: {
+        supported: agents.claude.steer || agents.codex.steer,
+        fallback: LOCAL_CLI_STEER_FALLBACK,
+      },
     };
+  }
+
+  /** 订阅队列快照变更；返回取消订阅函数。 */
+  subscribeQueue(
+    listener: (snapshot: LocalCliQueueSnapshot) => void,
+  ): () => void {
+    this.queueListeners.add(listener);
+    return () => {
+      this.queueListeners.delete(listener);
+    };
+  }
+
+  private isRunning(sessionId: string): boolean {
+    if (this.active.has(sessionId)) return true;
+    const state = this.queues.get(sessionId);
+    return Boolean(state?.entries.some((entry) => entry.status === "sending"));
+  }
+
+  private queueCount(sessionId: string): number {
+    const state = this.queues.get(sessionId);
+    if (!state) return 0;
+    return state.entries.filter((entry) => entry.status === "queued").length;
+  }
+
+  private snapshotQueue(
+    sessionId: string,
+    state: SessionQueueState,
+  ): LocalCliQueueSnapshot {
+    return {
+      sessionId,
+      entries: state.entries.map(copyQueueEntry),
+    };
+  }
+
+  private emitQueue(sessionId: string, state: SessionQueueState): void {
+    const snapshot = this.snapshotQueue(sessionId, state);
+    for (const listener of [...this.queueListeners]) {
+      try {
+        listener(snapshot);
+      } catch (err) {
+        console.error("[local-cli] queue listener failed", err);
+      }
+    }
+  }
+
+  private pruneQueue(state: SessionQueueState): void {
+    while (state.entries.length > MAX_QUEUE_ENTRIES) {
+      const index = state.entries.findIndex(
+        (entry) =>
+          entry.status === "completed" ||
+          entry.status === "failed" ||
+          entry.status === "cancelled",
+      );
+      if (index < 0) break;
+      state.entries.splice(index, 1);
+    }
   }
 
   async list(): Promise<LocalCliSessionView[]> {
@@ -166,7 +250,8 @@ export class CliSessionManager {
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map((session) => ({
         session,
-        running: this.active.has(session.id),
+        running: this.isRunning(session.id),
+        queuedCount: this.queueCount(session.id),
         capabilities: defaultCapabilities(session.agent),
       }));
   }
@@ -204,6 +289,7 @@ export class CliSessionManager {
     return {
       session: created,
       running: false,
+      queuedCount: 0,
       capabilities: defaultCapabilities(agent),
     };
   }
@@ -217,19 +303,25 @@ export class CliSessionManager {
     const events = (await this.store.readEvents(sessionId)).filter(
       (event) => event.seq > afterSeq,
     );
+    const queue = this.queues.get(sessionId);
     return {
       session,
-      running: this.active.has(sessionId),
+      running: this.isRunning(sessionId),
       capabilities: defaultCapabilities(session.agent),
       events,
+      queue: queue ? queue.entries.map(copyQueueEntry) : [],
     };
   }
 
   /**
-   * 发送一轮。立即返回 turnId；同一会话的轮次经 Promise 链串行执行。
+   * 发送一轮。立即返回 turnId / queueId；同一会话的轮次经待发队列串行执行，
+   * 会话正忙时新消息保持 queued 直到前一轮结束；不同会话各自独立运行。
    * 参数非法 / 会话不存在时拒绝。
    */
-  async send(sessionId: string, prompt: string): Promise<{ turnId: string }> {
+  async send(
+    sessionId: string,
+    prompt: string,
+  ): Promise<LocalCliSendTurnResult> {
     const session = await this.store.getSession(sessionId);
     if (!session) throw new Error("Local CLI session not found");
     if (typeof prompt !== "string" || !prompt.trim()) {
@@ -238,16 +330,58 @@ export class CliSessionManager {
     if (prompt.length > MAX_PROMPT_CHARS) {
       throw new Error("Prompt is too long");
     }
-    const turnId = randomUUID();
-    const previous = this.chains.get(sessionId) ?? Promise.resolve();
-    const current = previous
-      .catch(() => undefined)
-      .then(() => this.executeTurn(sessionId, turnId, prompt));
-    this.chains.set(sessionId, current);
-    void current.finally(() => {
-      if (this.chains.get(sessionId) === current) this.chains.delete(sessionId);
-    });
-    return { turnId };
+    let state = this.queues.get(sessionId);
+    if (!state) {
+      state = { entries: [], runner: null };
+      this.queues.set(sessionId, state);
+    }
+    const busy =
+      Boolean(state.runner) ||
+      state.entries.some(
+        (entry) => entry.status === "queued" || entry.status === "sending",
+      );
+    const entry: LocalCliQueueEntry = {
+      id: randomUUID(),
+      sessionId,
+      prompt,
+      status: "queued",
+      turnId: randomUUID(),
+      enqueuedAt: this.now().toISOString(),
+    };
+    state.entries.push(entry);
+    this.pruneQueue(state);
+    if (!state.runner) {
+      const runner = this.processQueue(sessionId, state);
+      state.runner = runner;
+      void runner.finally(() => {
+        if (state.runner === runner) state.runner = null;
+      });
+    }
+    this.emitQueue(sessionId, state);
+    return { turnId: entry.turnId, queueId: entry.id, queued: busy };
+  }
+
+  /** 取消一条仍在排队的消息（召回 = 取消排队后由界面放回输入框）。 */
+  async cancelQueued(
+    sessionId: string,
+    queueId: string,
+  ): Promise<LocalCliQueueEntry | null> {
+    if (typeof sessionId !== "string" || !isSafeCliSessionId(sessionId)) {
+      throw new Error("Invalid sessionId");
+    }
+    if (typeof queueId !== "string" || !isSafeCliSessionId(queueId)) {
+      throw new Error("Invalid queueId");
+    }
+    const session = await this.store.getSession(sessionId);
+    if (!session) throw new Error("Local CLI session not found");
+    const state = this.queues.get(sessionId);
+    if (!state) return null;
+    const entry = state.entries.find((item) => item.id === queueId);
+    if (!entry || entry.status !== "queued") return null;
+    entry.status = "cancelled";
+    entry.finishedAt = this.now().toISOString();
+    this.emitQueue(sessionId, state);
+    return copyQueueEntry(entry);
   }
 
   /** 停止当前运行中的轮次；无运行中轮次返回 false。 */
@@ -258,14 +392,63 @@ export class CliSessionManager {
     return true;
   }
 
-  /** 退出前中止所有运行中的轮次（不等待收尾）。 */
+  /** 退出前中止所有运行中的轮次并取消剩余排队（不等待收尾）。 */
   shutdown(): void {
+    this.shuttingDown = true;
     for (const active of this.active.values()) active.controller.abort();
   }
 
   /** 等待指定会话当前队列收尾（主要供测试与验证脚本）。 */
   async idle(sessionId: string): Promise<void> {
-    await (this.chains.get(sessionId) ?? Promise.resolve());
+    for (;;) {
+      const runner = this.queues.get(sessionId)?.runner;
+      if (!runner) return;
+      await runner;
+      if (this.queues.get(sessionId)?.runner === runner) return;
+    }
+  }
+
+  private async processQueue(
+    sessionId: string,
+    state: SessionQueueState,
+  ): Promise<void> {
+    // 让调用方先拿到 send 的返回值与初始队列快照。
+    await Promise.resolve();
+    for (;;) {
+      const next = state.entries.find((entry) => entry.status === "queued");
+      if (!next) break;
+      if (this.shuttingDown) {
+        next.status = "cancelled";
+        next.finishedAt = this.now().toISOString();
+        this.emitQueue(sessionId, state);
+        continue;
+      }
+      next.status = "sending";
+      next.startedAt = this.now().toISOString();
+      this.emitQueue(sessionId, state);
+      let outcome: TurnOutcome;
+      try {
+        outcome = await this.executeTurn(sessionId, next.turnId, next.prompt);
+      } catch (err) {
+        outcome = {
+          status: "failed",
+          error:
+            err instanceof Error && err.message
+              ? err.message
+              : "本地 CLI 会话失败。",
+        };
+      }
+      next.finishedAt = this.now().toISOString();
+      next.status =
+        outcome.status === "completed"
+          ? "completed"
+          : outcome.status === "stopped"
+            ? "cancelled"
+            : "failed";
+      if (outcome.error) next.error = outcome.error;
+      this.pruneQueue(state);
+      this.emitQueue(sessionId, state);
+    }
   }
 
   private async allocateSeq(sessionId: string): Promise<number> {
@@ -341,12 +524,14 @@ export class CliSessionManager {
     sessionId: string,
     turnId: string,
     prompt: string,
-  ): Promise<void> {
+  ): Promise<TurnOutcome> {
     const startedAt = this.now().getTime();
     const controller = new AbortController();
     this.active.set(sessionId, { turnId, controller });
     let usage: { input_tokens: number; output_tokens: number } | null = null;
     let terminal = false;
+    let status: LocalCliTurnStatus = "failed";
+    let errorMessage: string | undefined;
 
     try {
       let session = await this.store.getSession(sessionId);
@@ -365,15 +550,16 @@ export class CliSessionManager {
       });
 
       const finish = async (
-        status: LocalCliTurnStatus,
+        nextStatus: LocalCliTurnStatus,
         reason: "end_turn" | "cancelled" | "error",
       ) => {
         if (terminal) return;
         terminal = true;
+        status = nextStatus;
         await this.finishTurn(
           sessionId,
           turnId,
-          status,
+          nextStatus,
           reason,
           startedAt,
           usage,
@@ -438,9 +624,11 @@ export class CliSessionManager {
             break;
           }
           case "error": {
+            const message = describeCliError(event);
+            errorMessage = message;
             await this.emit(sessionId, turnId, "error", {
               code: event.code,
-              message: describeCliError(event),
+              message,
             });
             await finish("failed", "error");
             break;
@@ -449,9 +637,11 @@ export class CliSessionManager {
       }
 
       if (!terminal) {
+        const message = describeCliError({ type: "error", code: "incomplete" });
+        errorMessage = message;
         await this.emit(sessionId, turnId, "error", {
           code: "incomplete",
-          message: describeCliError({ type: "error", code: "incomplete" }),
+          message,
         });
         await finish("failed", "error");
       }
@@ -461,11 +651,13 @@ export class CliSessionManager {
           err instanceof Error && err.message
             ? `本地 CLI 会话失败：${err.message}`
             : "本地 CLI 会话失败。";
+        errorMessage = message;
         try {
           await this.emit(sessionId, turnId, "error", {
             code: "protocol",
             message,
           });
+          status = "failed";
           await this.finishTurn(
             sessionId,
             turnId,
@@ -483,6 +675,7 @@ export class CliSessionManager {
       const current = this.active.get(sessionId);
       if (current?.turnId === turnId) this.active.delete(sessionId);
     }
+    return errorMessage ? { status, error: errorMessage } : { status };
   }
 }
 

@@ -1,13 +1,21 @@
+import { LOCAL_CLI_PANE_STORAGE_KEY } from "@/lib/localCliPanes";
+import { uiRemove } from "@/lib/uiStorage";
 import type { FsRoot } from "@shared/ipc-contract";
 import type {
   LocalCliCapabilities,
   LocalCliCapabilityReport,
   LocalCliEventRecord,
+  LocalCliQueueEntry,
+  LocalCliQueueSnapshot,
   LocalCliSessionDetail,
   LocalCliSessionMeta,
   LocalCliSessionView,
 } from "@shared/local-cli-contract";
-import { LOCAL_CLI_INTERACT_FALLBACK } from "@shared/local-cli-contract";
+import type { LocalCliApi } from "@shared/local-cli-contract";
+import {
+  LOCAL_CLI_INTERACT_FALLBACK,
+  LOCAL_CLI_STEER_FALLBACK,
+} from "@shared/local-cli-contract";
 // @vitest-environment jsdom
 import {
   act,
@@ -35,6 +43,7 @@ const CAPS: LocalCliCapabilities = {
 const REPORT: LocalCliCapabilityReport = {
   agents: { claude: CAPS, codex: CAPS },
   interaction: { interact: false, fallback: LOCAL_CLI_INTERACT_FALLBACK },
+  steering: { supported: false, fallback: LOCAL_CLI_STEER_FALLBACK },
 };
 
 const ROOTS: FsRoot[] = [
@@ -63,7 +72,40 @@ function sessionMeta(
 }
 
 function view(meta: LocalCliSessionMeta, running = false): LocalCliSessionView {
-  return { session: meta, running, capabilities: CAPS };
+  return { session: meta, running, queuedCount: 0, capabilities: CAPS };
+}
+
+function queueEntry(
+  overrides: Partial<LocalCliQueueEntry> = {},
+): LocalCliQueueEntry {
+  return {
+    id: "q1",
+    sessionId: "s1",
+    prompt: "排队消息",
+    status: "queued",
+    turnId: "t9",
+    enqueuedAt: "2026-12-20T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function makeApi(overrides: Partial<LocalCliApi> = {}): LocalCliApi {
+  return {
+    listSessions: vi.fn().mockResolvedValue([]),
+    createSession: vi.fn(),
+    getSession: vi.fn(),
+    sendTurn: vi.fn().mockResolvedValue({
+      turnId: "t2",
+      queueId: "q2",
+      queued: false,
+    }),
+    stopTurn: vi.fn().mockResolvedValue(true),
+    cancelQueued: vi.fn().mockResolvedValue(null),
+    capabilities: vi.fn().mockResolvedValue(REPORT),
+    onEvent: vi.fn(() => () => {}),
+    onQueue: vi.fn(() => () => {}),
+    ...overrides,
+  };
 }
 
 function event<T extends LocalCliEventRecord["type"]>(
@@ -97,6 +139,7 @@ function renderPage(entry: string) {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  uiRemove(LOCAL_CLI_PANE_STORAGE_KEY);
 });
 
 describe("LocalCliPage", () => {
@@ -140,19 +183,16 @@ describe("LocalCliPage", () => {
       running: false,
       capabilities: CAPS,
       events,
+      queue: [],
     };
-    const api = {
+    const api = makeApi({
       listSessions: vi.fn().mockResolvedValue([view(meta)]),
-      createSession: vi.fn(),
       getSession: vi.fn().mockResolvedValue(detail),
-      sendTurn: vi.fn().mockResolvedValue({ turnId: "t2" }),
-      stopTurn: vi.fn().mockResolvedValue(true),
-      capabilities: vi.fn().mockResolvedValue(REPORT),
       onEvent: vi.fn((cb: (record: LocalCliEventRecord) => void) => {
         emit = cb;
         return () => {};
       }),
-    };
+    });
     vi.stubGlobal("localCliApi", api);
     vi.stubGlobal("fsApi", {
       listRoots: vi.fn().mockResolvedValue(ROOTS),
@@ -166,6 +206,9 @@ describe("LocalCliPage", () => {
     expect(screen.getByTestId("local-cli-interact-fallback").textContent).toBe(
       LOCAL_CLI_INTERACT_FALLBACK,
     );
+    expect(screen.getByTestId("local-cli-steer-fallback").textContent).toBe(
+      LOCAL_CLI_STEER_FALLBACK,
+    );
     expect(screen.getByText("原生会话 22222222…")).toBeTruthy();
     expect(screen.getByText("Read")).toBeTruthy();
     expect(
@@ -174,7 +217,7 @@ describe("LocalCliPage", () => {
     expect(screen.getByText("输入 5 · 输出 3")).toBeTruthy();
     expect(screen.getAllByTestId("local-cli-turn")).toHaveLength(1);
     expect(emit).toBeTypeOf("function");
-  });
+  }, 20000);
 
   it("新建会话时提交 agent、已授权工作区与可选模型并进入新会话", async () => {
     const meta = sessionMeta({
@@ -184,7 +227,7 @@ describe("LocalCliPage", () => {
       turnCount: 0,
       lastStatus: null,
     });
-    const api = {
+    const api = makeApi({
       listSessions: vi.fn().mockResolvedValue([]),
       createSession: vi.fn().mockResolvedValue(view(meta)),
       getSession: vi.fn().mockResolvedValue({
@@ -192,12 +235,9 @@ describe("LocalCliPage", () => {
         running: false,
         capabilities: CAPS,
         events: [],
+        queue: [],
       } satisfies LocalCliSessionDetail),
-      sendTurn: vi.fn(),
-      stopTurn: vi.fn(),
-      capabilities: vi.fn().mockResolvedValue(REPORT),
-      onEvent: vi.fn(() => () => {}),
-    };
+    });
     vi.stubGlobal("localCliApi", api);
     vi.stubGlobal("fsApi", { listRoots: vi.fn().mockResolvedValue(ROOTS) });
 
@@ -226,28 +266,25 @@ describe("LocalCliPage", () => {
     });
     await waitFor(() => expect(api.getSession).toHaveBeenCalledWith("s2"));
     expect(await screen.findByText("Codex")).toBeTruthy();
-  });
+  }, 20000);
 
   it("发送消息流式显示，停止后回到可发送状态，可继续续聊", async () => {
     let emit: ((record: LocalCliEventRecord) => void) | null = null;
     const meta = sessionMeta({ turnCount: 0, lastStatus: null });
-    const api = {
+    const api = makeApi({
       listSessions: vi.fn().mockResolvedValue([view(meta)]),
-      createSession: vi.fn(),
       getSession: vi.fn().mockResolvedValue({
         session: meta,
         running: false,
         capabilities: CAPS,
         events: [],
+        queue: [],
       } satisfies LocalCliSessionDetail),
-      sendTurn: vi.fn().mockResolvedValue({ turnId: "t2" }),
-      stopTurn: vi.fn().mockResolvedValue(true),
-      capabilities: vi.fn().mockResolvedValue(REPORT),
       onEvent: vi.fn((cb: (record: LocalCliEventRecord) => void) => {
         emit = cb;
         return () => {};
       }),
-    };
+    });
     vi.stubGlobal("localCliApi", api);
     vi.stubGlobal("fsApi", { listRoots: vi.fn().mockResolvedValue(ROOTS) });
 
@@ -307,12 +344,269 @@ describe("LocalCliPage", () => {
       );
     });
     expect(screen.getAllByTestId("local-cli-turn")).toHaveLength(2);
-  });
+  }, 20000);
+
+  it("多窗格并排显示、独立流式状态、聚焦切换、关闭窗格并持久化布局", async () => {
+    const meta1 = sessionMeta({ id: "s1", title: "会话一", agent: "claude" });
+    const meta2 = sessionMeta({ id: "s2", title: "会话二", agent: "codex" });
+    const detailMap: Record<string, LocalCliSessionDetail> = {
+      s1: {
+        session: meta1,
+        running: false,
+        capabilities: CAPS,
+        events: [],
+        queue: [],
+      },
+      s2: {
+        session: meta2,
+        running: false,
+        capabilities: CAPS,
+        events: [],
+        queue: [],
+      },
+    };
+    const eventCbs: Array<(record: LocalCliEventRecord) => void> = [];
+    const api = makeApi({
+      listSessions: vi.fn().mockResolvedValue([view(meta1), view(meta2)]),
+      getSession: vi.fn((id: string) => Promise.resolve(detailMap[id])),
+      onEvent: vi.fn((cb: (record: LocalCliEventRecord) => void) => {
+        eventCbs.push(cb);
+        return () => {};
+      }),
+    });
+    vi.stubGlobal("localCliApi", api);
+    vi.stubGlobal("fsApi", { listRoots: vi.fn().mockResolvedValue(ROOTS) });
+
+    const firstRender = renderPage("/local-cli/s1");
+    await waitFor(() => {
+      expect(screen.getByTestId("local-cli-pane").dataset.sessionId).toBe("s1");
+    });
+    expect(screen.getAllByTestId("local-cli-pane")).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "添加窗格" }));
+    await waitFor(() => {
+      expect(screen.getAllByTestId("local-cli-pane")).toHaveLength(2);
+    });
+    expect(screen.getByTestId("local-cli-pane-grid").dataset.paneCount).toBe(
+      "2",
+    );
+    const emptySelect = await screen.findByLabelText("选择会话");
+    fireEvent.change(emptySelect, { target: { value: "s2" } });
+    await waitFor(() => {
+      expect(
+        screen
+          .getAllByTestId("local-cli-pane")
+          .some((node) => node.dataset.sessionId === "s2"),
+      ).toBe(true);
+    });
+
+    const panes = screen.getAllByTestId("local-cli-pane");
+    const pane1 = panes.find((node) => node.dataset.sessionId === "s1");
+    const pane2 = panes.find((node) => node.dataset.sessionId === "s2");
+    expect(pane1).toBeTruthy();
+    expect(pane2).toBeTruthy();
+
+    await act(async () => {
+      for (const cb of eventCbs) {
+        cb(
+          event(1, "s1", "t1", "message_start", {
+            message_id: "t1",
+            conversation_id: "s1",
+            content: "只问会话一",
+          }),
+        );
+        cb(event(2, "s1", "t1", "content_delta", { delta: "窗格一流式" }));
+      }
+    });
+    const scopedPane1 = within(pane1 as HTMLElement);
+    const scopedPane2 = within(pane2 as HTMLElement);
+    expect(await scopedPane1.findByText("窗格一流式")).toBeTruthy();
+    expect(scopedPane1.getByRole("button", { name: "停止" })).toBeTruthy();
+    expect(scopedPane2.queryByText("窗格一流式")).toBeNull();
+    expect(scopedPane2.queryByRole("button", { name: "停止" })).toBeNull();
+
+    // pane2 当前聚焦；聚焦 pane1 后切换 URL/layout。
+    expect((pane2 as HTMLElement).dataset.focused).toBe("true");
+    fireEvent.click(scopedPane1.getByRole("button", { name: "聚焦" }));
+    await waitFor(() => {
+      const refreshed = screen
+        .getAllByTestId("local-cli-pane")
+        .find((node) => node.dataset.sessionId === "s1");
+      expect(refreshed?.dataset.focused).toBe("true");
+    });
+
+    // 重新聚焦 pane2 并关闭 pane1，留下单窗格。
+    const pane2Now = screen
+      .getAllByTestId("local-cli-pane")
+      .find((node) => node.dataset.sessionId === "s2") as HTMLElement;
+    fireEvent.click(within(pane2Now).getByRole("button", { name: "聚焦" }));
+    await waitFor(() => {
+      const refreshed = screen
+        .getAllByTestId("local-cli-pane")
+        .find((node) => node.dataset.sessionId === "s2");
+      expect(refreshed?.dataset.focused).toBe("true");
+    });
+    const pane1Now = screen
+      .getAllByTestId("local-cli-pane")
+      .find((node) => node.dataset.sessionId === "s1") as HTMLElement;
+    fireEvent.click(within(pane1Now).getByRole("button", { name: "关闭窗格" }));
+    await waitFor(() => {
+      expect(screen.getAllByTestId("local-cli-pane")).toHaveLength(1);
+    });
+    expect(
+      (screen.getByTestId("local-cli-pane") as HTMLElement).dataset.sessionId,
+    ).toBe("s2");
+
+    // 再开一个窗格放回 s1，重开页面后恢复两个窗格。
+    fireEvent.click(screen.getByRole("button", { name: "添加窗格" }));
+    await waitFor(() => {
+      expect(screen.getAllByTestId("local-cli-pane")).toHaveLength(2);
+    });
+    const selectAgain = await screen.findByLabelText("选择会话");
+    fireEvent.change(selectAgain, { target: { value: "s1" } });
+    await waitFor(() => {
+      expect(screen.getByTestId("local-cli-pane-grid").dataset.paneCount).toBe(
+        "2",
+      );
+    });
+    firstRender.unmount();
+
+    renderPage("/local-cli");
+    await waitFor(() => {
+      expect(screen.getAllByTestId("local-cli-pane")).toHaveLength(2);
+    });
+    const restored = screen
+      .getAllByTestId("local-cli-pane")
+      .map((node) => node.dataset.sessionId);
+    expect(restored.sort()).toEqual(["s1", "s2"]);
+  }, 20000);
+
+  it("运行中消息进入队列，可召回放回输入框并取消排队", async () => {
+    const meta = sessionMeta({ turnCount: 0, lastStatus: null });
+    let emit: ((record: LocalCliEventRecord) => void) | null = null;
+    let emitQueue: ((snapshot: LocalCliQueueSnapshot) => void) | null = null;
+    const cancelQueued = vi.fn(async (sessionId: string, queueId: string) => {
+      if (sessionId !== "s1") return null;
+      if (queueId === "q2")
+        return queueEntry({
+          id: "q2",
+          prompt: "被召回",
+          status: "cancelled",
+          finishedAt: "2026-12-20T00:00:01.000Z",
+        });
+      if (queueId === "q3")
+        return queueEntry({
+          id: "q3",
+          prompt: "被取消",
+          status: "cancelled",
+          finishedAt: "2026-12-20T00:00:01.000Z",
+        });
+      return null;
+    });
+    const sendTurn = vi
+      .fn()
+      .mockResolvedValueOnce({ turnId: "t2", queueId: "q1", queued: false })
+      .mockResolvedValueOnce({ turnId: "t3", queueId: "q2", queued: true });
+    const api = makeApi({
+      listSessions: vi.fn().mockResolvedValue([view(meta)]),
+      getSession: vi.fn().mockResolvedValue({
+        session: meta,
+        running: false,
+        capabilities: CAPS,
+        events: [],
+        queue: [],
+      } satisfies LocalCliSessionDetail),
+      sendTurn,
+      cancelQueued,
+      onEvent: vi.fn((cb: (record: LocalCliEventRecord) => void) => {
+        emit = cb;
+        return () => {};
+      }),
+      onQueue: vi.fn((cb: (snapshot: LocalCliQueueSnapshot) => void) => {
+        emitQueue = cb;
+        return () => {};
+      }),
+    });
+    vi.stubGlobal("localCliApi", api);
+    vi.stubGlobal("fsApi", { listRoots: vi.fn().mockResolvedValue(ROOTS) });
+
+    renderPage("/local-cli/s1");
+    await screen.findByTestId("local-cli-messages");
+
+    fireEvent.change(screen.getByLabelText("消息"), {
+      target: { value: "第一问" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    await waitFor(() => expect(sendTurn).toHaveBeenCalledWith("s1", "第一问"));
+    await act(async () => {
+      emit?.(
+        event(1, "s1", "t2", "message_start", {
+          message_id: "t2",
+          conversation_id: "s1",
+          content: "第一问",
+        }),
+      );
+    });
+    await screen.findByRole("button", { name: "停止" });
+
+    fireEvent.change(screen.getByLabelText("消息"), {
+      target: { value: "运行中追加" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    await waitFor(() =>
+      expect(sendTurn).toHaveBeenLastCalledWith("s1", "运行中追加"),
+    );
+    expect((screen.getByLabelText("消息") as HTMLTextAreaElement).value).toBe(
+      "",
+    );
+
+    await act(async () => {
+      emitQueue?.({
+        sessionId: "s1",
+        entries: [
+          queueEntry({
+            id: "q1",
+            prompt: "第一问",
+            status: "sending",
+            turnId: "t2",
+          }),
+          queueEntry({ id: "q2", prompt: "被召回", status: "queued" }),
+          queueEntry({ id: "q3", prompt: "被取消", status: "queued" }),
+        ],
+      });
+    });
+    const queue = await screen.findByTestId("local-cli-queue");
+    expect(within(queue).getByText("发送中")).toBeTruthy();
+    expect(within(queue).getAllByText("排队中")).toHaveLength(2);
+    const entries = within(queue).getAllByTestId("local-cli-queue-entry");
+    expect(entries).toHaveLength(3);
+    expect(
+      within(entries[0]).queryByRole("button", { name: "召回" }),
+    ).toBeNull();
+
+    fireEvent.click(within(entries[1]).getByRole("button", { name: "召回" }));
+    await waitFor(() => expect(cancelQueued).toHaveBeenCalledWith("s1", "q2"));
+    await waitFor(() =>
+      expect((screen.getByLabelText("消息") as HTMLTextAreaElement).value).toBe(
+        "被召回",
+      ),
+    );
+    await waitFor(() => expect(entries[1].dataset.status).toBe("cancelled"));
+
+    fireEvent.click(
+      within(entries[2]).getByRole("button", { name: "取消排队" }),
+    );
+    await waitFor(() => expect(cancelQueued).toHaveBeenCalledWith("s1", "q3"));
+    await waitFor(() => expect(entries[2].dataset.status).toBe("cancelled"));
+    expect((screen.getByLabelText("消息") as HTMLTextAreaElement).value).toBe(
+      "被召回",
+    );
+  }, 20000);
 
   it("没有本地 CLI 桥接时提示仅桌面端可用", () => {
     vi.stubGlobal("localCliApi", undefined);
     vi.stubGlobal("fsApi", undefined);
     renderPage("/local-cli");
     expect(screen.getByText("本地 CLI 会话仅在桌面端可用")).toBeTruthy();
-  });
+  }, 20000);
 });

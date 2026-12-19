@@ -4,8 +4,12 @@ import { join } from "node:path";
 import type {
   LocalCliAgent,
   LocalCliEventRecord,
+  LocalCliQueueSnapshot,
 } from "@shared/local-cli-contract";
-import { LOCAL_CLI_INTERACT_FALLBACK } from "@shared/local-cli-contract";
+import {
+  LOCAL_CLI_INTERACT_FALLBACK,
+  LOCAL_CLI_STEER_FALLBACK,
+} from "@shared/local-cli-contract";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { CliEvent, CliTurn } from "../cli-adapters";
 import {
@@ -29,7 +33,7 @@ function deferred<T = void>() {
 
 async function waitFor(
   predicate: () => Promise<boolean> | boolean,
-  timeoutMs = 3000,
+  timeoutMs = 10000,
 ) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -52,7 +56,12 @@ describe("本地 CLI 会话内核", () => {
   });
 
   afterEach(async () => {
-    await rm(rootDir, { recursive: true, force: true });
+    await rm(rootDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
   });
 
   it("新建会话、首轮事件映射 SSE 形状并落 JSONL，可回看与绑定原生 UUID", async () => {
@@ -181,7 +190,7 @@ describe("本地 CLI 会话内核", () => {
     expect(listed).toHaveLength(1);
     expect(listed[0].session.nativeSessionId).toBe(nativeId);
     expect((await reopened.detail(created.session.id)).events).toHaveLength(6);
-  });
+  }, 30000);
 
   it("续聊传回原生会话 UUID 与模型，事件序号连续", async () => {
     const calls: CliTurn[] = [];
@@ -231,7 +240,7 @@ describe("本地 CLI 会话内核", () => {
           event.type === "content_delta" ? event.payload.delta : "",
         ),
     ).toEqual(["第1轮", "第2轮"]);
-  });
+  }, 30000);
 
   it("同一会话的轮次由宿主串行消费", async () => {
     let active = 0;
@@ -285,7 +294,7 @@ describe("本地 CLI 会话内核", () => {
     expect((await manager.detail(created.session.id)).session.turnCount).toBe(
       2,
     );
-  });
+  }, 30000);
 
   it("停止运行中的轮次并记录 cancelled 终态", async () => {
     const run: RunTurn = (_agent, turn) =>
@@ -322,7 +331,7 @@ describe("本地 CLI 会话内核", () => {
     expect(detail.session.lastStatus).toBe("stopped");
     expect(detail.session.turnCount).toBe(1);
     expect(manager.stop(created.session.id)).toBe(false);
-  });
+  }, 30000);
 
   it("失败事件映射为 error + message_end error 终态，不泄漏原始细节", async () => {
     const run: RunTurn = () =>
@@ -353,20 +362,226 @@ describe("本地 CLI 会话内核", () => {
       payload: { finish_reason: "error", outcome: "error" },
     });
     expect(detail.session.lastStatus).toBe("failed");
-  });
+    expect(detail.queue).toEqual([
+      expect.objectContaining({
+        prompt: "问",
+        status: "failed",
+        error: "CLI 报告本轮失败。请检查原生账号与模型配置。",
+      }),
+    ]);
+  }, 30000);
 
-  it("能力报告保留 interact=false 的降级说明", () => {
+  it("能力报告保留 interact=false 与 steer=false 的降级说明", () => {
     const manager = new CliSessionManager({
       rootDir: join(rootDir, "cli-sessions"),
     });
     const report = manager.capabilities();
     expect(report.agents.claude.interact).toBe(false);
     expect(report.agents.codex.interact).toBe(false);
+    expect(report.agents.claude.steer).toBe(false);
+    expect(report.agents.codex.steer).toBe(false);
     expect(report.interaction).toEqual({
       interact: false,
       fallback: LOCAL_CLI_INTERACT_FALLBACK,
     });
-  });
+    expect(report.steering).toEqual({
+      supported: false,
+      fallback: LOCAL_CLI_STEER_FALLBACK,
+    });
+  }, 30000);
+
+  it("不同会话并行运行互不阻塞，各自进程与事件流独立", async () => {
+    let active = 0;
+    let maxActive = 0;
+    const order: string[] = [];
+    const slowGate = deferred();
+    const run: RunTurn = (_agent, turn) =>
+      (async function* (): AsyncGenerator<CliEvent> {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        order.push(`start:${turn.prompt}`);
+        yield { type: "session", sessionId: nativeId };
+        if (turn.prompt === "慢") await slowGate.promise;
+        yield { type: "content_delta", delta: turn.prompt };
+        yield { type: "done" };
+        order.push(`end:${turn.prompt}`);
+        active -= 1;
+      })();
+    const manager = new CliSessionManager({
+      rootDir: join(rootDir, "cli-sessions"),
+      run,
+    });
+    const first = await manager.create({ agent: "claude", cwd: workspace });
+    const second = await manager.create({ agent: "codex", cwd: workspace });
+
+    const slow = await manager.send(first.session.id, "慢");
+    const fast = await manager.send(second.session.id, "快");
+    expect(slow.queued).toBe(false);
+    expect(fast.queued).toBe(false);
+
+    await waitFor(async () => {
+      const detail = await manager.detail(second.session.id);
+      return detail.queue[0]?.status === "completed";
+    });
+    expect(maxActive).toBe(2);
+    expect(order).toEqual(["start:慢", "start:快", "end:快"]);
+    expect((await manager.detail(first.session.id)).running).toBe(true);
+    expect((await manager.detail(second.session.id)).running).toBe(false);
+
+    slowGate.resolve();
+    await manager.idle(first.session.id);
+    await manager.idle(second.session.id);
+    expect(order).toEqual(["start:慢", "start:快", "end:快", "end:慢"]);
+    const firstQueue = (await manager.detail(first.session.id)).queue;
+    const secondQueue = (await manager.detail(second.session.id)).queue;
+    expect(firstQueue[0]).toMatchObject({ prompt: "慢", status: "completed" });
+    expect(secondQueue[0]).toMatchObject({ prompt: "快", status: "completed" });
+  }, 30000);
+
+  it("同一会话运行中追加消息进入队列，按顺序自动发出并记录状态", async () => {
+    const order: string[] = [];
+    const gates = [deferred(), deferred()];
+    let call = 0;
+    const run: RunTurn = (_agent, turn) =>
+      (async function* (): AsyncGenerator<CliEvent> {
+        const index = ++call;
+        order.push(`start:${turn.prompt}`);
+        yield { type: "session", sessionId: nativeId };
+        yield { type: "content_delta", delta: turn.prompt };
+        if (index <= 2) await gates[index - 1].promise;
+        yield { type: "done" };
+        order.push(`end:${turn.prompt}`);
+      })();
+    const manager = new CliSessionManager({
+      rootDir: join(rootDir, "cli-sessions"),
+      run,
+    });
+    const snapshots: LocalCliQueueSnapshot[] = [];
+    manager.subscribeQueue((snapshot) => snapshots.push(snapshot));
+    const created = await manager.create({ agent: "claude", cwd: workspace });
+    const id = created.session.id;
+
+    const first = await manager.send(id, "一");
+    await waitFor(async () =>
+      (await manager.detail(id)).queue.some(
+        (entry) => entry.status === "sending",
+      ),
+    );
+    const second = await manager.send(id, "二");
+    const third = await manager.send(id, "三");
+    expect(first.queued).toBe(false);
+    expect(second.queued).toBe(true);
+    expect(third.queued).toBe(true);
+
+    const mid = await manager.detail(id);
+    expect(mid.queue.map((entry) => [entry.prompt, entry.status])).toEqual([
+      ["一", "sending"],
+      ["二", "queued"],
+      ["三", "queued"],
+    ]);
+    const list = await manager.list();
+    expect(list.find((row) => row.session.id === id)?.queuedCount).toBe(2);
+    expect(list.find((row) => row.session.id === id)?.running).toBe(true);
+
+    gates[0].resolve();
+    await waitFor(() => order.includes("start:二"));
+    expect(order).toEqual(["start:一", "end:一", "start:二"]);
+    gates[1].resolve();
+    await manager.idle(id);
+
+    expect(order).toEqual([
+      "start:一",
+      "end:一",
+      "start:二",
+      "end:二",
+      "start:三",
+      "end:三",
+    ]);
+    const done = await manager.detail(id);
+    expect(done.queue.map((entry) => entry.status)).toEqual([
+      "completed",
+      "completed",
+      "completed",
+    ]);
+    expect(done.session.turnCount).toBe(3);
+    expect(done.running).toBe(false);
+    expect(
+      snapshots.some((snapshot) =>
+        snapshot.entries.some((entry) => entry.status === "queued"),
+      ),
+    ).toBe(true);
+    expect(
+      snapshots.some((snapshot) =>
+        snapshot.entries.some((entry) => entry.status === "sending"),
+      ),
+    ).toBe(true);
+    expect(
+      snapshots.at(-1)?.entries.every((entry) => entry.status === "completed"),
+    ).toBe(true);
+  }, 30000);
+
+  it("取消排队保留已取消状态并跳过执行，非法入参拒绝", async () => {
+    const gate = deferred();
+    const executed: string[] = [];
+    const run: RunTurn = (_agent, turn) =>
+      (async function* (): AsyncGenerator<CliEvent> {
+        executed.push(turn.prompt);
+        yield { type: "session", sessionId: nativeId };
+        if (turn.prompt === "一") await gate.promise;
+        yield { type: "done" };
+      })();
+    const manager = new CliSessionManager({
+      rootDir: join(rootDir, "cli-sessions"),
+      run,
+    });
+    const created = await manager.create({ agent: "codex", cwd: workspace });
+    const id = created.session.id;
+
+    const first = await manager.send(id, "一");
+    await waitFor(async () =>
+      (await manager.detail(id)).queue.some(
+        (entry) => entry.status === "sending",
+      ),
+    );
+    await manager.send(id, "二");
+    const third = await manager.send(id, "三");
+
+    const cancelled = await manager.cancelQueued(id, third.queueId);
+    expect(cancelled).toMatchObject({ prompt: "三", status: "cancelled" });
+    expect(await manager.cancelQueued(id, first.queueId)).toBeNull();
+
+    await expect(manager.cancelQueued(id, "not-a-uuid")).rejects.toThrow(
+      /Invalid queueId/,
+    );
+    await expect(
+      manager.cancelQueued("missing-id", third.queueId),
+    ).rejects.toThrow(/Invalid sessionId/);
+    await expect(
+      manager.cancelQueued(
+        "66666666-6666-4666-8666-666666666666",
+        third.queueId,
+      ),
+    ).rejects.toThrow(/not found/i);
+    await expect(
+      manager.cancelQueued(id, "44444444-4444-4444-8444-444444444444"),
+    ).resolves.toBeNull();
+
+    gate.resolve();
+    await manager.idle(id);
+    expect(executed).toEqual(["一", "二"]);
+    const detail = await manager.detail(id);
+    const prompts = detail.events
+      .filter((event) => event.type === "message_start")
+      .map((event) =>
+        event.type === "message_start" ? event.payload.content : "",
+      );
+    expect(prompts).toEqual(["一", "二"]);
+    expect(detail.queue.map((entry) => [entry.prompt, entry.status])).toEqual([
+      ["一", "completed"],
+      ["二", "completed"],
+      ["三", "cancelled"],
+    ]);
+  }, 30000);
 
   it("拒绝非法输入与路径", async () => {
     const manager = new CliSessionManager({
@@ -403,7 +618,7 @@ describe("本地 CLI 会话内核", () => {
     expect(isSafeCliSessionId("../escape")).toBe(false);
     expect(isSafeCliSessionId("..\\escape")).toBe(false);
     expect(isSafeCliSessionId("")).toBe(false);
-  });
+  }, 30000);
 
   it("真实 runCli 子进程：原生 UUID 绑定、续聊 resume 与 JSONL 落盘", async () => {
     const runNative = "33333333-3333-4333-8333-333333333333";

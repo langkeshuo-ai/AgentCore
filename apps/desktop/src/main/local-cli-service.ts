@@ -12,6 +12,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type {
   LocalCliCreateSessionInput,
   LocalCliEventRecord,
+  LocalCliQueueSnapshot,
 } from "@shared/local-cli-contract";
 import { LOCAL_CLI_CHANNELS } from "@shared/local-cli-contract";
 import { BrowserWindow, app, ipcMain } from "electron";
@@ -62,17 +63,26 @@ export async function validateAuthorizedWorkspace(cwd: unknown): Promise<void> {
 
 let manager: CliSessionManager | null = null;
 let unsubscribeSink: (() => void) | null = null;
+let unsubscribeQueue: (() => void) | null = null;
 let registered = false;
 
-function broadcast(record: LocalCliEventRecord): void {
+function broadcastToWindows(channel: string, payload: unknown): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (win.isDestroyed()) continue;
     try {
-      win.webContents.send(LOCAL_CLI_CHANNELS.event, record);
+      win.webContents.send(channel, payload);
     } catch (err) {
       console.error("[local-cli] broadcast failed", err);
     }
   }
+}
+
+function broadcast(record: LocalCliEventRecord): void {
+  broadcastToWindows(LOCAL_CLI_CHANNELS.event, record);
+}
+
+function broadcastQueue(snapshot: LocalCliQueueSnapshot): void {
+  broadcastToWindows(LOCAL_CLI_CHANNELS.queue, snapshot);
 }
 
 function requireObject(value: unknown): Record<string, unknown> {
@@ -99,6 +109,7 @@ export function registerLocalCliIpc(): void {
     validateWorkspace: validateAuthorizedWorkspace,
   });
   unsubscribeSink = manager.sink.subscribe(broadcast);
+  unsubscribeQueue = manager.subscribeQueue(broadcastQueue);
   const current = manager;
 
   ipcMain.handle(LOCAL_CLI_CHANNELS.listSessions, () => current.list());
@@ -136,6 +147,14 @@ export function registerLocalCliIpc(): void {
     return current.stop(requireString(args.sessionId, "sessionId"));
   });
 
+  ipcMain.handle(LOCAL_CLI_CHANNELS.cancelQueued, (_e, raw: unknown) => {
+    const args = requireObject(raw);
+    return current.cancelQueued(
+      requireString(args.sessionId, "sessionId"),
+      requireString(args.queueId, "queueId"),
+    );
+  });
+
   ipcMain.handle(LOCAL_CLI_CHANNELS.capabilities, () => current.capabilities());
 }
 
@@ -144,4 +163,6 @@ export function shutdownLocalCliSessions(): void {
   manager?.shutdown();
   unsubscribeSink?.();
   unsubscribeSink = null;
+  unsubscribeQueue?.();
+  unsubscribeQueue = null;
 }

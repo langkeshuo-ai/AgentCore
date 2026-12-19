@@ -27,6 +27,7 @@ import {
   LOCAL_CLI_CHANNELS,
   type LocalCliApi,
   type LocalCliEventRecord,
+  type LocalCliQueueSnapshot,
 } from "@shared/local-cli-contract";
 import {
   LOCAL_STORE_CHANNELS,
@@ -379,11 +380,22 @@ const localCliApi: LocalCliApi = {
     ipcRenderer.invoke(LOCAL_CLI_CHANNELS.sendTurn, { sessionId, prompt }),
   stopTurn: (sessionId) =>
     ipcRenderer.invoke(LOCAL_CLI_CHANNELS.stopTurn, { sessionId }),
+  cancelQueued: (sessionId, queueId) =>
+    ipcRenderer.invoke(LOCAL_CLI_CHANNELS.cancelQueued, {
+      sessionId,
+      queueId,
+    }),
   capabilities: () => ipcRenderer.invoke(LOCAL_CLI_CHANNELS.capabilities),
   onEvent: (cb) => {
     const listener = (_e: unknown, payload: LocalCliEventRecord) => cb(payload);
     ipcRenderer.on(LOCAL_CLI_CHANNELS.event, listener);
     return () => ipcRenderer.removeListener(LOCAL_CLI_CHANNELS.event, listener);
+  },
+  onQueue: (cb) => {
+    const listener = (_e: unknown, payload: LocalCliQueueSnapshot) =>
+      cb(payload);
+    ipcRenderer.on(LOCAL_CLI_CHANNELS.queue, listener);
+    return () => ipcRenderer.removeListener(LOCAL_CLI_CHANNELS.queue, listener);
   },
 };
 

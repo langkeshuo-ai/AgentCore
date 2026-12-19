@@ -2,6 +2,7 @@ import type { LocalCliEventRecord } from "@shared/local-cli-contract";
 import { describe, expect, it } from "vitest";
 import {
   foldLocalCliEvents,
+  localCliQueueStatusLabel,
   localCliStatusLabel,
   localCliWorkspaceName,
 } from "../localCliView";
@@ -131,5 +132,13 @@ describe("foldLocalCliEvents", () => {
     expect(localCliStatusLabel("completed")).toBe("已完成");
     expect(localCliWorkspaceName("C:\\work\\demo")).toBe("demo");
     expect(localCliWorkspaceName("/tmp/demo")).toBe("demo");
+  });
+
+  it("队列状态文案", () => {
+    expect(localCliQueueStatusLabel("queued")).toBe("排队中");
+    expect(localCliQueueStatusLabel("sending")).toBe("发送中");
+    expect(localCliQueueStatusLabel("completed")).toBe("完成");
+    expect(localCliQueueStatusLabel("failed")).toBe("失败");
+    expect(localCliQueueStatusLabel("cancelled")).toBe("已取消");
   });
 });

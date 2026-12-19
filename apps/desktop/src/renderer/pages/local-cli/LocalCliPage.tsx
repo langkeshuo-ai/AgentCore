@@ -1,56 +1,36 @@
+import { Badge, Button, EmptyHint, Input, Select } from "@/components/ui";
 import {
-  Badge,
-  Button,
-  EmptyHint,
-  Input,
-  Select,
-  Textarea,
-} from "@/components/ui";
-import {
-  foldLocalCliEvents,
-  localCliStatusLabel,
-  localCliWorkspaceName,
-} from "@/lib/localCliView";
+  LOCAL_CLI_MAX_PANES,
+  type LocalCliPaneLayout,
+  addPane,
+  assignPaneSession,
+  focusPane,
+  loadPaneLayout,
+  openSessionInFocusedPane,
+  paneGridColumns,
+  paneGridRows,
+  removePane,
+  savePaneLayout,
+  syncRouteSession,
+} from "@/lib/localCliPanes";
+import { localCliWorkspaceName } from "@/lib/localCliView";
 import { cn } from "@/lib/utils";
 import type { FsRoot } from "@shared/ipc-contract";
 import {
   LOCAL_CLI_AGENTS,
   LOCAL_CLI_AGENT_LABELS,
-  LOCAL_CLI_INTERACT_FALLBACK,
   type LocalCliAgent,
   type LocalCliCapabilityReport,
-  type LocalCliEventRecord,
-  type LocalCliSessionDetail,
   type LocalCliSessionView,
 } from "@shared/local-cli-contract";
-import { Plus, Send, Square, Terminal, Wrench } from "lucide-react";
-import {
-  type FormEvent,
-  type KeyboardEvent,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { LayoutGrid, Plus, Terminal } from "lucide-react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { LocalCliPane } from "./LocalCliPane";
 
 function errorMessage(err: unknown): string {
   if (err instanceof Error && err.message) return err.message;
   return "本地 CLI 操作失败";
-}
-
-function mergeEvents(
-  existing: readonly LocalCliEventRecord[],
-  incoming: readonly LocalCliEventRecord[],
-  sessionId: string,
-): LocalCliEventRecord[] {
-  const map = new Map<number, LocalCliEventRecord>();
-  for (const event of incoming) map.set(event.seq, event);
-  for (const event of existing) {
-    if (event.session_id === sessionId) map.set(event.seq, event);
-  }
-  return [...map.values()].sort((a, b) => a.seq - b.seq);
 }
 
 export function LocalCliPage() {
@@ -62,10 +42,10 @@ export function LocalCliPage() {
   const [sessions, setSessions] = useState<LocalCliSessionView[]>([]);
   const [capabilityReport, setCapabilityReport] =
     useState<LocalCliCapabilityReport | null>(null);
-  const [detail, setDetail] = useState<LocalCliSessionDetail | null>(null);
-  const [events, setEvents] = useState<LocalCliEventRecord[]>([]);
-  const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [layout, setLayout] = useState<LocalCliPaneLayout>(() =>
+    loadPaneLayout(),
+  );
 
   const [roots, setRoots] = useState<FsRoot[]>([]);
   const [showCreate, setShowCreate] = useState(false);
@@ -74,25 +54,11 @@ export function LocalCliPage() {
   const [model, setModel] = useState("");
   const [creating, setCreating] = useState(false);
 
-  const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState(false);
-  const [stopping, setStopping] = useState(false);
-
-  const currentSessionIdRef = useRef<string | undefined>(sessionId);
-  currentSessionIdRef.current = sessionId;
-
   const refreshSessions = useCallback(async () => {
     if (!api) return;
     try {
       const list = await api.listSessions();
       setSessions(list);
-      setDetail((prev) => {
-        if (!prev) return prev;
-        const match = list.find((row) => row.session.id === prev.session.id);
-        return match
-          ? { ...prev, session: match.session, running: match.running }
-          : prev;
-      });
     } catch (err) {
       setError(errorMessage(err));
     }
@@ -119,21 +85,6 @@ export function LocalCliPage() {
       .capabilities()
       .then(setCapabilityReport)
       .catch((err) => setError(errorMessage(err)));
-    const off = api.onEvent((record) => {
-      if (record.session_id === currentSessionIdRef.current) {
-        setEvents((prev) =>
-          prev.some((event) => event.seq === record.seq)
-            ? prev
-            : [...prev, record],
-        );
-        if (record.type === "message_start") setRunning(true);
-        if (record.type === "message_end") setRunning(false);
-      }
-      if (record.type === "message_end" || record.type === "message_start") {
-        void refreshSessions();
-      }
-    });
-    return off;
   }, [api, loadRoots, refreshSessions]);
 
   useEffect(() => {
@@ -141,46 +92,16 @@ export function LocalCliPage() {
   }, [cwd, roots]);
 
   useEffect(() => {
-    if (!api) return;
-    if (!sessionId) {
-      setDetail(null);
-      setEvents([]);
-      setRunning(false);
-      return;
-    }
-    let cancelled = false;
-    setError(null);
-    void api
-      .getSession(sessionId)
-      .then((loaded) => {
-        if (cancelled) return;
-        setDetail(loaded);
-        setEvents((prev) => mergeEvents(prev, loaded.events, sessionId));
-        setRunning(loaded.running);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setDetail(null);
-        setEvents([]);
-        setRunning(false);
-        setError(errorMessage(err));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [api, sessionId]);
+    savePaneLayout(layout);
+  }, [layout]);
 
-  const turns = useMemo(() => foldLocalCliEvents(events), [events]);
-  const currentSession = detail?.session ?? null;
-  const agentCapabilities = currentSession
-    ? (capabilityReport?.agents[currentSession.agent] ??
-      detail?.capabilities ??
-      null)
-    : null;
-  const interactFallback =
-    agentCapabilities && !agentCapabilities.interact
-      ? (capabilityReport?.interaction.fallback ?? LOCAL_CLI_INTERACT_FALLBACK)
-      : null;
+  useEffect(() => {
+    if (!sessionId) return;
+    setLayout((prev) => {
+      const next = syncRouteSession(prev, sessionId);
+      return next === prev ? prev : next;
+    });
+  }, [sessionId]);
 
   async function handlePickFolder() {
     if (!fsApi?.addRoot) return;
@@ -229,46 +150,39 @@ export function LocalCliPage() {
     }
   }
 
-  async function handleSend() {
-    if (!api || !sessionId || !draft.trim() || running || sending) return;
-    setSending(true);
-    setError(null);
-    try {
-      await api.sendTurn(sessionId, draft);
-      setDraft("");
-      setRunning(true);
-      void refreshSessions();
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setSending(false);
-    }
-  }
+  const openSession = (id: string) => {
+    setLayout((prev) => openSessionInFocusedPane(prev, id));
+    navigate(`/local-cli/${id}`);
+  };
 
-  async function handleStop() {
-    if (!api || !sessionId || stopping) return;
-    setStopping(true);
-    setError(null);
-    try {
-      const stopped = await api.stopTurn(sessionId);
-      if (!stopped) setRunning(false);
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setStopping(false);
-    }
-  }
+  const focusPaneById = (paneId: string) => {
+    const next = focusPane(layout, paneId);
+    setLayout(next);
+    const pane = next.panes.find((row) => row.id === paneId);
+    navigate(pane?.sessionId ? `/local-cli/${pane.sessionId}` : "/local-cli");
+  };
 
-  function onDraftKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (
-      event.key === "Enter" &&
-      !event.shiftKey &&
-      !event.nativeEvent.isComposing
-    ) {
-      event.preventDefault();
-      void handleSend();
-    }
-  }
+  const closePaneById = (paneId: string) => {
+    const next = removePane(layout, paneId);
+    if (next === layout) return;
+    setLayout(next);
+    const pane = next.panes.find((row) => row.id === next.focusedPaneId);
+    navigate(pane?.sessionId ? `/local-cli/${pane.sessionId}` : "/local-cli");
+  };
+
+  const selectSessionInPane = (paneId: string, id: string) => {
+    const next = assignPaneSession(layout, paneId, id);
+    setLayout(next);
+    if (next.focusedPaneId === paneId) navigate(`/local-cli/${id}`);
+  };
+
+  const handleAddPane = () => {
+    const next = addPane(layout);
+    if (next === layout) return;
+    setLayout(next);
+    const pane = next.panes.find((row) => row.id === next.focusedPaneId);
+    navigate(pane?.sessionId ? `/local-cli/${pane.sessionId}` : "/local-cli");
+  };
 
   if (!api) {
     return (
@@ -282,23 +196,39 @@ export function LocalCliPage() {
     );
   }
 
+  const columns = paneGridColumns(layout.panes.length);
+  const rows = paneGridRows(layout.panes.length);
+
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
       <header className="flex items-center gap-3 border-b border-border px-4 py-3">
         <div className="min-w-0">
           <h1 className="text-lg font-semibold">本地 CLI 会话</h1>
           <p className="text-xs text-muted-foreground">
-            直接驱动本机 Claude Code / Codex；每轮事件落本机
-            JSONL，可回看与续聊。
+            直接驱动本机 Claude Code / Codex；多窗格并行、运行中消息进入队列。
           </p>
         </div>
-        <Button
-          className="ml-auto shrink-0"
-          icon={<Plus size={14} />}
-          onClick={() => setShowCreate((value) => !value)}
-        >
-          新建会话
-        </Button>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <Button
+            variant="outline"
+            icon={<LayoutGrid size={14} />}
+            onClick={handleAddPane}
+            disabled={layout.panes.length >= LOCAL_CLI_MAX_PANES}
+            title={
+              layout.panes.length >= LOCAL_CLI_MAX_PANES
+                ? `最多 ${LOCAL_CLI_MAX_PANES} 个窗格`
+                : "添加并行窗格"
+            }
+          >
+            添加窗格
+          </Button>
+          <Button
+            icon={<Plus size={14} />}
+            onClick={() => setShowCreate((value) => !value)}
+          >
+            新建会话
+          </Button>
+        </div>
       </header>
 
       {error ? (
@@ -382,27 +312,37 @@ export function LocalCliPage() {
                 还没有本地 CLI 会话，点击「新建会话」开始。
               </p>
             ) : (
-              sessions.map(({ session, running: sessionRunning }) => {
+              sessions.map(({ session, running, queuedCount }) => {
                 const active = session.id === sessionId;
+                const inPane = layout.panes.some(
+                  (pane) => pane.sessionId === session.id,
+                );
                 return (
                   <button
                     key={session.id}
                     type="button"
-                    onClick={() => navigate(`/local-cli/${session.id}`)}
+                    onClick={() => openSession(session.id)}
                     aria-current={active ? "page" : undefined}
                     className={cn(
                       "w-full rounded-lg border px-2.5 py-2 text-left transition-colors",
                       active
                         ? "border-primary/40 bg-accent"
-                        : "border-transparent hover:bg-accent/60",
+                        : inPane
+                          ? "border-border bg-card/60 hover:bg-accent/60"
+                          : "border-transparent hover:bg-accent/60",
                     )}
                   >
                     <div className="flex items-center gap-1.5">
                       <span className="min-w-0 flex-1 truncate text-sm font-medium">
                         {session.title || "新会话"}
                       </span>
-                      <Badge tone={sessionRunning ? "primary" : "muted"}>
-                        {LOCAL_CLI_AGENT_LABELS[session.agent]}
+                      {queuedCount > 0 ? (
+                        <Badge tone="primary">排队 {queuedCount}</Badge>
+                      ) : null}
+                      <Badge tone={running ? "primary" : "muted"}>
+                        {running
+                          ? "运行中"
+                          : LOCAL_CLI_AGENT_LABELS[session.agent]}
                       </Badge>
                     </div>
                     <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -427,170 +367,31 @@ export function LocalCliPage() {
           </div>
         </aside>
 
-        <section className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          {currentSession && sessionId ? (
-            <>
-              <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2">
-                <span className="text-sm font-medium">
-                  {currentSession.title || "新会话"}
-                </span>
-                <Badge tone="muted">
-                  {LOCAL_CLI_AGENT_LABELS[currentSession.agent]}
-                </Badge>
-                <span
-                  className="truncate text-xs text-muted-foreground"
-                  title={currentSession.cwd}
-                >
-                  {currentSession.cwd}
-                </span>
-                <span className="text-xs text-muted-foreground">
-                  {currentSession.nativeSessionId
-                    ? `原生会话 ${currentSession.nativeSessionId.slice(0, 8)}…`
-                    : "尚未绑定原生会话"}
-                </span>
-                {currentSession.model ? (
-                  <Badge tone="muted">模型 {currentSession.model}</Badge>
-                ) : null}
-                {running ? <Badge tone="primary">运行中</Badge> : null}
-              </div>
-
-              {interactFallback ? (
-                <div
-                  role="note"
-                  data-testid="local-cli-interact-fallback"
-                  className="border-b border-border bg-muted/40 px-4 py-2 text-xs text-muted-foreground"
-                >
-                  {interactFallback}
-                </div>
-              ) : null}
-
-              <div
-                className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4"
-                data-testid="local-cli-messages"
-              >
-                {turns.length === 0 ? (
-                  <EmptyHint
-                    inline
-                    title="发送第一条指令开始本地 CLI 会话"
-                    hint="事件会实时流式显示，并保存到本机 JSONL。"
-                  />
-                ) : (
-                  turns.map((turn) => (
-                    <article
-                      key={turn.turnId}
-                      className="space-y-2"
-                      data-testid="local-cli-turn"
-                    >
-                      <div className="flex justify-end">
-                        <div className="max-w-[85%] whitespace-pre-wrap rounded-xl bg-primary px-3 py-2 text-sm text-primary-foreground">
-                          {turn.prompt}
-                        </div>
-                      </div>
-                      <div className="max-w-[90%] space-y-1.5 rounded-xl border border-border bg-card px-3 py-2">
-                        {turn.tools.map((tool) => (
-                          <div
-                            key={tool.toolCallId}
-                            className="flex items-center gap-1.5 text-xs text-muted-foreground"
-                            data-testid="local-cli-tool"
-                          >
-                            <Wrench size={12} />
-                            <span>{tool.toolName}</span>
-                            <Badge
-                              tone={
-                                tool.status === "success"
-                                  ? "success"
-                                  : tool.status === "error"
-                                    ? "destructive"
-                                    : "muted"
-                              }
-                            >
-                              {tool.status === "running"
-                                ? "运行中"
-                                : tool.status === "success"
-                                  ? "完成"
-                                  : "失败"}
-                            </Badge>
-                          </div>
-                        ))}
-                        {turn.content ? (
-                          <div
-                            className="whitespace-pre-wrap text-sm text-foreground"
-                            data-testid="local-cli-turn-content"
-                          >
-                            {turn.content}
-                          </div>
-                        ) : null}
-                        {turn.status === "running" && !turn.content ? (
-                          <span className="text-xs text-muted-foreground">
-                            生成中…
-                          </span>
-                        ) : null}
-                        {turn.error ? (
-                          <p className="text-xs text-destructive">
-                            {turn.error}
-                          </p>
-                        ) : null}
-                        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                          <span data-testid="local-cli-turn-status">
-                            {localCliStatusLabel(turn.status)}
-                          </span>
-                          {turn.usage ? (
-                            <span>
-                              输入 {turn.usage.input_tokens} · 输出{" "}
-                              {turn.usage.output_tokens}
-                            </span>
-                          ) : null}
-                        </div>
-                      </div>
-                    </article>
-                  ))
-                )}
-              </div>
-
-              <div className="border-t border-border p-3">
-                <div className="flex items-end gap-2">
-                  <Textarea
-                    aria-label="消息"
-                    value={draft}
-                    onChange={(event) => setDraft(event.target.value)}
-                    onKeyDown={onDraftKeyDown}
-                    rows={2}
-                    placeholder={
-                      running
-                        ? "当前轮次运行中…"
-                        : "输入指令，Enter 发送，Shift+Enter 换行"
-                    }
-                    className="min-h-16 flex-1"
-                  />
-                  {running ? (
-                    <Button
-                      variant="outline"
-                      icon={<Square size={14} />}
-                      onClick={() => void handleStop()}
-                      disabled={stopping}
-                    >
-                      停止
-                    </Button>
-                  ) : (
-                    <Button
-                      icon={<Send size={14} />}
-                      onClick={() => void handleSend()}
-                      disabled={sending || !draft.trim()}
-                    >
-                      发送
-                    </Button>
-                  )}
-                </div>
-              </div>
-            </>
-          ) : (
-            <EmptyHint
-              title="选择一个本地 CLI 会话，或新建会话"
-              hint="Claude Code 与 Codex 在所选工作区运行，续聊由原生会话 UUID 绑定。"
-              icon={<Terminal size={20} className="text-muted-foreground" />}
-            />
+        <div
+          data-testid="local-cli-pane-grid"
+          data-pane-count={layout.panes.length}
+          className={cn(
+            "grid min-h-0 min-w-0 flex-1 overflow-hidden",
+            columns === 1 ? "grid-cols-1" : "grid-cols-2",
+            rows === 1 ? "grid-rows-1" : "grid-rows-2",
           )}
-        </section>
+        >
+          {layout.panes.map((pane) => (
+            <LocalCliPane
+              key={pane.id}
+              api={api}
+              paneId={pane.id}
+              sessionId={pane.sessionId}
+              focused={pane.id === layout.focusedPaneId}
+              sessions={sessions}
+              capabilityReport={capabilityReport}
+              onFocus={() => focusPaneById(pane.id)}
+              onClose={() => closePaneById(pane.id)}
+              onSelectSession={(id) => selectSessionInPane(pane.id, id)}
+              onSessionsChanged={refreshSessions}
+            />
+          ))}
+        </div>
       </div>
     </div>
   );

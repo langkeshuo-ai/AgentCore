@@ -1,5 +1,6 @@
 import type {
   LocalCliEventRecord,
+  LocalCliQueueEntryStatus,
   LocalCliTurnStatus,
 } from "@shared/local-cli-contract";
 
@@ -129,4 +130,21 @@ export function localCliStatusLabel(
 export function localCliWorkspaceName(cwd: string): string {
   const parts = cwd.split(/[\\/]/).filter(Boolean);
   return parts.at(-1) ?? cwd;
+}
+
+export function localCliQueueStatusLabel(
+  status: LocalCliQueueEntryStatus,
+): string {
+  switch (status) {
+    case "queued":
+      return "排队中";
+    case "sending":
+      return "发送中";
+    case "completed":
+      return "完成";
+    case "failed":
+      return "失败";
+    case "cancelled":
+      return "已取消";
+  }
 }

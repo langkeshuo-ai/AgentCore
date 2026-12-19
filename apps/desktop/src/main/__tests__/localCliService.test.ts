@@ -99,7 +99,12 @@ describe("registerLocalCliIpc", () => {
   it("注册 IPC 通道并校验入参，退出时清理", async () => {
     registerLocalCliIpc();
     for (const channel of Object.values(LOCAL_CLI_CHANNELS)) {
-      if (channel === LOCAL_CLI_CHANNELS.event) continue;
+      if (
+        channel === LOCAL_CLI_CHANNELS.event ||
+        channel === LOCAL_CLI_CHANNELS.queue
+      ) {
+        continue;
+      }
       expect(state.handlers.has(channel)).toBe(true);
     }
     const invoke = async (channel: string, raw?: unknown) => {
@@ -133,10 +138,26 @@ describe("registerLocalCliIpc", () => {
         sessionId: created.session.id,
       }),
     ).toBe(false);
+    await expect(
+      invoke(LOCAL_CLI_CHANNELS.cancelQueued, {
+        sessionId: created.session.id,
+        queueId: "not-a-uuid",
+      }),
+    ).rejects.toThrow(/Invalid queueId/);
+    await expect(
+      invoke(LOCAL_CLI_CHANNELS.cancelQueued, {
+        sessionId: created.session.id,
+      }),
+    ).rejects.toThrow(/Invalid queueId/);
+    await expect(
+      invoke(LOCAL_CLI_CHANNELS.cancelQueued, "not-an-object"),
+    ).rejects.toThrow(/Invalid local CLI request/);
     const caps = (await invoke(LOCAL_CLI_CHANNELS.capabilities)) as {
       interaction: { interact: boolean };
+      steering: { supported: boolean };
     };
     expect(caps.interaction.interact).toBe(false);
+    expect(caps.steering.supported).toBe(false);
 
     shutdownLocalCliSessions();
   });
