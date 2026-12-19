@@ -1,4 +1,8 @@
-import { hasLocalFiles, hasWindowControls } from "@/lib/capabilities";
+import {
+  hasLocalCliSessions,
+  hasLocalFiles,
+  hasWindowControls,
+} from "@/lib/capabilities";
 import { setComposerChannelPreference } from "@/lib/composerChannelPreference";
 import {
   CURRENT_SCHEME_ID,
@@ -415,6 +419,18 @@ export function buildPaletteCommands(ctx: CommandContext): PaletteCommand[] {
       keywords: ["files", "workspace", "wenjian", "gongzuoqu"],
       run: go("/files"),
     },
+    ...(hasLocalCliSessions?.() === true
+      ? [
+          {
+            id: "nav-local-cli",
+            title: "本地 CLI 会话",
+            category: "前往" as const,
+            icon: Terminal,
+            keywords: ["local", "cli", "claude", "codex", "bendi", "huihua"],
+            run: go("/local-cli"),
+          },
+        ]
+      : []),
     {
       id: "nav-messages",
       title: "消息",

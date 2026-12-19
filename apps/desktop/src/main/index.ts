@@ -37,6 +37,10 @@ import {
 import { registerFsIpc, sweepOpenTempOrphans } from "./fs-service";
 import { registerHostIpc } from "./host-service";
 import {
+  registerLocalCliIpc,
+  shutdownLocalCliSessions,
+} from "./local-cli-service";
+import {
   registerLocalStoreIpc,
   sweepOrphanLocalStoreFiles,
 } from "./local-store";
@@ -367,6 +371,7 @@ app.whenReady().then(async () => {
   registerOutboxIpc();
   installAuthCookieFlushOnQuit();
   registerLocalStoreIpc();
+  registerLocalCliIpc();
   registerTerminalIpc();
   registerProcessIpc();
   registerPtyIpc();
@@ -417,6 +422,7 @@ app.whenReady().then(async () => {
 
 app.on("before-quit", () => {
   destroyAllFloatWindows();
+  shutdownLocalCliSessions();
   void shutdownAllMcpSessions();
 });
 

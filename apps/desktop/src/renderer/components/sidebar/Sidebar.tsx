@@ -6,7 +6,7 @@ import {
   SurfaceRowButton,
 } from "@/components/ui";
 import { SimpleTooltip } from "@/components/ui/tooltip";
-import { isWebClient } from "@/lib/capabilities";
+import { hasLocalCliSessions, isWebClient } from "@/lib/capabilities";
 import { startNewConversation } from "@/lib/newConversation";
 import { RailHotkeySlotsProvider } from "@/lib/railHotkeys";
 import { cn } from "@/lib/utils";
@@ -19,6 +19,7 @@ import {
   MessageSquare,
   PanelLeft,
   PanelLeftClose,
+  Terminal,
   Wrench,
   X,
 } from "lucide-react";
@@ -35,6 +36,7 @@ import { WorkspaceGroups } from "./WorkspaceGroups";
 const NAV_ITEMS = [
   { icon: MessageSquare, label: "新对话", route: "/" },
   { icon: Files, label: "文件", route: "/files" },
+  { icon: Terminal, label: "本地 CLI", route: "/local-cli" },
   { icon: Mail, label: "消息", route: "/messages" },
   { icon: Wrench, label: "工具箱", route: "/toolbox" },
 ] as const;
@@ -77,9 +79,11 @@ export function Sidebar({
   // 浏览器版没有桌面顶栏（AppShell 已隐藏），品牌 / 折叠按钮改由侧栏顶部承载。
   // 搜索假入口两端都在侧栏（桌面顶栏不再放）。桌面 & 离线预览仍用顶栏放品牌/折叠。
   const webClient = isWebClient();
-  const navItems = overlay
-    ? NAV_ITEMS.filter((item) => item.route !== "/toolbox")
-    : NAV_ITEMS;
+  const navItems = NAV_ITEMS.filter(
+    (item) =>
+      (!overlay || item.route !== "/toolbox") &&
+      (item.route !== "/local-cli" || hasLocalCliSessions?.() === true),
+  );
 
   // 顶栏区段跟路由；对话行选中态也跟路由（`conversationLocationId`），避免非对话页
   // 与上场会话双高亮。`/` 兼「新建」与对话区段指示：仅空白草稿与「全部对话」页高亮，

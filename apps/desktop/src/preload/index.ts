@@ -24,6 +24,11 @@ import {
   type StagedAttachment,
 } from "@shared/ipc-contract";
 import {
+  LOCAL_CLI_CHANNELS,
+  type LocalCliApi,
+  type LocalCliEventRecord,
+} from "@shared/local-cli-contract";
+import {
   LOCAL_STORE_CHANNELS,
   type LocalStoreApi,
   type LocalStoreConversationPayload,
@@ -364,6 +369,24 @@ const terminalApi: TerminalApi = {
     ipcRenderer.invoke(TERMINAL_CHANNELS.openShellAtRoot, rootId, subpath),
 };
 
+const localCliApi: LocalCliApi = {
+  listSessions: () => ipcRenderer.invoke(LOCAL_CLI_CHANNELS.listSessions),
+  createSession: (input) =>
+    ipcRenderer.invoke(LOCAL_CLI_CHANNELS.createSession, input),
+  getSession: (sessionId) =>
+    ipcRenderer.invoke(LOCAL_CLI_CHANNELS.getSession, { sessionId }),
+  sendTurn: (sessionId, prompt) =>
+    ipcRenderer.invoke(LOCAL_CLI_CHANNELS.sendTurn, { sessionId, prompt }),
+  stopTurn: (sessionId) =>
+    ipcRenderer.invoke(LOCAL_CLI_CHANNELS.stopTurn, { sessionId }),
+  capabilities: () => ipcRenderer.invoke(LOCAL_CLI_CHANNELS.capabilities),
+  onEvent: (cb) => {
+    const listener = (_e: unknown, payload: LocalCliEventRecord) => cb(payload);
+    ipcRenderer.on(LOCAL_CLI_CHANNELS.event, listener);
+    return () => ipcRenderer.removeListener(LOCAL_CLI_CHANNELS.event, listener);
+  },
+};
+
 const processApi: ProcessApi = {
   list: (req) => ipcRenderer.invoke(PROCESS_CHANNELS.list, req),
   stop: (req) => ipcRenderer.invoke(PROCESS_CHANNELS.stop, req),
@@ -500,6 +523,7 @@ try {
   contextBridge.exposeInMainWorld("updaterApi", updaterApi);
   contextBridge.exposeInMainWorld("logApi", logApi);
   contextBridge.exposeInMainWorld("terminalApi", terminalApi);
+  contextBridge.exposeInMainWorld("localCliApi", localCliApi);
   contextBridge.exposeInMainWorld("processApi", processApi);
   contextBridge.exposeInMainWorld("ptyApi", ptyApi);
   contextBridge.exposeInMainWorld("notificationApi", notificationApi);

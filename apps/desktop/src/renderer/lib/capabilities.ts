@@ -74,6 +74,13 @@ export function hasInAppPreview(): boolean {
   );
 }
 
+/** 本机 Claude Code / Codex CLI 会话——仅 Electron 外壳。 */
+export function hasLocalCliSessions(): boolean {
+  return (
+    typeof window !== "undefined" && !!window.localCliApi && !isWebRuntime()
+  );
+}
+
 /** 聊天 bash 代码块「在终端运行」——仅 Electron 外壳。 */
 export function hasTerminalRun(): boolean {
   return (

@@ -1,6 +1,6 @@
 ---
 status: reference
-code: apps/desktop/src/main/cli-adapters/
+code: apps/desktop/src/main/cli-adapters/, apps/desktop/src/main/cli-sessions/, apps/desktop/src/renderer/pages/local-cli/
 related:
   - docs/03-AI核心/运行时总览.md
   - docs/03-AI核心/SSE事件与录制回放.md
@@ -8,7 +8,7 @@ related:
 
 # 本地 CLI 适配
 
-主循环归属为「说、看、收」。本阶段从命令行发起一轮，观察事件，停止或用原生会话 ID 继续。桌面聊天页尚未接入此入口。
+主循环归属为「说、看、收」。从命令行或桌面端发起一轮，观察事件，停止或用原生会话 ID 继续。桌面端入口为 `#/local-cli`（侧栏「本地 CLI」/ 命令面板），仅在 Electron 桌面暴露，直接驱动本机 Claude Code / Codex。
 
 ## 在仓库根目录复现
 
@@ -84,10 +84,10 @@ live codex exec --json --sandbox read-only resume -m 691/deepseek/deepseek-v4.1-
 
 ## 宿主边界与接入方案
 
-- `apps/server/agentcore/runtime/runs/wave.py` 的 WaveScheduler 负责 DAG，`runs/session.py` 的 RunSession 是 worker 现场。CLI 自己有工具循环和原生历史。将其留在桌面主进程，避免服务端替本机启动程序。工作台将来按工作区、CLI、原生 UUID 绑定本地会话，由宿主串行消费同一会话的轮次。
+- `apps/server/agentcore/runtime/runs/wave.py` 的 WaveScheduler 负责 DAG，`runs/session.py` 的 RunSession 是 worker 现场。CLI 自己有工具循环和原生历史。将其留在桌面主进程，避免服务端替本机启动程序。工作台按工作区、CLI、原生 UUID 绑定本地会话，由宿主串行消费同一会话的轮次（见下节「会话内核与桌面接入」）。
 - `cli-adapters/protocol.ts` 声明 `CliAdapter`、能力位、每轮独立解码器。`index.ts` 的 `runCli(agent, {cwd, prompt, sessionId?, model?, signal?})` 返回 `AsyncGenerator<CliEvent>`。`model` 可选，显式映射为 Claude `--model`、Codex `-m`；不接受空白或控制字符。`command` 和 `env` 只供可信宿主覆写，不能直接来自渲染进程。主机负责选定受信工作区、授权、超时和终止。默认按白名单传环境变量，不自动换账号或改走平台。缺少原生程序时检查 PATH。配置依赖额外环境变量时由可信宿主明确提供。
-- 现有 `runtime/events/sink.py` 负责 Journal 和 SSE。正文和工具帧复用 `packages/contract-types` 的 payload 形状。后续接入时由宿主把这些帧映射至已有事件，补齐会话、轮次和序号，统一由 `EventSink` 分发。连接断开只移除订阅，不能直接关闭拥有进程的迭代器。当前未改公共 SSE 协议、服务端路由或聊天 UI。
-- `runtime/interaction.py` 的 InteractionRequest 表示需要回答的挂起请求。工具帧仅用于观察，不重新执行 CLI 工具，不把普通文本当作审批。本轮保留工具名称和调用 ID，省略原始参数、结果、stderr 和推理内容。原生 CLI 的 hook 和权限仍由用户配置决定。
+- 正文和工具帧复用 `packages/contract-types` 的 payload 形状。桌面主进程把这些帧映射至已有事件形状，补齐会话、轮次、序号和时间，先追加落 JSONL，再经 `LocalCliEventSink` 广播到所有窗口。连接断开只移除订阅，不能直接关闭拥有进程的迭代器。未改公共 SSE 协议、服务端路由或云端聊天 UI。
+- `runtime/interaction.py` 的 InteractionRequest 表示需要回答的挂起请求。工具帧仅用于观察，不重新执行 CLI 工具，不把普通文本当作审批。本轮保留工具名称和调用 ID，省略原始参数、结果、stderr 和推理内容。原生 CLI 的 hook 和权限仍由用户配置决定。`interact` 尚未开放：能力报告与桌面页面明确提示去原生客户端处理审批，工作台不会自动放行工具调用。
 
 ## 单轮事件契约
 
@@ -100,5 +100,97 @@ live codex exec --json --sandbox read-only resume -m 691/deepseek/deepseek-v4.1-
 | `done` | 收到会话 ID、原生成功帧且进程退出码为 0 |
 | `stopped` | 用户中断或调用方超时。CLI 入口退出码 130 |
 | `error` | `code` 为 spawn、protocol、turn、exit 或 incomplete。检查程序路径、协议版本、原生账号状态或退出码。不要自动重发可能执行过工具的请求 |
+
+## 会话内核与桌面接入（2026-12-19）
+
+### 边界与文件
+
+- 共享契约：`apps/desktop/src/shared/local-cli-contract.ts`（IPC 通道、会话元数据、事件记录、能力报告与 `interact` 降级文案）。
+- 主进程内核：`apps/desktop/src/main/cli-sessions/store.ts`（普通文件持久化）与 `manager.ts`（会话列表/新建/详情/发送/停止、每会话串行队列、事件映射与分发）。
+- 主进程 IPC：`apps/desktop/src/main/local-cli-service.ts` 注册 6 个 `localCli:*` 通道并把事件广播到所有窗口；工作区在主进程再次校验，必须是已授权本地根目录及其子目录，且不能是磁盘根或用户主目录。
+- preload 暴露 `window.localCliApi`；渲染层 `lib/localCliView.ts` 折叠事件，`pages/local-cli/LocalCliPage.tsx` 提供 `#/local-cli` 桌面页面（会话列表、新建、流式显示、工具行、停止、续聊、`interact` 提示）。
+- 入口仅在桌面端出现（侧栏「本地 CLI」与命令面板），浏览器 / 手机端无本机 CLI 进程。
+
+### 存储与事件映射
+
+每个 profile 的本地会话保存在 `<userData>/cli-sessions/`：
+
+- `index.json`：`{ version: 1, sessions: LocalCliSessionMeta[] }`，原子写（tmp + rename）。`nativeSessionId` 为首轮 CLI 报告的原生 UUID；标题取首轮提示词归一化后的前 48 字。
+- `events/<sessionId>.jsonl`：每行一条事件记录，即 SSE 形状 `{ type, payload }` 外加 `{ seq, session_id, turn_id, timestamp }`。`seq` 在会话内从 1 连续递增；读取时容忍末尾不完整行，中间损坏抛错；session id 按 UUID 校验，防路径穿越。
+
+映射规则：
+
+| CLI 事件 | 落盘记录 / 处理 |
+|---|---|
+| `session` | 首轮写回 `session.nativeSessionId`，不单独落事件；后续轮次传回 `--resume UUID` / `exec resume UUID` |
+| `content_delta` / `tool_use_start` / `tool_use_end` | 映射为同名事件，payload 复用 `@agentcore/contract-types` |
+| `usage` | 累积进本轮 `message_end.payload.usage`，缺失的 `reasoning_tokens` / cache 字段补 0 |
+| `done` / `stopped` | `message_end`：`finish_reason` 为 `end_turn` / `cancelled`，`outcome` 为 `ok` / `partial`，终态 `completed` / `stopped` |
+| `error` | 先落一条中文 `error` 记录（`code` 保留 spawn/protocol/turn/exit/incomplete），再落 `message_end`：`finish_reason: "error"`、`outcome: "error"`，终态 `failed` |
+
+每轮开始时落 `message_start`（带用户提示 `content` 与 `user_message_id`）。`send` 立即返回 `turnId`，同一会话的轮次由 Promise 链在宿主串行消费；`stop` 中止当前轮次的 `AbortController`；迭代器异常不吞，转为 `error` + `message_end` 后收尾。事件先写 JSONL 再经 `LocalCliEventSink` 广播，因此刷新或关闭窗口后可凭 JSONL 回看，且不会误杀主进程持有的轮次。
+
+### 降级与边界
+
+- `interact` 仍未开放：`capabilities()` 返回 `agents.{claude,codex}.interact=false` 与 `interaction.fallback` 文案，桌面页面显示该提示（`data-testid="local-cli-interact-fallback"`）；需要审批时去原生客户端，工作台不自动放行。
+- `steer`、`fork`、`rewind`、`importHistory`、`contextBreakdown` 仍按能力矩阵的替代做法处理，本阶段未实现。
+- 输入约束：提示词非空且不超过 32,000 字符；`model` 仅允许 1–200 个可打印 ASCII 非空白字符。
+
+### 验证
+
+最小可运行脚本（默认回环模型服务，不调用真实模型；`--live` 会向模型发送内容并可能计费，仅在获准后执行）：
+
+```sh
+pnpm -C apps/desktop exec tsx scripts/verify-cli-sessions.ts
+pnpm -C apps/desktop exec tsx scripts/verify-cli-sessions.ts --live --model=691/deepseek/deepseek-v4.1-flash-1214-free
+```
+
+2026-12-19 回环实测（退出码 0）：Claude Code 与 Codex 各完成新建、首轮、续聊两轮，事件数 6、`seq` 连续，JSONL 与 `detail` 返回一致，`resumed: true`。
+
+桌面端真实 UI 实测脚本（Playwright 启动 `out/main/index.js`，一次性 profile；外部网络被拦截后经预置 `local-store` 缓存进入离线壳；真实 CLI 调用模型）：
+
+```sh
+pnpm -C apps/desktop build
+node apps/desktop/scripts/verify-local-cli-desktop.mjs --agent=both --stop \
+  --model=691/deepseek/deepseek-v4.1-flash-1214-free
+```
+
+若当前 shell 导出了 `ELECTRON_RUN_AS_NODE=1`（某些宿主的工具环境会这样），需先在子 shell 里 `unset ELECTRON_RUN_AS_NODE` 再运行；脚本自身也会从 Electron 启动环境中移除该变量。2026-12-19 实测输出（退出码 0）：
+
+```text
+STEP desktop shell ready {"localCli":true,"fs":true,"hash":"#/local-cli"}
+STEP create claude session
+STEP claude first live turn
+STEP claude first turn -> 已完成 (本地 CLI 会话已连通。)
+STEP claude second live turn (resume)
+STEP claude second turn -> 已完成 (本地 CLI 会话已连通。)
+PASS claude desktop session 8b220c1a-e2fc-425d-a3e8-76279ef4bea7 native=38d1cb69-6c10-4397-8340-76ae412d7037 records=8
+STEP create codex session
+STEP codex first live turn
+STEP codex first turn -> 已完成 (本地 CLI 会话已连通。)
+STEP codex second live turn (resume)
+STEP codex second turn -> 已完成 (本地 CLI 会话已连通。)
+PASS codex desktop session 3e6eb54e-6adf-4a3b-bf6b-ca79bb615a5c native=01a28c59-7345-7940-8fce-e7c582dded5b records=6
+STEP stop check (claude)
+STEP stop check status -> 已停止
+PASS stop desktop session 29e8549e-eb33-475c-bb57-245bb2e23ade
+LOCAL_CLI_DESKTOP_PASS sessions=2 stop=true
+EVIDENCE C:\Users\C\AppData\Local\Temp\agentcore-local-cli-desktop-evidence-final\result.json
+```
+
+同次运行 `result.json`：`passed: true`、`page_errors: []`；两个会话各自的 JSONL `seq` 连续（8 条 / 6 条），`message_start` 与 `message_end` 各 2 条且均为 `end_turn`；截图保存为证据目录下的 `desktop-claude.png` / `desktop-codex.png`。
+
+相关单测与门禁：
+
+```sh
+pnpm -C apps/desktop exec vitest run \
+  src/main/__tests__/cliSessions.test.ts \
+  src/main/__tests__/localCliService.test.ts \
+  src/renderer/lib/__tests__/localCliView.test.ts \
+  src/renderer/pages/local-cli/__tests__/LocalCliPage.test.tsx
+pnpm -C apps/desktop typecheck
+pnpm -C apps/desktop lint
+pnpm conformance
+```
 
 无新增依赖。复用仓库 `proc-tree.ts`、Node 子进程及 readline、tsx 和 Vitest。本机 npm 包 `@anthropic-ai/claude-code` 和 `@openai/codex` 的说明指向 [Claude Code](https://github.com/anthropics/claude-code) 和 [Codex](https://github.com/openai/codex)。

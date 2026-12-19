@@ -1,0 +1,147 @@
+/**
+ * 本地 CLI 会话 IPC 服务（主进程）。
+ *
+ * 会话内核留在桌面主进程：可信宿主校验工作区（仅允许已授权本地根目录及其子目录），
+ * 流式事件追加落 JSONL 后经 LocalCliEventSink 广播到所有窗口；窗口关闭 / 刷新只移除
+ * 订阅，不关闭主进程持有的 CLI 轮次。
+ */
+import type { Stats } from "node:fs";
+import { stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import type {
+  LocalCliCreateSessionInput,
+  LocalCliEventRecord,
+} from "@shared/local-cli-contract";
+import { LOCAL_CLI_CHANNELS } from "@shared/local-cli-contract";
+import { BrowserWindow, app, ipcMain } from "electron";
+import { CliSessionManager } from "./cli-sessions/manager";
+import { ensureReady, getAllRoots } from "./fs/roots";
+
+function normalizedPath(value: string): string {
+  const resolved = resolve(value);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+/**
+ * 工作区必须在桌面端已授权的本地根目录内，且不能是磁盘根目录或用户主目录。
+ */
+export async function validateAuthorizedWorkspace(cwd: unknown): Promise<void> {
+  if (typeof cwd !== "string" || !isAbsolute(cwd)) {
+    throw new Error("工作区必须是绝对路径");
+  }
+  const resolved = resolve(cwd);
+  if (dirname(resolved) === resolved) {
+    throw new Error("工作区不能是磁盘根目录");
+  }
+  if (resolved === resolve(homedir())) {
+    throw new Error("工作区不能是用户主目录");
+  }
+  let info: Stats;
+  try {
+    info = await stat(resolved);
+  } catch {
+    throw new Error("工作区目录不存在或无法访问");
+  }
+  if (!info.isDirectory()) {
+    throw new Error("工作区必须是目录");
+  }
+  await ensureReady();
+  const target = normalizedPath(resolved);
+  const authorized = getAllRoots().some((root) => {
+    const base = normalizedPath(root.absPath);
+    const rel = relative(base, target);
+    return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  });
+  if (!authorized) {
+    throw new Error(
+      "工作区尚未在桌面端授权，请先在「本地 CLI」中选择或添加文件夹",
+    );
+  }
+}
+
+let manager: CliSessionManager | null = null;
+let unsubscribeSink: (() => void) | null = null;
+let registered = false;
+
+function broadcast(record: LocalCliEventRecord): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (win.isDestroyed()) continue;
+    try {
+      win.webContents.send(LOCAL_CLI_CHANNELS.event, record);
+    } catch (err) {
+      console.error("[local-cli] broadcast failed", err);
+    }
+  }
+}
+
+function requireObject(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Invalid local CLI request");
+  }
+  return value as Record<string, unknown>;
+}
+
+function requireString(value: unknown, name: string): string {
+  if (typeof value !== "string" || !value) {
+    throw new Error(`Invalid ${name}`);
+  }
+  return value;
+}
+
+/** 注册本地 CLI 会话 IPC。须在 app ready 后调用。 */
+export function registerLocalCliIpc(): void {
+  if (registered) return;
+  registered = true;
+  const rootDir = join(app.getPath("userData"), "cli-sessions");
+  manager = new CliSessionManager({
+    rootDir,
+    validateWorkspace: validateAuthorizedWorkspace,
+  });
+  unsubscribeSink = manager.sink.subscribe(broadcast);
+  const current = manager;
+
+  ipcMain.handle(LOCAL_CLI_CHANNELS.listSessions, () => current.list());
+
+  ipcMain.handle(LOCAL_CLI_CHANNELS.createSession, (_e, raw: unknown) => {
+    const args = requireObject(raw);
+    const input: LocalCliCreateSessionInput = {
+      agent: requireString(
+        args.agent,
+        "agent",
+      ) as LocalCliCreateSessionInput["agent"],
+      cwd: requireString(args.cwd, "cwd"),
+      ...(args.model === undefined || args.model === ""
+        ? {}
+        : { model: requireString(args.model, "model") }),
+    };
+    return current.create(input);
+  });
+
+  ipcMain.handle(LOCAL_CLI_CHANNELS.getSession, (_e, raw: unknown) => {
+    const args = requireObject(raw);
+    return current.detail(requireString(args.sessionId, "sessionId"));
+  });
+
+  ipcMain.handle(LOCAL_CLI_CHANNELS.sendTurn, (_e, raw: unknown) => {
+    const args = requireObject(raw);
+    return current.send(
+      requireString(args.sessionId, "sessionId"),
+      requireString(args.prompt, "prompt"),
+    );
+  });
+
+  ipcMain.handle(LOCAL_CLI_CHANNELS.stopTurn, (_e, raw: unknown) => {
+    const args = requireObject(raw);
+    return current.stop(requireString(args.sessionId, "sessionId"));
+  });
+
+  ipcMain.handle(LOCAL_CLI_CHANNELS.capabilities, () => current.capabilities());
+}
+
+/** 退出前中止运行中的本地 CLI 轮次并移除广播订阅。 */
+export function shutdownLocalCliSessions(): void {
+  manager?.shutdown();
+  unsubscribeSink?.();
+  unsubscribeSink = null;
+}
