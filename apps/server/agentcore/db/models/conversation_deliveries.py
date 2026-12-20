@@ -30,6 +30,8 @@ class ConversationDelivery(Base):
     target_conversation_id: Mapped[str] = mapped_column(
         PG_UUID(as_uuid=False), ForeignKey("conversations.id", ondelete="CASCADE")
     )
+    # Automatic records are passive material, never execution admission.
+    automatic_event: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     source_message_ids: Mapped[list] = mapped_column(JSONB, nullable=False)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     target_title: Mapped[str] = mapped_column(Text, nullable=False)

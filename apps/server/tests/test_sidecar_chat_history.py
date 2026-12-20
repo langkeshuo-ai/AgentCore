@@ -185,3 +185,52 @@ async def test_assemble_owned_chat_context_404(monkeypatch):
     )
     with pytest.raises(NotFoundError):
         await assemble_owned_chat_context(SimpleNamespace(), "c1", user_id="u1")
+
+
+async def test_assemble_owned_chat_context_reads_saved_window_without_compaction(monkeypatch):
+    """History is readable even when the optional LLM summarizer is slow or down."""
+    from agentcore.conversation.chat_context import assemble_owned_chat_context
+
+    conv = SimpleNamespace(mode="normal")
+
+    class _Repo:
+        def __init__(self, _session):
+            pass
+
+        async def get_by_id(self, *_a, **_k):
+            return conv
+
+    class _Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_a):
+            return False
+
+    raw_rows = [
+        {"role": "assistant", "content": "已有摘要"},
+        {"role": "user", "content": "最近一条"},
+        {"role": "assistant", "content": "最近回复"},
+    ]
+    compact_calls = []
+
+    async def _forbidden_compaction(*_a, **_k):
+        compact_calls.append(1)
+        raise AssertionError("read path must not wait for optional LLM summarization")
+
+    async def _load(session, conversation_id):
+        assert isinstance(session, _Session)
+        assert conversation_id == "c1"
+        return raw_rows
+
+    monkeypatch.setattr("agentcore.conversation.chat_context.ConversationRepository", _Repo)
+    monkeypatch.setattr("agentcore.conversation.chat_context.async_session_factory", _Session)
+    monkeypatch.setattr("agentcore.conversation.chat_context.load_chat_context", _load)
+    monkeypatch.setattr(
+        "agentcore.conversation.chat_context.compact_before_turn",
+        _forbidden_compaction,
+        raising=False,
+    )
+
+    assert await assemble_owned_chat_context(_Session(), "c1", user_id="u1") == raw_rows
+    assert compact_calls == []

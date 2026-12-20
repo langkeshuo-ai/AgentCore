@@ -279,6 +279,17 @@ def test_seed_model_for_vendor_matches_preset_or_empty():
     assert seed_model_for_vendor("nope") == ""
 
 
+def test_deepseek_preset_does_not_apply_to_tokenrouter_endpoint():
+    from agentcore.llm.byok_provider_presets import (
+        preset_models_for_provider,
+        seed_model_for_provider,
+    )
+
+    assert seed_model_for_provider("deepseek", "https://api.deepseek.com/v1") == "deepseek-flash"
+    assert seed_model_for_provider("deepseek", "https://api.tokenrouter.com/v1") == ""
+    assert preset_models_for_provider("deepseek", "https://api.tokenrouter.com/v1") == ()
+
+
 def test_canonicalize_byok_api_root_appends_v1_to_origin_only():
     assert canonicalize_byok_api_root("https://omyai.vip") == "https://omyai.vip/v1"
     assert canonicalize_byok_api_root("https://omyai.vip/") == "https://omyai.vip/v1"

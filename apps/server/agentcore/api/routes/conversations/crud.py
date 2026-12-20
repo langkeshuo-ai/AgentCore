@@ -736,6 +736,7 @@ async def update_conversation(
     body: UpdateConversationRequest,
     user: AuthUser,
     repo: ConversationRepository = Depends(get_conversation_repo),
+    folder_repo: FolderRepository = Depends(get_folder_repo),
 ):
     # Patch only the fields the client sent: an omitted field is left untouched.
     fields = body.model_fields_set
@@ -744,13 +745,43 @@ async def update_conversation(
         raise NotFoundError("对话不存在")
     shared_write = fields & {
         "title",
+        "folder_id",
         "deep_research_auto",
         "assembly_id",
         "model_override",
         "delegate_mode",
+        "side_chat_auto_delivery",
     }
     if shared_write:
         await _require_conversation_write(conversation_id, user.user_id, repo._session)
+    if "side_chat_auto_delivery" in fields:
+        if fields != {"side_chat_auto_delivery"}:
+            raise ConflictError("自动传递设置请单独提交")
+        from agentcore.conversation.auto_delivery import set_policy
+
+        await set_policy(
+            repo._session, conv, user.user_id,
+            body.side_chat_auto_delivery.model_dump() if body.side_chat_auto_delivery else None,
+        )
+    if "folder_id" in fields:
+        # Validate the destination before any other setter can commit, so a refused
+        # move never leaves a half-applied PATCH behind. Same write gate as create.
+        target_folder_id = str(body.folder_id) if body.folder_id is not None else None
+        if target_folder_id is not None:
+            folder = await folder_repo.get_accessible(
+                target_folder_id, user_id=user.user_id
+            )
+            if not folder:
+                raise NotFoundError("文件夹不存在")
+            access = await resolve_desk_access(
+                repo._session, folder_id=target_folder_id, user_id=user.user_id
+            )
+            if access is None or not access.can_write:
+                raise AuthorizationError("只读成员不能把对话移入此文件夹")
+        updated = await repo.set_folder(
+            conversation_id, target_folder_id, user_id=user.user_id
+        )
+        conv = updated
     if "parent_conversation_id" in fields:
         # Validate before any title/config setter can commit. The graph lock and
         # edge write share this transaction; a parent-only PATCH commits below.

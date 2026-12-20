@@ -281,8 +281,19 @@ class ConversationListResponse(BaseModel):
     page_size: int
 
 
+class SideChatAutoDeliveryPolicy(BaseModel):
+    """One direct peer, forward-only material sharing; never a model trigger."""
+
+    model_config = {"extra": "forbid"}
+    enabled: bool = True
+    direction: Literal["both", "main-to-side", "side-to-main"] = "both"
+
+
 class UpdateConversationRequest(BaseModel):
+    side_chat_auto_delivery: SideChatAutoDeliveryPolicy | None = None
     title: str | None = None
+    # 归属：省略 = 不变；uuid = 移入该文件夹；显式 null = 移出到快速对话。
+    folder_id: UUID | None = None
     # Omitted leaves the tree untouched; explicit null detaches without moving projects.
     parent_conversation_id: UUID | None = None
     pinned: bool | None = None
