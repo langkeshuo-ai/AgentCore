@@ -42,6 +42,7 @@ import {
   validateAuthorizedWorkspace,
   validateAuthorizedWorktreePath,
 } from "../local-cli-service";
+import { fakeMagpie, testModel } from "./magpieTestKit";
 
 let rootDir: string;
 let workspace: string;
@@ -128,7 +129,8 @@ describe("validateAuthorizedWorktreePath", () => {
 
 describe("registerLocalCliIpc", () => {
   it("注册 IPC 通道并校验入参，退出时清理", async () => {
-    registerLocalCliIpc();
+    const magpie = fakeMagpie({ models: [testModel("test/model")] });
+    registerLocalCliIpc({ magpie });
     for (const channel of Object.values(LOCAL_CLI_CHANNELS)) {
       if (
         channel === LOCAL_CLI_CHANNELS.event ||
@@ -151,12 +153,44 @@ describe("registerLocalCliIpc", () => {
       invoke(LOCAL_CLI_CHANNELS.createSession, { agent: "claude", cwd: "" }),
     ).rejects.toThrow(/Invalid cwd/);
 
+    await expect(
+      invoke(LOCAL_CLI_CHANNELS.createSession, {
+        agent: "claude",
+        cwd: workspace,
+        model: "",
+      }),
+    ).rejects.toThrow(/请从 Magpie 当前目录选择聊天模型/);
+    await expect(
+      invoke(LOCAL_CLI_CHANNELS.createSession, {
+        agent: "claude",
+        cwd: workspace,
+        model: "missing/model",
+      }),
+    ).rejects.toThrow(/请从 Magpie 当前目录重新选择聊天模型/);
+
+    const status = (await invoke(LOCAL_CLI_CHANNELS.magpieStatus)) as {
+      state: string;
+      origin: string | null;
+    };
+    expect(status).toMatchObject({
+      state: "ready",
+      origin: "http://127.0.0.1:3425",
+    });
+    const catalog = (await invoke(LOCAL_CLI_CHANNELS.listModels)) as {
+      models: Array<{ id: string }>;
+    };
+    expect(catalog.models.map((model) => model.id)).toEqual(["test/model"]);
+    const refreshed = (await invoke(LOCAL_CLI_CHANNELS.refreshMagpie)) as {
+      status: { state: string };
+    };
+    expect(refreshed.status.state).toBe("ready");
+
     const created = (await invoke(LOCAL_CLI_CHANNELS.createSession, {
       agent: "claude",
       cwd: workspace,
-      model: "",
+      model: "test/model",
     })) as { session: { id: string; model?: string } };
-    expect(created.session.model).toBeUndefined();
+    expect(created.session.model).toBe("test/model");
 
     const listed = (await invoke(LOCAL_CLI_CHANNELS.listSessions)) as unknown[];
     expect(listed).toHaveLength(1);

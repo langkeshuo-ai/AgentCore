@@ -11,16 +11,8 @@
  */
 import type { LocalCliAgent } from "./local-cli-contract";
 
-export const LOCAL_WORK_EFFORTS = [
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-] as const;
-
-export type LocalWorkEffort = (typeof LOCAL_WORK_EFFORTS)[number];
+/** 推理强度档位由所选 Magpie 模型的目录声明生成（不写死全局白名单）。 */
+export type LocalWorkEffort = string;
 
 export const LOCAL_WORK_ITEM_STATUSES = [
   "open",

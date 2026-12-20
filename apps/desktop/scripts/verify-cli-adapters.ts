@@ -5,11 +5,14 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { adapters, runCli } from "../src/main/cli-adapters";
+import { adapters, runCli, type CliProvider } from "../src/main/cli-adapters";
+import { MagpieDiscovery } from "../src/main/magpie-discovery";
 
 // 默认仅让真实 CLI 访问回环测试服务。--live 使用本机原生配置，会调用模型并可能计费。
+// --magpie 走 Magpie 链路（provider 注入 + 同目录模型校验），需要 --model 且可能计费。
 // --model=<id> 显式指定模型，覆盖原生配置里的默认模型。
-const live = process.argv.includes("--live");
+const magpieMode = process.argv.includes("--magpie");
+const live = process.argv.includes("--live") || magpieMode;
 const argv = process.argv.slice(2);
 const model =
   argv.find((arg) => arg.startsWith("--model="))?.slice("--model=".length) ??
@@ -104,6 +107,15 @@ const server = createServer(async (req, res) => {
 
 async function main() {
   let env: NodeJS.ProcessEnv | undefined;
+  let provider: CliProvider | undefined;
+  if (magpieMode) {
+    if (!model) {
+      throw new Error("--magpie 需要 --model=<Magpie 当前目录中的完整模型 ID>");
+    }
+    const discovery = new MagpieDiscovery();
+    const resolved = await discovery.requireModel(model);
+    provider = { kind: "magpie", origin: resolved.origin };
+  }
   if (!live) {
     await new Promise<void>((resolve) =>
       server.listen(0, "127.0.0.1", resolve),
@@ -161,14 +173,18 @@ stream_max_retries = 0
         let answer = "";
         let last = "";
         console.log(
-          live ? "live" : "loopback",
+          magpieMode ? "magpie" : live ? "live" : "loopback",
           agent,
           model ? `model=${model}` : "model=native",
-          ...adapters[agent].args(sessionId, model),
+          ...adapters[agent].args(
+            sessionId,
+            model,
+            provider ? { provider } : undefined,
+          ),
         );
         for await (const event of runCli(agent, {
           cwd,
-          env,
+          ...(provider ? { provider } : { env }),
           sessionId,
           model,
           prompt,

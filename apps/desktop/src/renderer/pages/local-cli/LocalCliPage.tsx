@@ -19,6 +19,7 @@ import type { FsRoot } from "@shared/ipc-contract";
 import {
   LOCAL_CLI_AGENTS,
   LOCAL_CLI_AGENT_LABELS,
+  MAGPIE_MODEL_MESSAGES,
   type LocalCliAgent,
   type LocalCliCapabilityReport,
   type LocalCliSessionView,
@@ -29,6 +30,14 @@ import { useNavigate, useParams } from "react-router-dom";
 import { LocalCliAutomationPanel } from "./LocalCliAutomationPanel";
 import { LocalCliInterconnectPanel } from "./LocalCliInterconnectPanel";
 import { LocalCliPane } from "./LocalCliPane";
+import {
+  MagpieModelSelect,
+  MagpieStatusCard,
+  isCatalogReady,
+  isStaleModel,
+  magpieSelectionError,
+  useMagpieCatalog,
+} from "./MagpieModelPicker";
 
 type LocalCliTab = "sessions" | "automation" | "interconnect";
 
@@ -72,6 +81,9 @@ export function LocalCliPage() {
   const [worktreeEnabled, setWorktreeEnabled] = useState(false);
   const [worktreeBranch, setWorktreeBranch] = useState("");
   const [creating, setCreating] = useState(false);
+  const magpie = useMagpieCatalog(api);
+  const catalogReady = isCatalogReady(magpie.catalog);
+  const catalogModels = magpie.catalog?.models ?? [];
 
   const refreshSessions = useCallback(async () => {
     if (!api) return;
@@ -149,6 +161,11 @@ export function LocalCliPage() {
       setError("请先选择工作区文件夹");
       return;
     }
+    const selectionError = magpieSelectionError(magpie.catalog, model);
+    if (selectionError) {
+      setError(selectionError);
+      return;
+    }
     setCreating(true);
     setError(null);
     const trimmedModel = model.trim();
@@ -157,7 +174,7 @@ export function LocalCliPage() {
       const created = await api.createSession({
         agent,
         cwd,
-        ...(trimmedModel ? { model: trimmedModel } : {}),
+        model: trimmedModel,
         ...(worktreeEnabled
           ? {
               worktree: {
@@ -329,6 +346,7 @@ export function LocalCliPage() {
                 onSubmit={handleCreate}
                 className="space-y-2 border-b border-border p-3"
               >
+                <MagpieStatusCard controller={magpie} />
                 <div className="block space-y-1">
                   <span className="text-xs text-muted-foreground">
                     CLI 类型
@@ -375,14 +393,24 @@ export function LocalCliPage() {
                 ) : null}
                 <div className="block space-y-1">
                   <span className="text-xs text-muted-foreground">
-                    模型（可选）
+                    聊天模型（Magpie 当前目录）
                   </span>
-                  <Input
-                    aria-label="模型（可选）"
+                  <MagpieModelSelect
+                    ariaLabel="模型"
+                    testId="local-cli-model"
+                    models={catalogModels}
                     value={model}
-                    onChange={(event) => setModel(event.target.value)}
-                    placeholder="留空使用原生配置"
+                    disabled={!catalogReady}
+                    onChange={setModel}
                   />
+                  {catalogReady && isStaleModel(catalogModels, model) ? (
+                    <p
+                      data-testid="local-cli-model-stale"
+                      className="text-xs text-destructive"
+                    >
+                      {MAGPIE_MODEL_MESSAGES.missing}
+                    </p>
+                  ) : null}
                 </div>
                 <label className="flex items-center gap-2 text-xs">
                   <input
@@ -410,7 +438,10 @@ export function LocalCliPage() {
                     />
                   </div>
                 ) : null}
-                <Button type="submit" disabled={creating || !cwd}>
+                <Button
+                  type="submit"
+                  disabled={creating || !cwd || !catalogReady}
+                >
                   {creating ? "创建中…" : "创建会话"}
                 </Button>
               </form>

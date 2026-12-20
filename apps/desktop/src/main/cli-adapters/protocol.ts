@@ -3,6 +3,7 @@ import type {
   ToolUseEndPayload,
   ToolUseStartPayload,
 } from "@agentcore/contract-types";
+import { MAGPIE_APPLICATION_KEY } from "../magpie-discovery";
 
 export type CliEvent =
   | { type: "session"; sessionId: string }
@@ -27,11 +28,54 @@ const capabilities = {
   contextBreakdown: false,
 } as const;
 
+/** 本地 CLI 的模型链路：Magpie 网关（仅回环 origin，由主进程发现模块规范化）。 */
+export interface CliProvider {
+  kind: "magpie";
+  origin: string;
+}
+
 export interface CliArgOptions {
   /** 原生 fork：Claude 传 `--fork-session`（配合 `--resume`），Codex 用 `exec fork`。 */
   fork?: boolean;
   /** 可选推理强度。 */
   effort?: string;
+  /** 显式 provider：凭据与端点由宿主注入，不依赖用户原生配置。 */
+  provider?: CliProvider;
+}
+
+function magpieSettings(provider: CliProvider, model: string | undefined): string {
+  // P0 实测：用户 ~/.claude/settings.json 的 env 覆盖进程 env，必须用 --settings 显式覆盖；
+  // API_KEY 置空可去掉 x-api-key，只保留 Bearer 归属标识。小模型 env 同样指向所选模型。
+  const rawModel = model?.replace(/\[1m\]$/, "");
+  const env: Record<string, string> = {
+    ANTHROPIC_BASE_URL: provider.origin,
+    ANTHROPIC_AUTH_TOKEN: MAGPIE_APPLICATION_KEY,
+    ANTHROPIC_API_KEY: "",
+  };
+  if (rawModel) {
+    env.ANTHROPIC_MODEL = rawModel;
+    env.ANTHROPIC_DEFAULT_HAIKU_MODEL = rawModel;
+    env.ANTHROPIC_SMALL_FAST_MODEL = rawModel;
+    env.ANTHROPIC_DEFAULT_SONNET_MODEL = rawModel;
+    env.ANTHROPIC_DEFAULT_OPUS_MODEL = rawModel;
+  }
+  return JSON.stringify({ env });
+}
+
+function magpieProviderArgs(provider: CliProvider | undefined): string[] {
+  if (!provider) return [];
+  return [
+    "-c",
+    'model_provider="magpie"',
+    "-c",
+    'model_providers.magpie.name="Magpie"',
+    "-c",
+    `model_providers.magpie.base_url="${provider.origin}/v1"`,
+    "-c",
+    'model_providers.magpie.wire_api="responses"',
+    "-c",
+    `model_providers.magpie.experimental_bearer_token="${MAGPIE_APPLICATION_KEY}"`,
+  ];
 }
 
 type Frame = Record<string, unknown>;
@@ -89,6 +133,9 @@ const claude: CliAdapter = {
     "--output-format",
     "stream-json",
     "--include-partial-messages",
+    ...(options?.provider
+      ? ["--settings", magpieSettings(options.provider, model)]
+      : []),
     ...(model ? ["--model", model] : []),
     ...(options?.effort ? ["--effort", options.effort] : []),
     ...(id ? ["--resume", id] : []),
@@ -143,9 +190,12 @@ const claude: CliAdapter = {
 const codex: CliAdapter = {
   capabilities,
   args: (id, model, options) => {
-    const effortArgs = options?.effort
-      ? ["-c", `model_reasoning_effort=${options.effort}`]
-      : [];
+    const effortArgs = [
+      ...magpieProviderArgs(options?.provider),
+      ...(options?.effort
+        ? ["-c", `model_reasoning_effort=${options.effort}`]
+        : []),
+    ];
     if (id && options?.fork) {
       // `codex exec fork` 不接受 `--sandbox`；在其子命令参数里显式指定模型与强度。
       return [

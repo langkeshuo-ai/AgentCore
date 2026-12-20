@@ -5,6 +5,7 @@ import { join, parse } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { CliEvent, CliTurn } from "../cli-adapters";
 import { CliSessionManager, type RunTurn } from "../cli-sessions/manager";
+import { permissiveMagpie } from "./magpieTestKit";
 
 const nativeA = "33333333-3333-4333-8333-333333333333";
 const nativeB = "44444444-4444-4444-8444-444444444444";
@@ -58,6 +59,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     overrides: Partial<ConstructorParameters<typeof CliSessionManager>[0]> = {},
   ) {
     return new CliSessionManager({
+      magpie: permissiveMagpie(),
       rootDir: join(rootDir, "cli-sessions"),
       worktreeRootDir: join(rootDir, "worktrees"),
       run,
@@ -82,11 +84,13 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     const manager = makeManager(basicRun());
     const first = await manager.create({
       agent: "claude",
+      model: "test/model",
       cwd: workspace,
       worktree: { enabled: true },
     });
     const second = await manager.create({
       agent: "claude",
+      model: "test/model",
       cwd: workspace,
       worktree: { enabled: true, branch: "feature/two" },
     });
@@ -122,6 +126,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     await expect(
       manager.create({
         agent: "claude",
+        model: "test/model",
         cwd: plain,
         worktree: { enabled: true },
       }),
@@ -130,6 +135,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     await expect(
       manager.create({
         agent: "claude",
+        model: "test/model",
         cwd: workspace,
         worktree: { enabled: true, branch: "bad..branch" },
       }),
@@ -137,6 +143,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     await expect(
       manager.create({
         agent: "claude",
+        model: "test/model",
         cwd: workspace,
         worktree: { enabled: true, path: "relative/path" },
       }),
@@ -144,6 +151,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     await expect(
       manager.create({
         agent: "claude",
+        model: "test/model",
         cwd: workspace,
         worktree: { enabled: true, path: parse(workspace).root },
       }),
@@ -151,6 +159,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     await expect(
       manager.create({
         agent: "claude",
+        model: "test/model",
         cwd: workspace,
         worktree: { enabled: true, path: homedir() },
       }),
@@ -158,6 +167,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     await expect(
       manager.create({
         agent: "claude",
+        model: "test/model",
         cwd: workspace,
         worktree: { enabled: true, path: join(rootDir, "worktrees") },
       }),
@@ -165,6 +175,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     await expect(
       manager.create({
         agent: "claude",
+        model: "test/model",
         cwd: workspace,
         worktree: { enabled: true, path: join(rootDir, "worktrees") },
       }),
@@ -172,6 +183,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     // 分支已存在拒绝。
     const existing = await manager.create({
       agent: "claude",
+      model: "test/model",
       cwd: workspace,
       worktree: { enabled: true, branch: "dup-branch" },
     });
@@ -179,6 +191,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     await expect(
       manager.create({
         agent: "claude",
+        model: "test/model",
         cwd: workspace,
         worktree: { enabled: true, branch: "dup-branch" },
       }),
@@ -187,6 +200,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     await expect(
       manager.create({
         agent: "claude",
+        model: "test/model",
         cwd: workspace,
         // @ts-expect-error 非法入参
         worktree: { enabled: "yes" },
@@ -212,6 +226,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     const manager = makeManager(run);
     const created = await manager.create({
       agent: "claude",
+      model: "test/model",
       cwd: workspace,
       worktree: { enabled: true },
     });
@@ -264,6 +279,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     const manager = makeManager(basicRun());
     const created = await manager.create({
       agent: "claude",
+      model: "test/model",
       cwd: workspace,
       worktree: { enabled: true },
     });
@@ -364,7 +380,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
         yield { type: "done" };
       })();
     const manager = makeManager(run);
-    const created = await manager.create({ agent: "claude", cwd: workspace });
+    const created = await manager.create({ agent: "claude", cwd: workspace, model: "test/model" });
     const id = created.session.id;
     await manager.send(id, "只有一问");
     await manager.idle(id);
@@ -484,7 +500,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
         yield { type: "done" };
       })();
     const manager = makeManager(run);
-    const created = await manager.create({ agent: "claude", cwd: workspace });
+    const created = await manager.create({ agent: "claude", cwd: workspace, model: "test/model" });
     const id = created.session.id;
     for (const prompt of ["一", "二", "三"]) {
       await manager.send(id, prompt);
@@ -550,6 +566,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     const manager = makeManager(run);
     const created = await manager.create({
       agent: "claude",
+      model: "test/model",
       cwd: workspace,
       worktree: { enabled: true },
     });
@@ -624,7 +641,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     ).toBe("version-1\n");
 
     // 安全拒绝：非 worktree 会话、缺失快照、非法 scope / turnId。
-    const plain = await manager.create({ agent: "claude", cwd: workspace });
+    const plain = await manager.create({ agent: "claude", cwd: workspace, model: "test/model" });
     await manager.send(plain.session.id, "无 worktree");
     await manager.idle(plain.session.id);
     const plainTurn = must(
@@ -667,6 +684,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     );
     const running = await blocking.create({
       agent: "claude",
+      model: "test/model",
       cwd: workspace,
       worktree: { enabled: true },
     });

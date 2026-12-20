@@ -382,6 +382,9 @@ const terminalApi: TerminalApi = {
 };
 
 const localCliApi: LocalCliApi = {
+  magpieStatus: () => ipcRenderer.invoke(LOCAL_CLI_CHANNELS.magpieStatus),
+  listModels: () => ipcRenderer.invoke(LOCAL_CLI_CHANNELS.listModels),
+  refreshMagpie: () => ipcRenderer.invoke(LOCAL_CLI_CHANNELS.refreshMagpie),
   listSessions: () => ipcRenderer.invoke(LOCAL_CLI_CHANNELS.listSessions),
   createSession: (input) =>
     ipcRenderer.invoke(LOCAL_CLI_CHANNELS.createSession, input),

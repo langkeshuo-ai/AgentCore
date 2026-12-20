@@ -32,6 +32,7 @@ vi.mock("electron", () => ({
 
 import type { CliEvent } from "../cli-adapters";
 import { CliSessionManager, type RunTurn } from "../cli-sessions/manager";
+import { permissiveMagpie } from "./magpieTestKit";
 import {
   registerLocalCliAutomationIpc,
   shutdownLocalCliAutomation,
@@ -69,6 +70,7 @@ afterEach(async () => {
 describe("本地 CLI 自动化 IPC 服务", () => {
   it("注册全部通道并校验入参，创建/广播自动化与任务", async () => {
     const manager = new CliSessionManager({
+      magpie: permissiveMagpie(),
       rootDir: join(rootDir, "cli-sessions"),
       run,
     });
@@ -112,8 +114,9 @@ describe("本地 CLI 自动化 IPC 服务", () => {
         name: "ipc-job",
         cron: "0 9 * * *",
         cwd: workspace,
+        model: "test/model",
         prompt: "hello ipc",
-        fallback: ["codex"],
+        fallback: ["codex:test/fallback"],
         once: true,
         reuseSession: "fresh",
       },
@@ -152,8 +155,8 @@ describe("本地 CLI 自动化 IPC 服务", () => {
     );
     expect(listed.map((item) => item.id)).toEqual([created.id]);
 
-    const from = await manager.create({ agent: "claude", cwd: workspace });
-    const to = await manager.create({ agent: "codex", cwd: workspace });
+    const from = await manager.create({ agent: "claude", cwd: workspace, model: "test/model" });
+    const to = await manager.create({ agent: "codex", cwd: workspace, model: "test/model" });
     const task = await invoke<{ id: string; status: string }>(
       LOCAL_CLI_AUTOMATION_CHANNELS.dispatchTask,
       {
@@ -195,6 +198,7 @@ describe("本地 CLI 自动化 IPC 服务", () => {
 
   it("shutdown 后重新注册可再次工作", async () => {
     const manager = new CliSessionManager({
+      magpie: permissiveMagpie(),
       rootDir: join(rootDir, "cli-sessions"),
       run,
     });

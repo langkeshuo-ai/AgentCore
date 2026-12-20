@@ -143,9 +143,29 @@ async function createSession(agent) {
     const el = document.querySelector('select[aria-label="工作区"]');
     return el && el.value && el.value.length > 0;
   });
-  await page.getByLabel("模型（可选）").fill(model);
+  await page.waitForFunction(
+    (target) => {
+      const el = document.querySelector('[data-testid="local-cli-model"]');
+      return (
+        el &&
+        !el.disabled &&
+        [...el.options].some((option) => option.value === target)
+      );
+    },
+    model,
+  );
+  await page.getByTestId("local-cli-model").selectOption(model);
+  const previousId =
+    new URL(page.url()).hash.match(/\/local-cli\/([0-9a-f-]{36})/)?.[1] ?? "";
   await page.getByRole("button", { name: "创建会话" }).click();
-  await page.waitForURL(/#\/local-cli\/[0-9a-f-]{36}/, { timeout: 60_000 });
+  await page.waitForFunction(
+    (prev) => {
+      const match = window.location.hash.match(/#\/local-cli\/([0-9a-f-]{36})/);
+      return Boolean(match && match[1] && match[1] !== prev);
+    },
+    previousId,
+    { timeout: 60_000 },
+  );
   const sessionId = new URL(page.url()).hash.split("/").pop();
   assert(sessionId, "session id missing from URL");
   await page.locator(paneSelector(sessionId)).waitFor({ timeout: 30_000 });

@@ -242,6 +242,9 @@ export const LOCAL_CLI_QUEUE_PAUSED_FAILED =
 
 export const LOCAL_CLI_CHANNELS = {
   listSessions: "localCli:listSessions",
+  magpieStatus: "localCli:magpieStatus",
+  listModels: "localCli:listModels",
+  refreshMagpie: "localCli:magpieRefresh",
   createSession: "localCli:createSession",
   getSession: "localCli:getSession",
   sendTurn: "localCli:sendTurn",
@@ -312,9 +315,114 @@ export interface LocalCliDeleteWorktreeResult {
   note: string;
 }
 
+/** Magpie 只读发现状态（与 `apps/server/agentcore/llm/magpie.py` 一致）。 */
+export type LocalCliMagpieState =
+  | "ready"
+  | "unavailable"
+  | "incompatible"
+  | "auth_required"
+  | "empty_catalog";
+
+/** Magpie 在本机回环上的显式错误码（`ErrorPayload.code` 使用）。 */
+export type LocalCliMagpieErrorCode =
+  | "magpie_unavailable"
+  | "magpie_incompatible"
+  | "magpie_auth_required"
+  | "magpie_empty_catalog"
+  | "magpie_model_required"
+  | "magpie_model_missing"
+  | "magpie_effort_invalid";
+
+/** Magpie 只读连接对外投影。 */
+export interface LocalCliMagpieStatus {
+  /** 规范化后的回环 root origin，如 `http://127.0.0.1:3425`；失败时为 null。 */
+  origin: string | null;
+  state: LocalCliMagpieState;
+  version: string | null;
+  message: string;
+}
+
+/** 目录行的价格标签（仅展示；单位为 Magpie 返回值）。 */
+export interface LocalCliMagpiePricing {
+  prompt: string | null;
+  completion: string | null;
+  inputCacheRead: string | null;
+  inputCacheWrite: string | null;
+}
+
+/** Magpie 目录行投影。`nativeEndpoints` 与 `pricing` 仅作展示，不用于过滤模型。 */
+export interface LocalCliMagpieModel {
+  /** 完整不透明 ID（不拆斜杠）；数据库与会话始终保存该原始 ID。 */
+  id: string;
+  displayName: string;
+  vendor: string;
+  contextLength: number | null;
+  maxOutputTokens: number | null;
+  capabilities: {
+    tools: boolean;
+    reasoning: boolean;
+    vision: boolean;
+  };
+  /** 来自 Magpie `reasoning_levels`（可能包含 `ultra` / `persistent`）。 */
+  reasoningLevels: string[];
+  nativeEndpoints: string[];
+  /** null 表示免费。 */
+  pricing: LocalCliMagpiePricing | null;
+}
+
+/** 连接状态 + 当前聊天模型目录（只读发现快照）。 */
+export interface LocalCliMagpieCatalog {
+  status: LocalCliMagpieStatus;
+  models: LocalCliMagpieModel[];
+}
+
+/** 状态 → 中文文案（与 `apps/server/agentcore/llm/magpie.py` `_MESSAGES` 完全一致）。 */
+export const MAGPIE_MESSAGES = {
+  unavailable: "暂时无法连接本机 Magpie，请确认 Magpie 已运行后重试。",
+  incompatible: "本机服务不是兼容的 Magpie，或模型目录格式无效。",
+  auth_required: "Magpie 拒绝了连接，请在 Magpie 中检查访问权限。",
+  empty_catalog: "Magpie 中没有可用的聊天模型，请在 Magpie 中启用模型。",
+  policy_blocked: "严格本地策略无法证明所有上游及 fallback 均在本机，已在发送前阻止请求。",
+  ready: "Magpie 已连接；模型可能按 Magpie 的既有路由访问云端。",
+} as const;
+
+export const MAGPIE_MODEL_MESSAGES = {
+  required: "请从 Magpie 当前目录选择聊天模型。",
+  missing: "请从 Magpie 当前目录重新选择聊天模型；不会替换旧选择。",
+} as const;
+
+/** Claude `--effort` 只接受这些档位；Codex 接受目录声明的全部档位。 */
+export const CLAUDE_EFFORT_LEVELS = [
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
+
+/** 某模型在指定 CLI 上可用的推理档位（由目录生成，不写死全局白名单）。 */
+export function effortOptionsFor(
+  agent: LocalCliAgent,
+  model: LocalCliMagpieModel | null | undefined,
+): string[] {
+  const levels = model?.reasoningLevels ?? [];
+  if (agent === "claude") {
+    return levels.filter((level) =>
+      (CLAUDE_EFFORT_LEVELS as readonly string[]).includes(level),
+    );
+  }
+  return [...levels];
+}
+
 /** 暴露在 `window.localCliApi` 上的 renderer 端 API 面。 */
 export interface LocalCliApi {
   listSessions(): Promise<LocalCliSessionView[]>;
+  /** 当前 Magpie 只读连接状态。 */
+  magpieStatus(): Promise<LocalCliMagpieStatus>;
+  /** 当前 Magpie 聊天模型目录（带缓存；不可用时返回空列表与状态）。 */
+  listModels(): Promise<LocalCliMagpieCatalog>;
+  /** 清除发现缓存并重新读取 Magpie 目录。 */
+  refreshMagpie(): Promise<LocalCliMagpieCatalog>;
   createSession(
     input: LocalCliCreateSessionInput,
   ): Promise<LocalCliSessionView>;

@@ -147,7 +147,18 @@ async function createSession(role) {
     const el = document.querySelector('select[aria-label="工作区"]');
     return Boolean(el?.value);
   });
-  await page.getByLabel("模型（可选）").fill(model);
+  await page.waitForFunction(
+    (target) => {
+      const el = document.querySelector('[data-testid="local-cli-model"]');
+      return (
+        el &&
+        !el.disabled &&
+        [...el.options].some((option) => option.value === target)
+      );
+    },
+    model,
+  );
+  await page.getByTestId("local-cli-model").selectOption(model);
   const before = currentSessionId();
   await page.getByRole("button", { name: "创建会话" }).click();
   await waitFor(
@@ -207,7 +218,18 @@ async function createPromptSchedule() {
   await page.getByTestId("automation-prompt").fill(
     "请只回复：AUTO_PROMPT_OK。不要使用任何工具。",
   );
-  await page.getByTestId("automation-model").fill(model);
+  await page.waitForFunction(
+    (target) => {
+      const el = document.querySelector('[data-testid="automation-model"]');
+      return (
+        el &&
+        !el.disabled &&
+        [...el.options].some((option) => option.value === target)
+      );
+    },
+    model,
+  );
+  await page.getByTestId("automation-model").selectOption(model);
   await page.getByTestId("automation-submit").click();
   await scheduleRow("auto-verify-prompt").waitFor({ timeout: 30_000 });
   return waitFor(

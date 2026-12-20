@@ -2,10 +2,16 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
+import { isValidModelId, MAGPIE_APPLICATION_KEY } from "../magpie-discovery";
 import { killProcessTree, treeSpawnOptions } from "../proc-tree";
-import { type CliEvent, adapters, object } from "./protocol";
+import { type CliEvent, type CliProvider, adapters, object } from "./protocol";
 
-export { adapters, type CliAdapter, type CliEvent } from "./protocol";
+export {
+  adapters,
+  type CliAdapter,
+  type CliEvent,
+  type CliProvider,
+} from "./protocol";
 type Agent = keyof typeof adapters;
 export interface CliTurn {
   cwd: string;
@@ -15,6 +21,8 @@ export interface CliTurn {
   model?: string;
   /** 可选推理强度：Claude `--effort`，Codex `model_reasoning_effort`。 */
   effort?: string;
+  /** 模型链路：Magpie 模式显式注入端点与凭据，不继承用户原生配置里的凭据。 */
+  provider?: CliProvider;
   /** 配合 `sessionId`：请求 CLI 原生 fork 出新会话（返回的新会话 ID 必须与源不同）。 */
   forkSession?: boolean;
   signal?: AbortSignal;
@@ -44,7 +52,7 @@ function executable(agent: Agent) {
   }
 }
 
-function environment(agent: Agent) {
+function environment(agent: Agent, provider?: CliProvider) {
   const keys = [
     "PATH",
     "HOME",
@@ -66,6 +74,19 @@ function environment(agent: Agent) {
     "NODE_EXTRA_CA_CERTS",
     "XDG_CONFIG_HOME",
   ];
+  if (provider) {
+    // Magpie 模式：继承用户 CLI 配置目录（保留 MCP、技能、hooks），
+    // 但不透传任何旧凭据 env；Claude 的端点/凭据通过 env 与 --settings 注入。
+    if (agent === "claude")
+      keys.push("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH");
+    else keys.push("CODEX_HOME");
+    const env = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+    if (agent === "claude") {
+      env.ANTHROPIC_BASE_URL = provider.origin;
+      env.ANTHROPIC_AUTH_TOKEN = MAGPIE_APPLICATION_KEY;
+    }
+    return env;
+  }
   if (agent === "claude")
     keys.push(
       "CLAUDE_CONFIG_DIR",
@@ -84,8 +105,6 @@ function environment(agent: Agent) {
     );
   return Object.fromEntries(keys.map((key) => [key, process.env[key]]));
 }
-
-/** 一个迭代器拥有一轮进程，宿主负责消费，停止或提前 return 时回收进程树。 */
 export async function* runCli(
   agent: Agent,
   turn: CliTurn,
@@ -95,10 +114,19 @@ export async function* runCli(
     throw new Error("Invalid session ID");
   if (turn.forkSession && !sessionId)
     throw new Error("Fork requires a source session ID");
-  if (turn.model !== undefined && !/^[\x21-\x7e]{1,200}$/.test(turn.model))
-    throw new Error("Invalid model");
-  const effortPattern = /^(minimal|low|medium|high|xhigh|max)$/;
-  if (turn.effort !== undefined && !effortPattern.test(turn.effort))
+  if (turn.model !== undefined) {
+    // 数据库存原始 Magpie ID；Claude 的 `[1m]` 仅作为传参装饰。
+    const base =
+      agent === "claude" && turn.model.endsWith("[1m]")
+        ? turn.model.slice(0, -4)
+        : turn.model;
+    if (!isValidModelId(base)) throw new Error("Invalid model");
+  }
+  // 档位是否属于所选模型由目录校验（manager）；这里只校验安全参数语法。
+  if (
+    turn.effort !== undefined &&
+    !/^[a-z][a-z0-9_-]{0,31}$/.test(turn.effort)
+  )
     throw new Error("Invalid effort");
   if (!isAbsolute(cwd) || !turn.prompt.trim())
     throw new Error("Expected absolute cwd and prompt");
@@ -114,12 +142,13 @@ export async function* runCli(
       ...adapter.args(sessionId, turn.model, {
         ...(turn.forkSession ? { fork: true } : {}),
         ...(turn.effort ? { effort: turn.effort } : {}),
+        ...(turn.provider ? { provider: turn.provider } : {}),
       }),
     ],
     {
       cwd,
       windowsHide: true,
-      env: turn.env ?? environment(agent),
+      env: turn.env ?? environment(agent, turn.provider),
       ...treeSpawnOptions(),
     },
   );

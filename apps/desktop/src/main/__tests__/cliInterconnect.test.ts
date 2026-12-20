@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { CliEvent, CliTurn } from "../cli-adapters";
 import { LocalCliAutomationService } from "../cli-sessions/automation";
 import { CliSessionManager, type RunTurn } from "../cli-sessions/manager";
+import { permissiveMagpie } from "./magpieTestKit";
 
 interface RunCall {
   agent: string;
@@ -49,6 +50,7 @@ describe("本地 CLI 会话互联：任务派发与结果回传", () => {
   async function setup() {
     const calls: RunCall[] = [];
     const manager = new CliSessionManager({
+      magpie: permissiveMagpie(),
       rootDir: join(rootDir, "cli-sessions"),
       run: makeRun(calls),
     });
@@ -57,8 +59,8 @@ describe("本地 CLI 会话互联：任务派发与结果回传", () => {
       rootDir: join(rootDir, "automation"),
       autoStart: false,
     });
-    const from = await manager.create({ agent: "claude", cwd: workspace });
-    const to = await manager.create({ agent: "codex", cwd: workspace });
+    const from = await manager.create({ agent: "claude", cwd: workspace, model: "test/model" });
+    const to = await manager.create({ agent: "codex", cwd: workspace, model: "test/model" });
     return {
       manager,
       service,
@@ -255,6 +257,7 @@ describe("本地 CLI 会话互联：任务派发与结果回传", () => {
 
     const reloaded = new LocalCliAutomationService({
       manager: new CliSessionManager({
+      magpie: permissiveMagpie(),
         rootDir: join(rootDir, "cli-sessions"),
         run: makeRun([]),
       }),

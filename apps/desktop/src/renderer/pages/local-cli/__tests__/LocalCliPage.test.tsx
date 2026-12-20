@@ -17,6 +17,10 @@ import {
   LOCAL_CLI_INTERACT_FALLBACK,
   LOCAL_CLI_REWIND_NOTE,
   LOCAL_CLI_STEER_FALLBACK,
+  MAGPIE_MESSAGES,
+  MAGPIE_MODEL_MESSAGES,
+  type LocalCliMagpieCatalog,
+  type LocalCliMagpieModel,
 } from "@shared/local-cli-contract";
 // @vitest-environment jsdom
 import {
@@ -101,8 +105,71 @@ function queueEntry(
   };
 }
 
+const MAGPIE_MODELS: LocalCliMagpieModel[] = [
+  {
+    id: "test/claude-model",
+    displayName: "Claude Test",
+    vendor: "test",
+    contextLength: 1_000_000,
+    maxOutputTokens: 16_384,
+    capabilities: { tools: true, reasoning: true, vision: false },
+    reasoningLevels: ["low", "medium", "high", "max"],
+    nativeEndpoints: ["/v1/chat/completions"],
+    pricing: null,
+  },
+  {
+    id: "test/codex-model",
+    displayName: "Codex Test",
+    vendor: "test",
+    contextLength: 128_000,
+    maxOutputTokens: 8_192,
+    capabilities: { tools: true, reasoning: true, vision: false },
+    reasoningLevels: ["low", "high", "max", "ultra"],
+    nativeEndpoints: ["/v1/chat/completions"],
+    pricing: {
+      prompt: "0.1",
+      completion: "0.2",
+      inputCacheRead: null,
+      inputCacheWrite: null,
+    },
+  },
+];
+
+const MAGPIE_READY: LocalCliMagpieCatalog = {
+  status: {
+    origin: "http://127.0.0.1:3425",
+    state: "ready",
+    version: "0.1.6651",
+    message: MAGPIE_MESSAGES.ready,
+  },
+  models: MAGPIE_MODELS,
+};
+
+const MAGPIE_OFFLINE: LocalCliMagpieCatalog = {
+  status: {
+    origin: null,
+    state: "unavailable",
+    version: null,
+    message: MAGPIE_MESSAGES.unavailable,
+  },
+  models: [],
+};
+
+const MAGPIE_EMPTY: LocalCliMagpieCatalog = {
+  status: {
+    origin: "http://127.0.0.1:3425",
+    state: "empty_catalog",
+    version: "0.1.6651",
+    message: MAGPIE_MESSAGES.empty_catalog,
+  },
+  models: [],
+};
+
 function makeApi(overrides: Partial<LocalCliApi> = {}): LocalCliApi {
   return {
+    magpieStatus: vi.fn().mockResolvedValue(MAGPIE_READY.status),
+    listModels: vi.fn().mockResolvedValue(MAGPIE_READY),
+    refreshMagpie: vi.fn().mockResolvedValue(MAGPIE_READY),
     listSessions: vi.fn().mockResolvedValue([]),
     createSession: vi.fn(),
     getSession: vi.fn(),
@@ -242,7 +309,7 @@ describe("LocalCliPage", () => {
     expect(emit).toBeTypeOf("function");
   }, 20000);
 
-  it("新建会话时提交 agent、已授权工作区与可选模型并进入新会话", async () => {
+  it("新建会话时提交 agent、已授权工作区与目录选择的模型并进入新会话", async () => {
     const meta = sessionMeta({
       id: "s2",
       title: "",
@@ -274,9 +341,14 @@ describe("LocalCliPage", () => {
         ROOTS[0].absPath,
       );
     });
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("local-cli-model") as HTMLSelectElement).disabled,
+      ).toBe(false),
+    );
     fireEvent.change(agentSelect, { target: { value: "codex" } });
-    fireEvent.change(screen.getByLabelText("模型（可选）"), {
-      target: { value: "  m-1  " },
+    fireEvent.change(screen.getByTestId("local-cli-model"), {
+      target: { value: "test/codex-model" },
     });
     fireEvent.click(screen.getByRole("button", { name: "创建会话" }));
 
@@ -284,7 +356,7 @@ describe("LocalCliPage", () => {
       expect(api.createSession).toHaveBeenCalledWith({
         agent: "codex",
         cwd: "C:\\work\\demo",
-        model: "m-1",
+        model: "test/codex-model",
       });
     });
     await waitFor(() => expect(api.getSession).toHaveBeenCalledWith("s2"));
@@ -713,6 +785,14 @@ describe("LocalCliPage", () => {
         ROOTS[0].absPath,
       );
     });
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("local-cli-model") as HTMLSelectElement).disabled,
+      ).toBe(false),
+    );
+    fireEvent.change(screen.getByTestId("local-cli-model"), {
+      target: { value: "test/claude-model" },
+    });
     fireEvent.click(screen.getByLabelText("在独立 worktree 中运行"));
     fireEvent.change(screen.getByLabelText("worktree 分支（可选）"), {
       target: { value: "wt-branch" },
@@ -722,6 +802,7 @@ describe("LocalCliPage", () => {
       expect(api.createSession).toHaveBeenCalledWith({
         agent: "claude",
         cwd: "C:\\work\\demo",
+        model: "test/claude-model",
         worktree: { enabled: true, branch: "wt-branch" },
       });
     });
@@ -925,6 +1006,161 @@ describe("LocalCliPage", () => {
         deleteWorktree: true,
       }),
     );
+  }, 20000);
+
+  it("连接状态卡片展示版本、模型数与文案，离线或空目录禁止创建", async () => {
+    const offlineApi = makeApi({
+      listModels: vi.fn().mockResolvedValue(MAGPIE_OFFLINE),
+      magpieStatus: vi.fn().mockResolvedValue(MAGPIE_OFFLINE.status),
+    });
+    vi.stubGlobal("localCliApi", offlineApi);
+    vi.stubGlobal("fsApi", { listRoots: vi.fn().mockResolvedValue(ROOTS) });
+    renderPage("/local-cli");
+    await screen.findByText("还没有本地 CLI 会话，点击「新建会话」开始。");
+    fireEvent.click(screen.getByRole("button", { name: "新建会话" }));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("magpie-status-card").getAttribute("data-state"),
+      ).toBe("unavailable"),
+    );
+    expect(screen.getByTestId("magpie-version").textContent).toContain("未知");
+    expect(screen.getByTestId("magpie-model-count").textContent).toContain(
+      "0",
+    );
+    expect(screen.getByTestId("magpie-status-message").textContent).toBe(
+      MAGPIE_MESSAGES.unavailable,
+    );
+    const offlineButton = screen.getByRole("button", {
+      name: "创建会话",
+    }) as HTMLButtonElement;
+    expect(offlineButton.disabled).toBe(true);
+    expect(offlineApi.createSession).not.toHaveBeenCalled();
+    cleanup();
+
+    const emptyApi = makeApi({
+      listModels: vi.fn().mockResolvedValue(MAGPIE_EMPTY),
+      magpieStatus: vi.fn().mockResolvedValue(MAGPIE_EMPTY.status),
+    });
+    vi.stubGlobal("localCliApi", emptyApi);
+    vi.stubGlobal("fsApi", { listRoots: vi.fn().mockResolvedValue(ROOTS) });
+    renderPage("/local-cli");
+    await screen.findByText("还没有本地 CLI 会话，点击「新建会话」开始。");
+    fireEvent.click(screen.getByRole("button", { name: "新建会话" }));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("magpie-status-card").getAttribute("data-state"),
+      ).toBe("empty_catalog"),
+    );
+    expect(screen.getByTestId("magpie-status-message").textContent).toBe(
+      MAGPIE_MESSAGES.empty_catalog,
+    );
+    expect(screen.getByTestId("magpie-version").textContent).toContain(
+      "0.1.6651",
+    );
+    expect(
+      (screen.getByRole("button", { name: "创建会话" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  }, 20000);
+
+  it("模型目录选项带显示名/vendor/上下文/价格，未选模型提交给出明确提示且支持刷新", async () => {
+    const api = makeApi({
+      refreshMagpie: vi.fn().mockResolvedValue(MAGPIE_READY),
+    });
+    vi.stubGlobal("localCliApi", api);
+    vi.stubGlobal("fsApi", { listRoots: vi.fn().mockResolvedValue(ROOTS) });
+    renderPage("/local-cli");
+    await screen.findByText("还没有本地 CLI 会话，点击「新建会话」开始。");
+    fireEvent.click(screen.getByRole("button", { name: "新建会话" }));
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("local-cli-model") as HTMLSelectElement).disabled,
+      ).toBe(false),
+    );
+    const select = screen.getByTestId(
+      "local-cli-model",
+    ) as HTMLSelectElement;
+    const labels = [...select.options].map((option) => option.textContent);
+    expect(
+      labels.some(
+        (label) =>
+          label?.includes("Claude Test") &&
+          label.includes("test") &&
+          label.includes("1M 上下文") &&
+          label.includes("免费"),
+      ),
+    ).toBe(true);
+    expect(
+      labels.some(
+        (label) =>
+          label?.includes("Codex Test") &&
+          label.includes("128K 上下文") &&
+          label.includes("付费"),
+      ),
+    ).toBe(true);
+    expect(screen.getByTestId("magpie-version").textContent).toContain(
+      "0.1.6651",
+    );
+    expect(screen.getByTestId("magpie-model-count").textContent).toContain(
+      "2",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "创建会话" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      MAGPIE_MODEL_MESSAGES.required,
+    );
+    expect(api.createSession).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("magpie-refresh"));
+    await waitFor(() => expect(api.refreshMagpie).toHaveBeenCalledTimes(1));
+    fireEvent.change(select, { target: { value: "test/claude-model" } });
+    fireEvent.click(screen.getByRole("button", { name: "创建会话" }));
+    await waitFor(() =>
+      expect(api.createSession).toHaveBeenCalledWith({
+        agent: "claude",
+        cwd: "C:\\work\\demo",
+        model: "test/claude-model",
+      }),
+    );
+  }, 20000);
+
+  it("已选模型从目录消失后保留旧选择并明确报错，不自动替换", async () => {
+    const withoutCodex: LocalCliMagpieCatalog = {
+      ...MAGPIE_READY,
+      models: MAGPIE_MODELS.filter((row) => row.id !== "test/codex-model"),
+    };
+    const api = makeApi({
+      refreshMagpie: vi.fn().mockResolvedValue(withoutCodex),
+    });
+    vi.stubGlobal("localCliApi", api);
+    vi.stubGlobal("fsApi", { listRoots: vi.fn().mockResolvedValue(ROOTS) });
+    renderPage("/local-cli");
+    await screen.findByText("还没有本地 CLI 会话，点击「新建会话」开始。");
+    fireEvent.click(screen.getByRole("button", { name: "新建会话" }));
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("local-cli-model") as HTMLSelectElement).disabled,
+      ).toBe(false),
+    );
+    const select = screen.getByTestId(
+      "local-cli-model",
+    ) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: "test/codex-model" } });
+    fireEvent.click(screen.getByTestId("magpie-refresh"));
+    await screen.findByTestId("local-cli-model-stale");
+    expect(select.value).toBe("test/codex-model");
+    expect(
+      [...select.options].some(
+        (option) =>
+          option.value === "test/codex-model" &&
+          option.textContent?.includes("不在当前目录"),
+      ),
+    ).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "创建会话" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      MAGPIE_MODEL_MESSAGES.missing,
+    );
+    expect(api.createSession).not.toHaveBeenCalled();
   }, 20000);
 
   it("没有本地 CLI 桥接时提示仅桌面端可用", () => {

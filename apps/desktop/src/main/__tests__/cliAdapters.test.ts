@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type CliEvent, adapters, runCli } from "../cli-adapters";
+import { MAGPIE_APPLICATION_KEY } from "../magpie-discovery";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const init = { type: "thread.started", thread_id: id };
@@ -188,7 +189,7 @@ describe("本地 CLI 单轮", () => {
         runCli("codex", {
           cwd: process.cwd(),
           prompt: "hi",
-          effort: "extreme",
+          effort: "extreme!",
           command: [process.execPath, "-e", "", "--"],
         }),
       ),
@@ -290,4 +291,211 @@ describe("本地 CLI 单轮", () => {
     }
     expect(events).toEqual(["session", "stopped"]);
   }, 10000);
+});
+
+describe("Magpie 模型链路（provider 注入与凭据隔离）", () => {
+  const origin = "http://127.0.0.1:3425";
+  const provider = { kind: "magpie" as const, origin };
+  const model = "691/deepseek/deepseek-v4.1-flash-1214-free";
+
+  it("Claude 用内联 --settings 覆盖用户 settings env，小模型 env 指向所选模型", () => {
+    const args = adapters.claude.args(id, `${model}[1m]`, {
+      provider,
+      effort: "max",
+      fork: true,
+    });
+    const index = args.indexOf("--settings");
+    expect(index).toBeGreaterThan(-1);
+    const settings = JSON.parse(args[index + 1]);
+    expect(settings).toEqual({
+      env: {
+        ANTHROPIC_BASE_URL: origin,
+        ANTHROPIC_AUTH_TOKEN: MAGPIE_APPLICATION_KEY,
+        ANTHROPIC_API_KEY: "",
+        ANTHROPIC_MODEL: model,
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: model,
+        ANTHROPIC_SMALL_FAST_MODEL: model,
+        ANTHROPIC_DEFAULT_SONNET_MODEL: model,
+        ANTHROPIC_DEFAULT_OPUS_MODEL: model,
+      },
+    });
+    expect(args[args.indexOf("--model") + 1]).toBe(`${model}[1m]`);
+    expect(args[args.indexOf("--effort") + 1]).toBe("max");
+    expect(args.slice(args.indexOf("--resume"))).toEqual([
+      "--resume",
+      id,
+      "--fork-session",
+    ]);
+    const plain = adapters.claude.args(id, model);
+    expect(plain).not.toContain("--settings");
+  });
+
+  it.each([false, true])(
+    "Codex 普通/恢复与 fork 路径都注入 magpie provider（fork=%s）",
+    (fork) => {
+      const args = adapters.codex.args(id, model, {
+        provider,
+        fork,
+        effort: "ultra",
+      });
+      const pairs: Array<[string, string]> = [];
+      for (let i = 0; i < args.length - 1; i += 1) {
+        if (args[i] === "-c") pairs.push([args[i], args[i + 1]]);
+      }
+      const values = pairs.map(([, value]) => value);
+      expect(values).toContain('model_provider="magpie"');
+      expect(values).toContain('model_providers.magpie.name="Magpie"');
+      expect(values).toContain(
+        'model_providers.magpie.base_url="http://127.0.0.1:3425/v1"',
+      );
+      expect(values).toContain('model_providers.magpie.wire_api="responses"');
+      expect(values).toContain(
+        `model_providers.magpie.experimental_bearer_token="${MAGPIE_APPLICATION_KEY}"`,
+      );
+      expect(values).toContain("model_reasoning_effort=ultra");
+      expect(args).toContain(id);
+      expect(args.at(-1)).toBe("-");
+      const plain = adapters.codex.args(id, model);
+      expect(plain).not.toContain("-c");
+    },
+  );
+
+  it("Magpie 模式只继承配置目录，清掉旧 ANTHROPIC_* / OPENAI_* / CODEX_API_KEY", async () => {
+    const saved = {
+      apiKey: process.env.ANTHROPIC_API_KEY,
+      authToken: process.env.ANTHROPIC_AUTH_TOKEN,
+      baseUrl: process.env.ANTHROPIC_BASE_URL,
+      claudeModel: process.env.ANTHROPIC_MODEL,
+      openaiKey: process.env.OPENAI_API_KEY,
+      openaiBase: process.env.OPENAI_BASE_URL,
+      codexKey: process.env.CODEX_API_KEY,
+      claudeDir: process.env.CLAUDE_CONFIG_DIR,
+      codexHome: process.env.CODEX_HOME,
+    };
+    process.env.ANTHROPIC_API_KEY = "old-anthropic-key";
+    process.env.ANTHROPIC_AUTH_TOKEN = "old-token";
+    process.env.ANTHROPIC_BASE_URL = "https://old.example";
+    process.env.ANTHROPIC_MODEL = "old-model";
+    process.env.OPENAI_API_KEY = "old-openai-key";
+    process.env.OPENAI_BASE_URL = "https://old.openai.example";
+    process.env.CODEX_API_KEY = "old-codex-key";
+    process.env.CLAUDE_CONFIG_DIR = "C:/claude-config-test";
+    process.env.CODEX_HOME = "C:/codex-home-test";
+    try {
+      const claudeSource = `console.log(JSON.stringify({type:'system',subtype:'init',session_id:'${id}'}));console.log(JSON.stringify({type:'assistant',message:{content:[{type:'text',text:JSON.stringify({env:{API_KEY:process.env.ANTHROPIC_API_KEY??null,AUTH:process.env.ANTHROPIC_AUTH_TOKEN??null,BASE:process.env.ANTHROPIC_BASE_URL??null,MODEL:process.env.ANTHROPIC_MODEL??null,OPENAI:process.env.OPENAI_API_KEY??null,CODEX:process.env.CODEX_API_KEY??null,DIR:process.env.CLAUDE_CONFIG_DIR??null}})}]}}));console.log(JSON.stringify({type:'result',subtype:'success',usage:{input_tokens:1,output_tokens:1}}));`;
+      const claudeEvents = await collect(
+        runCli("claude", {
+          cwd: process.cwd(),
+          prompt: "hi",
+          model: `${model}[1m]`,
+          provider,
+          command: [process.execPath, "-e", claudeSource, "--"],
+        }),
+      );
+      expect(claudeEvents.at(-1)).toEqual({ type: "done" });
+      const claudeText = claudeEvents.find(
+        (event) => event.type === "content_delta",
+      );
+      expect(claudeText?.type).toBe("content_delta");
+      if (claudeText?.type === "content_delta") {
+        expect(JSON.parse(claudeText.delta)).toEqual({
+          env: {
+            API_KEY: null,
+            AUTH: MAGPIE_APPLICATION_KEY,
+            BASE: origin,
+            MODEL: null,
+            OPENAI: null,
+            CODEX: null,
+            DIR: "C:/claude-config-test",
+          },
+        });
+      }
+
+      const codexSource = `console.log(JSON.stringify({type:'thread.started',thread_id:'${id}'}));console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:JSON.stringify({env:{API_KEY:process.env.OPENAI_API_KEY??null,OPENAI_BASE:process.env.OPENAI_BASE_URL??null,CODEX:process.env.CODEX_API_KEY??null,ANTHROPIC:process.env.ANTHROPIC_API_KEY??null,HOME:process.env.CODEX_HOME??null},argv:process.argv.slice(2)})}}));console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:1,output_tokens:1}}));`;
+      const codexEvents = await collect(
+        runCli("codex", {
+          cwd: process.cwd(),
+          prompt: "hi",
+          model,
+          provider,
+          command: [process.execPath, "-e", codexSource, "--"],
+        }),
+      );
+      expect(codexEvents.at(-1)).toEqual({ type: "done" });
+      const codexText = codexEvents.find(
+        (event) => event.type === "content_delta",
+      );
+      if (codexText?.type === "content_delta") {
+        const parsed = JSON.parse(codexText.delta);
+        expect(parsed.env).toEqual({
+          API_KEY: null,
+          OPENAI_BASE: null,
+          CODEX: null,
+          ANTHROPIC: null,
+          HOME: "C:/codex-home-test",
+        });
+        expect(parsed.argv).toContain('model_provider="magpie"');
+      } else {
+        throw new Error("missing codex content");
+      }
+
+      // 非 Magpie 模式维持既有透传（脚本/原生模式兼容）。
+      const plainSource = `console.log(JSON.stringify({type:'thread.started',thread_id:'${id}'}));console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:JSON.stringify({key:process.env.OPENAI_API_KEY??null})}}));console.log(JSON.stringify({type:'turn.completed'}));`;
+      const plainEvents = await collect(
+        runCli("codex", {
+          cwd: process.cwd(),
+          prompt: "hi",
+          command: [process.execPath, "-e", plainSource, "--"],
+        }),
+      );
+      const plainText = plainEvents.find(
+        (event) => event.type === "content_delta",
+      );
+      expect(
+        plainText?.type === "content_delta"
+          ? JSON.parse(plainText.delta)
+          : null,
+      ).toEqual({ key: "old-openai-key" });
+    } finally {
+      const restore: Record<string, string | undefined> = {
+        ANTHROPIC_API_KEY: saved.apiKey,
+        ANTHROPIC_AUTH_TOKEN: saved.authToken,
+        ANTHROPIC_BASE_URL: saved.baseUrl,
+        ANTHROPIC_MODEL: saved.claudeModel,
+        OPENAI_API_KEY: saved.openaiKey,
+        OPENAI_BASE_URL: saved.openaiBase,
+        CODEX_API_KEY: saved.codexKey,
+        CLAUDE_CONFIG_DIR: saved.claudeDir,
+        CODEX_HOME: saved.codexHome,
+      };
+      for (const [key, value] of Object.entries(restore)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  }, 20000);
+
+  it("接受目录档位 ultra，拒绝错误语法与对 Codex 的 [1m] 装饰", async () => {
+    const okSource = `console.log('${JSON.stringify(init)}');console.log('${JSON.stringify(done)}')`;
+    const ok = await collect(
+      runCli("codex", {
+        cwd: process.cwd(),
+        prompt: "hi",
+        model,
+        effort: "ultra",
+        command: [process.execPath, "-e", okSource, "--"],
+      }),
+    );
+    expect(ok.at(-1)).toEqual({ type: "done" });
+    await expect(
+      collect(
+        runCli("claude", {
+          cwd: process.cwd(),
+          prompt: "hi",
+          model: " lead",
+          command: [process.execPath, "-e", "", "--"],
+        }),
+      ),
+    ).rejects.toThrow(/model/i);
+  });
 });

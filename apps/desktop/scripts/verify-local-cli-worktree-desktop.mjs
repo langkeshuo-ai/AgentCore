@@ -182,7 +182,18 @@ async function createWorktreeSession() {
     const el = document.querySelector('select[aria-label="工作区"]');
     return Boolean(el?.value);
   });
-  await page.getByLabel("模型（可选）").fill(model);
+  await page.waitForFunction(
+    (target) => {
+      const el = document.querySelector('[data-testid="local-cli-model"]');
+      return (
+        el &&
+        !el.disabled &&
+        [...el.options].some((option) => option.value === target)
+      );
+    },
+    model,
+  );
+  await page.getByTestId("local-cli-model").selectOption(model);
   await page.getByLabel("在独立 worktree 中运行").check();
   await page.getByRole("button", { name: "创建会话" }).click();
   await page.waitForURL(/#\/local-cli\/[0-9a-f-]{36}/, { timeout: 60_000 });

@@ -1,5 +1,10 @@
 // @vitest-environment jsdom
 import type { FsRoot } from "@shared/ipc-contract";
+import {
+  MAGPIE_MESSAGES,
+  MAGPIE_MODEL_MESSAGES,
+  type LocalCliMagpieCatalog,
+} from "@shared/local-cli-contract";
 import type {
   LocalWorkApi,
   LocalWorkArchiveReason,
@@ -33,6 +38,58 @@ const ROOTS: FsRoot[] = [
     addedAt: "2026-12-19T00:00:00.000Z",
   } as FsRoot,
 ];
+
+const MAGPIE_READY: LocalCliMagpieCatalog = {
+  status: {
+    origin: "http://127.0.0.1:3425",
+    state: "ready",
+    version: "0.1.6651",
+    message: MAGPIE_MESSAGES.ready,
+  },
+  models: [
+    {
+      id: "test/claude-model",
+      displayName: "Claude Test",
+      vendor: "test",
+      contextLength: 200_000,
+      maxOutputTokens: 16_384,
+      capabilities: { tools: true, reasoning: true, vision: false },
+      reasoningLevels: ["low", "high", "max"],
+      nativeEndpoints: ["/v1/chat/completions"],
+      pricing: null,
+    },
+    {
+      id: "test/codex-model",
+      displayName: "Codex Test",
+      vendor: "test",
+      contextLength: 128_000,
+      maxOutputTokens: 8_192,
+      capabilities: { tools: true, reasoning: true, vision: false },
+      reasoningLevels: ["low", "high", "ultra"],
+      nativeEndpoints: ["/v1/chat/completions"],
+      pricing: null,
+    },
+  ],
+};
+
+const MAGPIE_OFFLINE: LocalCliMagpieCatalog = {
+  status: {
+    origin: null,
+    state: "unavailable",
+    version: null,
+    message: MAGPIE_MESSAGES.unavailable,
+  },
+  models: [],
+};
+
+function stubMagpie(catalog: LocalCliMagpieCatalog = MAGPIE_READY) {
+  vi.stubGlobal("localCliApi", {
+    magpieStatus: vi.fn().mockResolvedValue(catalog.status),
+    listModels: vi.fn().mockResolvedValue(catalog),
+    refreshMagpie: vi.fn().mockResolvedValue(catalog),
+    listSessions: vi.fn().mockResolvedValue([]),
+  });
+}
 
 const EMPTY_PROGRESS: LocalWorkItemProgress = {
   totalTasks: 0,
@@ -450,6 +507,7 @@ describe("LocalCliAssistantsPage", () => {
   it("新建助手并配置可派发范围，支持编辑与删除", async () => {
     const fixture = makeWorkFixture();
     vi.stubGlobal("localWorkApi", fixture.api);
+    stubMagpie();
     vi.stubGlobal("fsApi", { listRoots: vi.fn().mockResolvedValue(ROOTS) });
     renderAssistants();
 
@@ -464,6 +522,14 @@ describe("LocalCliAssistantsPage", () => {
     fireEvent.change(screen.getByLabelText("助手职责"), {
       target: { value: "拆解并派活" },
     });
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("assistant-model") as HTMLSelectElement).disabled,
+      ).toBe(false),
+    );
+    fireEvent.change(screen.getByTestId("assistant-model"), {
+      target: { value: "test/claude-model" },
+    });
     fireEvent.change(screen.getByLabelText("默认工作区"), {
       target: { value: "C:\\work\\demo" },
     });
@@ -476,7 +542,7 @@ describe("LocalCliAssistantsPage", () => {
         name: "协调者",
         job: "拆解并派活",
         agent: "claude",
-        model: "",
+        model: "test/claude-model",
         effort: undefined,
         workdir: "C:\\work\\demo",
         enabled: true,
@@ -497,15 +563,159 @@ describe("LocalCliAssistantsPage", () => {
   it("必填校验失败时展示错误", async () => {
     const fixture = makeWorkFixture();
     vi.stubGlobal("localWorkApi", fixture.api);
+    stubMagpie();
     vi.stubGlobal("fsApi", { listRoots: vi.fn().mockResolvedValue(ROOTS) });
     renderAssistants();
 
     await screen.findByTestId("assistant-row-dev");
     fireEvent.click(screen.getByTestId("assistant-new"));
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("assistant-save") as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
     fireEvent.click(screen.getByTestId("assistant-save"));
     expect(
       (await screen.findByTestId("assistant-error")).textContent,
     ).toContain("请填写助手 ID、名称与职责");
     expect(fixture.api.saveAssistant).not.toHaveBeenCalled();
+
+    // 填好必填项但未选模型时给出明确提示且不调用 IPC。
+    fireEvent.change(screen.getByLabelText("助手 ID"), {
+      target: { value: "assistant-9" },
+    });
+    fireEvent.change(screen.getByLabelText("助手名称"), {
+      target: { value: "新助手" },
+    });
+    fireEvent.change(screen.getByLabelText("助手职责"), {
+      target: { value: "做点事" },
+    });
+    fireEvent.click(screen.getByTestId("assistant-save"));
+    expect(
+      (await screen.findByTestId("assistant-error")).textContent,
+    ).toContain(MAGPIE_MODEL_MESSAGES.required);
+    expect(fixture.api.saveAssistant).not.toHaveBeenCalled();
+  });
+
+  it("助手模型与推理强度来自 Magpie 目录，离线禁用保存，旧模型不自动替换", async () => {
+    const fixture = makeWorkFixture();
+    vi.stubGlobal("localWorkApi", fixture.api);
+    stubMagpie();
+    vi.stubGlobal("fsApi", { listRoots: vi.fn().mockResolvedValue(ROOTS) });
+    renderAssistants();
+    await screen.findByTestId("assistant-row-dev");
+    fireEvent.click(screen.getByTestId("assistant-new"));
+    fireEvent.change(screen.getByLabelText("助手 ID"), {
+      target: { value: "codex-dev" },
+    });
+    fireEvent.change(screen.getByLabelText("助手名称"), {
+      target: { value: "Codex 助手" },
+    });
+    fireEvent.change(screen.getByLabelText("助手职责"), {
+      target: { value: "写代码" },
+    });
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("assistant-model") as HTMLSelectElement).disabled,
+      ).toBe(false),
+    );
+    expect(screen.getByTestId("magpie-status-card").getAttribute("data-state")).toBe(
+      "ready",
+    );
+    expect(screen.getByTestId("magpie-version").textContent).toContain(
+      "0.1.6651",
+    );
+    fireEvent.change(screen.getByLabelText("CLI 类型"), {
+      target: { value: "codex" },
+    });
+    fireEvent.change(screen.getByTestId("assistant-model"), {
+      target: { value: "test/codex-model" },
+    });
+    const effort = screen.getByTestId(
+      "assistant-effort",
+    ) as HTMLSelectElement;
+    expect([...effort.options].map((o) => o.value)).toContain("ultra");
+    fireEvent.change(effort, { target: { value: "ultra" } });
+    // Claude 不接受 ultra 档位：切换 CLI 后清掉不支持的旧档位。
+    fireEvent.change(screen.getByLabelText("CLI 类型"), {
+      target: { value: "claude" },
+    });
+    await waitFor(() => expect(effort.value).toBe(""));
+    expect([...effort.options].map((o) => o.value)).not.toContain("ultra");
+    fireEvent.change(screen.getByLabelText("CLI 类型"), {
+      target: { value: "codex" },
+    });
+    fireEvent.change(effort, { target: { value: "ultra" } });
+    fireEvent.click(screen.getByTestId("assistant-save"));
+    await waitFor(() =>
+      expect(fixture.api.saveAssistant).toHaveBeenCalledWith({
+        id: "codex-dev",
+        name: "Codex 助手",
+        job: "写代码",
+        agent: "codex",
+        model: "test/codex-model",
+        effort: "ultra",
+        workdir: "",
+        enabled: true,
+        dispatchTo: [],
+      }),
+    );
+    cleanup();
+
+    // 离线：状态卡片展示错误文案，保存按钮禁用。
+    const offlineFixture = makeWorkFixture();
+    vi.stubGlobal("localWorkApi", offlineFixture.api);
+    stubMagpie(MAGPIE_OFFLINE);
+    vi.stubGlobal("fsApi", { listRoots: vi.fn().mockResolvedValue(ROOTS) });
+    renderAssistants();
+    await screen.findByTestId("assistant-row-dev");
+    fireEvent.click(screen.getByTestId("assistant-new"));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("magpie-status-card").getAttribute("data-state"),
+      ).toBe("unavailable"),
+    );
+    expect(screen.getByTestId("magpie-status-message").textContent).toBe(
+      MAGPIE_MESSAGES.unavailable,
+    );
+    expect(
+      (screen.getByTestId("assistant-save") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    cleanup();
+
+    // 已保存助手模型不在当前目录：保留旧选择并标出，保存时报明确错误。
+    const staleFixture = makeWorkFixture();
+    staleFixture.assistants[0] = assistant({
+      id: "dev",
+      name: "产品研发",
+      job: "实现与验证",
+      model: "old/model",
+      workdir: "C:\\work\\demo",
+      enabled: true,
+      dispatchTo: [],
+    });
+    vi.stubGlobal("localWorkApi", staleFixture.api);
+    stubMagpie();
+    vi.stubGlobal("fsApi", { listRoots: vi.fn().mockResolvedValue(ROOTS) });
+    renderAssistants();
+    const row = await screen.findByTestId("assistant-row-dev");
+    fireEvent.click(within(row).getByTestId("assistant-edit-dev"));
+    await screen.findByTestId("assistant-model-stale");
+    const staleSelect = screen.getByTestId(
+      "assistant-model",
+    ) as HTMLSelectElement;
+    expect(staleSelect.value).toBe("old/model");
+    expect(
+      [...staleSelect.options].some(
+        (option) =>
+          option.value === "old/model" &&
+          option.textContent?.includes("不在当前目录"),
+      ),
+    ).toBe(true);
+    fireEvent.click(screen.getByTestId("assistant-save"));
+    expect(
+      (await screen.findByTestId("assistant-error")).textContent,
+    ).toContain(MAGPIE_MODEL_MESSAGES.missing);
+    expect(staleFixture.api.saveAssistant).not.toHaveBeenCalled();
   });
 });

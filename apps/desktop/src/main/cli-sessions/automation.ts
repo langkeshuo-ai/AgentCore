@@ -35,6 +35,7 @@ import {
   type LocalCliAgent,
   type LocalCliEventRecord,
 } from "@shared/local-cli-contract";
+import { MagpieError, isValidModelId } from "../magpie-discovery";
 import { killProcessTree, treeSpawnOptions } from "../proc-tree";
 import { LocalCliAutomationStore } from "./automation-store";
 import {
@@ -60,8 +61,7 @@ const DEFAULT_TICK_INTERVAL_MS = 15_000;
 const DEFAULT_COMMAND_TIMEOUT_MS = 10 * 60_000;
 
 const uuidPattern = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
-const modelPattern = /^[\x21-\x7e]{1,200}$/;
-const effortPattern = /^(minimal|low|medium|high|xhigh|max)$/;
+const effortSyntax = /^[a-z][a-z0-9_-]{0,31}$/;
 
 export function isSafeAutomationId(id: unknown): id is string {
   return typeof id === "string" && uuidPattern.test(id);
@@ -82,7 +82,7 @@ export function parseFallbackSpec(spec: string): FallbackAttempt | null {
   const at = rest.lastIndexOf("@");
   if (at >= 0) {
     const suffix = rest.slice(at + 1);
-    if (!effortPattern.test(suffix)) return null;
+    if (!effortSyntax.test(suffix)) return null;
     effort = suffix;
     rest = rest.slice(0, at);
   }
@@ -90,7 +90,7 @@ export function parseFallbackSpec(spec: string): FallbackAttempt | null {
   const agent = colon === -1 ? rest : rest.slice(0, colon);
   const model = colon === -1 ? undefined : rest.slice(colon + 1);
   if (agent !== "claude" && agent !== "codex") return null;
-  if (model !== undefined && (!model || !modelPattern.test(model))) return null;
+  if (model !== undefined && (!model || !isValidModelId(model))) return null;
   return {
     agent,
     ...(model ? { model } : {}),
@@ -462,10 +462,12 @@ export class LocalCliAutomationService {
     return trimmed;
   }
 
-  private validateModel(model: unknown): string | undefined {
-    if (model === undefined || model === null || model === "") return undefined;
-    if (typeof model !== "string" || !modelPattern.test(model)) {
-      throw new Error("模型名无效（需为 1–200 个可打印 ASCII 非空白字符）");
+  private validateModel(model: unknown): string {
+    if (model === undefined || model === null || model === "") {
+      throw new MagpieError("model_required");
+    }
+    if (typeof model !== "string" || !isValidModelId(model)) {
+      throw new Error("模型名无效（需为 Magpie 当前目录中的模型 ID）");
     }
     return model;
   }
@@ -473,10 +475,35 @@ export class LocalCliAutomationService {
   private validateEffort(effort: unknown): string | undefined {
     if (effort === undefined || effort === null || effort === "")
       return undefined;
-    if (typeof effort !== "string" || !effortPattern.test(effort)) {
-      throw new Error("推理强度无效（minimal/low/medium/high/xhigh/max）");
+    if (typeof effort !== "string" || !effortSyntax.test(effort)) {
+      throw new Error("推理强度无效（需为所选模型支持的档位）");
     }
     return effort;
+  }
+
+  /** 主任务与 fallback 的模型/档位都必须属于 Magpie 当前目录。 */
+  private async validateScheduleSelection(
+    agent: LocalCliAgent,
+    model: string,
+    effort: string | undefined,
+    fallback: string[] | undefined,
+  ): Promise<void> {
+    await this.manager.validateSelection(agent, model, effort);
+    for (const spec of fallback ?? []) {
+      const attempt = parseFallbackSpec(spec);
+      if (!attempt) continue;
+      if (!attempt.model) {
+        throw new MagpieError(
+          "model_required",
+          `fallback 必须指定 Magpie 模型：${spec}（应为 agent:model[@effort]）`,
+        );
+      }
+      await this.manager.validateSelection(
+        attempt.agent,
+        attempt.model,
+        attempt.effort,
+      );
+    }
   }
 
   private validateFallback(fallback: unknown): string[] | undefined {
@@ -572,6 +599,7 @@ export class LocalCliAutomationService {
       const model = this.validateModel(input.model);
       const effort = this.validateEffort(input.effort);
       const fallback = this.validateFallback(input.fallback);
+      await this.validateScheduleSelection(agent, model, effort, fallback);
       const reuseSession = this.resolveReuseMode(input.reuseSession);
       const sessionKey =
         reuseSession === "pinned"
@@ -726,6 +754,7 @@ export class LocalCliAutomationService {
         patch.fallback !== undefined
           ? this.validateFallback(patch.fallback)
           : this.validateFallback(existing.fallback);
+      await this.validateScheduleSelection(agent, model, effort, fallback);
       const reuseSession =
         patch.reuseSession !== undefined
           ? this.resolveReuseMode(patch.reuseSession)

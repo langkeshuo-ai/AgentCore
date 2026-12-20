@@ -1,11 +1,12 @@
 /**
  * 本地 CLI 会话内核最小可运行验证：
- * 经真实的 Claude Code / Codex 子进程（默认连回环测试模型服务，--live 用本机原生配置）
+ * 经真实的 Claude Code / Codex 子进程（默认连回环测试模型服务；
+ * --live 使用本机 Magpie 当前目录里的 --model，经 Magpie 链路调用）
  * 驱动 CliSessionManager，验证新建会话、首轮落 JSONL、原生 UUID 绑定与续聊。
  *
  * 用法：
  *   pnpm -C apps/desktop exec tsx scripts/verify-cli-sessions.ts
- *   pnpm -C apps/desktop exec tsx scripts/verify-cli-sessions.ts --live --model <id>
+ *   pnpm -C apps/desktop exec tsx scripts/verify-cli-sessions.ts --live --model <完整模型 ID>
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -20,6 +21,10 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CliSessionManager } from "../src/main/cli-sessions/manager";
+import {
+  MagpieDiscovery,
+  type MagpieCatalogProvider,
+} from "../src/main/magpie-discovery";
 
 const live = process.argv.includes("--live");
 const argv = process.argv.slice(2);
@@ -167,9 +172,60 @@ stream_max_retries = 0
     };
   }
 
+  let magpie: MagpieCatalogProvider;
+  let selectedModel: string;
+  if (live) {
+    if (!model) {
+      throw new Error("--live 需要 --model=<Magpie 当前目录中的完整模型 ID>");
+    }
+    magpie = new MagpieDiscovery();
+    const catalog = await magpie.getCatalog();
+    assert.equal(catalog.status.state, "ready", catalog.status.message);
+    selectedModel = (await magpie.requireModel(model)).row.id;
+  } else {
+    const fixtureOrigin =
+      (server.address() as { port: number } | null)?.port !== undefined
+        ? `http://127.0.0.1:${(server.address() as { port: number }).port}`
+        : undefined;
+    assert(fixtureOrigin);
+    const fixtureModel = {
+      id: "fixture/model",
+      displayName: "Fixture Model",
+      vendor: "fixture",
+      contextLength: 200_000,
+      maxOutputTokens: 8_192,
+      capabilities: { tools: true, reasoning: true, vision: false },
+      reasoningLevels: ["low", "medium", "high", "xhigh", "max"],
+      nativeEndpoints: ["/v1/chat/completions"],
+      pricing: null,
+    };
+    magpie = {
+      getCatalog: async () => ({
+        status: {
+          origin: fixtureOrigin,
+          state: "ready",
+          version: "fixture",
+          message: "fixture",
+        },
+        models: [fixtureModel],
+      }),
+      requireModel: async () => ({
+        origin: fixtureOrigin,
+        row: fixtureModel,
+        status: {
+          origin: fixtureOrigin,
+          state: "ready",
+          version: "fixture",
+          message: "fixture",
+        },
+      }),
+    };
+    selectedModel = fixtureModel.id;
+  }
+
   for (const agent of ["claude", "codex"] as const) {
     const storeRoot = join(root, `sessions-${agent}`);
-    const manager = new CliSessionManager({ rootDir: storeRoot, env });
+    const manager = new CliSessionManager({ rootDir: storeRoot, env, magpie });
     const report = manager.capabilities();
     assert.equal(report.agents[agent].resume, true);
     assert.equal(report.interaction.interact, false);
@@ -178,13 +234,13 @@ stream_max_retries = 0
     const created = await manager.create({
       agent,
       cwd,
-      ...(model ? { model } : {}),
+      model: selectedModel,
     });
     const sessionId = created.session.id;
     console.log(
       live ? "live" : "loopback",
       agent,
-      model ? `model=${model}` : "model=native",
+      `model=${selectedModel}`,
       `session=${sessionId}`,
     );
 

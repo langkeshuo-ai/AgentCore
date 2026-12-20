@@ -75,6 +75,8 @@ export function registerLocalWorkIpc(): void {
     sessions: {
       create: (input) => sessionManager.create(input),
       send: (sessionId, prompt) => sessionManager.send(sessionId, prompt),
+      validateSelection: (agent, model, effort) =>
+        sessionManager.validateSelection(agent, model, effort),
     },
     events: sessionManager.sink,
     validateWorkspace: validateAuthorizedWorkspace,

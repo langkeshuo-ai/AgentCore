@@ -30,6 +30,7 @@ import {
   type LocalCliDeleteWorktreeResult,
   type LocalCliEventRecord,
   type LocalCliForkResult,
+  type LocalCliMagpieModel,
   type LocalCliQueueEntry,
   type LocalCliQueueSnapshot,
   type LocalCliRerunResult,
@@ -45,6 +46,13 @@ import {
   type LocalCliWorktreeInfo,
 } from "@shared/local-cli-contract";
 import { type CliEvent, type CliTurn, adapters, runCli } from "../cli-adapters";
+import {
+  type MagpieCatalogProvider,
+  MagpieError,
+  decorateModelForAgent,
+  effortOptionsFor,
+  isValidModelId,
+} from "../magpie-discovery";
 import { LocalCliSessionStore, isSafeCliSessionId } from "./store";
 import {
   assertSafeWorktreePath,
@@ -64,6 +72,8 @@ export type RunTurn = (
 export interface CliSessionManagerOptions {
   /** `<userData>/cli-sessions` 之类的根目录。 */
   rootDir: string;
+  /** Magpie 目录来源：create 与每轮 spawn 前校验模型/档位。 */
+  magpie: MagpieCatalogProvider;
   /** 所有会话同时运行中的轮次上限（默认 4）；超过时排队的轮次等待空闲槽位。 */
   maxRunning?: number;
   /** 受管 worktree 的默认根目录；默认 `<rootDir>/worktrees`。 */
@@ -105,8 +115,7 @@ export class LocalCliEventSink {
 
 const MAX_PROMPT_CHARS = 32_000;
 const MAX_QUEUE_ENTRIES = 50;
-const modelPattern = /^[\x21-\x7e]{1,200}$/;
-const effortPattern = /^(minimal|low|medium|high|xhigh|max)$/;
+const effortSyntax = /^[a-z][a-z0-9_-]{0,31}$/;
 const REWIND_SCOPES: readonly LocalCliRewindScope[] = [
   "conversation",
   "code",
@@ -281,9 +290,18 @@ function copyQueueEntry(entry: LocalCliQueueEntry): LocalCliQueueEntry {
   return { ...entry };
 }
 
+export interface ValidatedSelection {
+  origin: string;
+  row: LocalCliMagpieModel;
+  /** 数据库保存的原始 Magpie ID（不透明，不拆斜杠）。 */
+  model: string;
+  effort: string | undefined;
+}
+
 export class CliSessionManager {
   readonly sink: LocalCliEventSink;
   private readonly store: LocalCliSessionStore;
+  private readonly magpie: MagpieCatalogProvider;
   private readonly run: RunTurn;
   private readonly now: () => Date;
   private readonly validateWorkspace: (cwd: string) => Promise<void> | void;
@@ -304,6 +322,7 @@ export class CliSessionManager {
 
   constructor(private readonly options: CliSessionManagerOptions) {
     this.store = new LocalCliSessionStore(options.rootDir);
+    this.magpie = options.magpie;
     this.sink = options.sink ?? new LocalCliEventSink();
     this.now = options.now ?? (() => new Date());
     this.validateWorkspace =
@@ -466,6 +485,41 @@ export class CliSessionManager {
       }));
   }
 
+  /**
+   * 校验所选模型属于 Magpie 当前聊天目录，且推理强度受该模型支持。
+   * 未选模型提示必选；旧模型不在目录时明确报错，不自动替换、不回落原生默认模型。
+   */
+  async validateSelection(
+    agent: LocalCliAgent,
+    model: string | null | undefined,
+    effort?: string | null,
+  ): Promise<ValidatedSelection> {
+    if (model === undefined || model === null || model === "") {
+      throw new MagpieError("model_required");
+    }
+    if (!isValidModelId(model)) throw new MagpieError("model_missing");
+    const resolved = await this.magpie.requireModel(model);
+    const allowed = effortOptionsFor(agent, resolved.row);
+    let chosenEffort: string | undefined;
+    if (typeof effort === "string" && effort !== "") {
+      if (!allowed.includes(effort)) {
+        throw new MagpieError(
+          "effort_invalid",
+          allowed.length > 0
+            ? `模型「${resolved.row.displayName}」不支持推理强度「${effort}」；可选：${allowed.join("、")}。`
+            : `模型「${resolved.row.displayName}」不支持推理强度设置。`,
+        );
+      }
+      chosenEffort = effort;
+    }
+    return {
+      origin: resolved.origin,
+      row: resolved.row,
+      model: resolved.row.id,
+      effort: chosenEffort,
+    };
+  }
+
   async create(
     input: LocalCliCreateSessionInput,
   ): Promise<LocalCliSessionView> {
@@ -477,12 +531,12 @@ export class CliSessionManager {
       throw new Error("Unsupported CLI agent");
     }
     if (model !== undefined) {
-      if (typeof model !== "string" || !modelPattern.test(model)) {
+      if (typeof model !== "string" || !isValidModelId(model)) {
         throw new Error("Invalid model");
       }
     }
     if (effort !== undefined) {
-      if (typeof effort !== "string" || !effortPattern.test(effort)) {
+      if (typeof effort !== "string" || !effortSyntax.test(effort)) {
         throw new Error("Invalid effort");
       }
     }
@@ -505,6 +559,7 @@ export class CliSessionManager {
         throw new Error("Invalid worktree path");
       }
     }
+    const selection = await this.validateSelection(agent, model, effort);
     await this.validateWorkspace(cwd);
     const resolvedCwd = resolve(cwd);
     const id = randomUUID();
@@ -533,8 +588,8 @@ export class CliSessionManager {
       id,
       agent,
       cwd: sessionCwd,
-      ...(model ? { model } : {}),
-      ...(effort ? { effort } : {}),
+      model: selection.model,
+      ...(selection.effort ? { effort: selection.effort } : {}),
       ...(worktreeInfo ? { worktree: worktreeInfo } : {}),
       title: "",
       createdAt: timestamp,
@@ -1243,6 +1298,26 @@ export class CliSessionManager {
         );
       };
 
+      // 每轮 spawn 前按 Magpie 当前目录校验模型/档位；不可用或模型被移除时
+      // 在启动 CLI 之前产出明确 error 事件并使本轮 failed，不回落原生默认模型或旧凭据。
+      let selection: ValidatedSelection;
+      try {
+        selection = await this.validateSelection(
+          session.agent,
+          locked?.model ?? session.model,
+          locked?.effort ?? session.effort,
+        );
+      } catch (err) {
+        if (!(err instanceof MagpieError)) throw err;
+        errorMessage = err.message;
+        await this.emit(sessionId, turnId, "error", {
+          code: err.eventCode,
+          message: err.message,
+        });
+        await finish("failed", "error");
+        return { status, error: err.message };
+      }
+
       for await (const event of this.run(session.agent, {
         cwd: session.cwd,
         prompt: cliPrompt,
@@ -1251,12 +1326,13 @@ export class CliSessionManager {
           : session.nativeSessionId
             ? { sessionId: session.nativeSessionId }
             : {}),
-        ...((locked?.model ?? session.model)
-          ? { model: locked?.model ?? session.model }
-          : {}),
-        ...((locked?.effort ?? session.effort)
-          ? { effort: locked?.effort ?? session.effort }
-          : {}),
+        model: decorateModelForAgent(
+          session.agent,
+          selection.model,
+          selection.row,
+        ),
+        ...(selection.effort ? { effort: selection.effort } : {}),
+        provider: { kind: "magpie", origin: selection.origin },
         signal: controller.signal,
       })) {
         switch (event.type) {

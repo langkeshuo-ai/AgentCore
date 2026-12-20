@@ -28,6 +28,7 @@ import {
 import {
   LOCAL_CLI_AGENTS,
   LOCAL_CLI_AGENT_LABELS,
+  MAGPIE_MODEL_MESSAGES,
   type LocalCliAgent,
   type LocalCliSessionView,
 } from "@shared/local-cli-contract";
@@ -39,6 +40,15 @@ import {
   useMemo,
   useState,
 } from "react";
+import {
+  MagpieModelSelect,
+  MagpieStatusCard,
+  isCatalogReady,
+  isStaleModel,
+  magpieEffortOptions,
+  magpieSelectionError,
+  useMagpieCatalog,
+} from "./MagpieModelPicker";
 
 interface ScheduleFormState {
   name: string;
@@ -124,7 +134,7 @@ function createInputFromForm(
     prompt: form.prompt,
     agent: form.agent,
     reuseSession: form.reuseSession,
-    ...(form.model.trim() ? { model: form.model.trim() } : {}),
+    model: form.model.trim(),
     ...(form.effort.trim() ? { effort: form.effort.trim() } : {}),
     ...(fallback.length > 0 ? { fallback } : {}),
     ...(form.reuseSession === "pinned" && form.sessionKey
@@ -186,6 +196,39 @@ export function LocalCliAutomationPanel({
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const localCliApi =
+    typeof window !== "undefined" ? window.localCliApi : undefined;
+  const magpie = useMagpieCatalog(localCliApi);
+  const catalogReady = isCatalogReady(magpie.catalog);
+  const catalogModels = magpie.catalog?.models ?? [];
+  const effortOptions = magpieEffortOptions(
+    form.agent,
+    catalogModels,
+    form.model,
+  );
+
+  function changeAgent(agent: LocalCliAgent) {
+    setForm((prev) => {
+      const allowed = magpieEffortOptions(agent, catalogModels, prev.model);
+      return {
+        ...prev,
+        agent,
+        sessionKey: "",
+        effort: allowed.includes(prev.effort) ? prev.effort : "",
+      };
+    });
+  }
+
+  function changeModel(model: string) {
+    setForm((prev) => {
+      const allowed = magpieEffortOptions(prev.agent, catalogModels, model);
+      return {
+        ...prev,
+        model,
+        effort: allowed.includes(prev.effort) ? prev.effort : "",
+      };
+    });
+  }
 
   const load = useCallback(async () => {
     if (!api) return;
@@ -267,9 +310,16 @@ export function LocalCliAutomationPanel({
   async function handleSubmit(event?: FormEvent) {
     event?.preventDefault();
     if (!api || submitting) return;
-    if (form.kind === "prompt" && !form.cwd.trim()) {
-      setError("请先选择工作区文件夹");
-      return;
+    if (form.kind === "prompt") {
+      if (!form.cwd.trim()) {
+        setError("请先选择工作区文件夹");
+        return;
+      }
+      const selectionError = magpieSelectionError(magpie.catalog, form.model);
+      if (selectionError) {
+        setError(selectionError);
+        return;
+      }
     }
     setSubmitting(true);
     setError(null);
@@ -485,6 +535,7 @@ export function LocalCliAutomationPanel({
                 placeholder="每次触发时发给本地 CLI 的提示词"
               />
             </div>
+            <MagpieStatusCard controller={magpie} />
             <div className="grid gap-2 sm:grid-cols-3">
               <div className="block space-y-1">
                 <span className="text-xs text-muted-foreground">CLI 类型</span>
@@ -493,11 +544,7 @@ export function LocalCliAutomationPanel({
                   data-testid="automation-agent"
                   value={form.agent}
                   onChange={(event) =>
-                    setForm((prev) => ({
-                      ...prev,
-                      agent: event.target.value as LocalCliAgent,
-                      sessionKey: "",
-                    }))
+                    changeAgent(event.target.value as LocalCliAgent)
                   }
                 >
                   {LOCAL_CLI_AGENTS.map((value) => (
@@ -509,35 +556,49 @@ export function LocalCliAutomationPanel({
               </div>
               <div className="block space-y-1">
                 <span className="text-xs text-muted-foreground">
-                  模型（可选）
+                  模型（Magpie 当前目录）
                 </span>
-                <Input
-                  aria-label="自动化模型"
-                  data-testid="automation-model"
+                <MagpieModelSelect
+                  ariaLabel="自动化模型"
+                  testId="automation-model"
+                  models={catalogModels}
                   value={form.model}
-                  onChange={(event) =>
-                    setForm((prev) => ({ ...prev, model: event.target.value }))
-                  }
-                  placeholder="留空使用原生配置"
+                  disabled={!catalogReady}
+                  onChange={changeModel}
                 />
+                {catalogReady && isStaleModel(catalogModels, form.model) ? (
+                  <p
+                    data-testid="automation-model-stale"
+                    className="text-destructive"
+                  >
+                    {MAGPIE_MODEL_MESSAGES.missing}
+                  </p>
+                ) : null}
               </div>
               <div className="block space-y-1">
                 <span className="text-xs text-muted-foreground">
                   推理强度（可选）
                 </span>
-                <Input
+                <Select
                   aria-label="自动化推理强度"
                   data-testid="automation-effort"
                   value={form.effort}
+                  disabled={!catalogReady || effortOptions.length === 0}
                   onChange={(event) =>
                     setForm((prev) => ({ ...prev, effort: event.target.value }))
                   }
-                  placeholder="low / medium / high…"
-                />
+                >
+                  <option value="">使用模型默认</option>
+                  {effortOptions.map((effort) => (
+                    <option key={effort} value={effort}>
+                      {effort}
+                    </option>
+                  ))}
+                </Select>
               </div>
               <div className="block space-y-1 sm:col-span-3">
                 <span className="text-xs text-muted-foreground">
-                  fallback（可选，逗号分隔：agent[:model][@effort]）
+                  fallback（可选，逗号分隔：agent:&lt;完整模型ID&gt;[@effort]）
                 </span>
                 <Input
                   aria-label="自动化 fallback"
@@ -549,7 +610,7 @@ export function LocalCliAutomationPanel({
                       fallback: event.target.value,
                     }))
                   }
-                  placeholder="codex:model@high, claude"
+                  placeholder="codex:<完整模型ID>@high, claude:<完整模型ID>"
                 />
               </div>
               <div className="block space-y-1">
@@ -643,7 +704,7 @@ export function LocalCliAutomationPanel({
           <Button
             type="submit"
             data-testid="automation-submit"
-            disabled={submitting}
+            disabled={submitting || (form.kind === "prompt" && !catalogReady)}
           >
             {submitting ? "保存中…" : editingId ? "保存修改" : "创建自动化"}
           </Button>

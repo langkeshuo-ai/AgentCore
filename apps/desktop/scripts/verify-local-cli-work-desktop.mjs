@@ -170,7 +170,18 @@ try {
   await page.getByLabel("助手名称").fill("产品研发");
   await page.getByLabel("助手职责").fill("实现与验证本地事项");
   await page.getByLabel("CLI 类型").selectOption("claude");
-  await page.getByLabel("模型（可选）").fill(model);
+  await page.waitForFunction(
+    (target) => {
+      const el = document.querySelector('[data-testid="assistant-model"]');
+      return (
+        el &&
+        !el.disabled &&
+        [...el.options].some((option) => option.value === target)
+      );
+    },
+    model,
+  );
+  await page.getByTestId("assistant-model").selectOption(model);
   await page.getByLabel("默认工作区").selectOption(workspace);
   await page.getByTestId("assistant-save").click();
   await page.getByTestId("assistant-row-dev").waitFor({ timeout: 30_000 });
@@ -179,6 +190,18 @@ try {
   await page.getByLabel("助手 ID").fill("lead");
   await page.getByLabel("助手名称").fill("协调者");
   await page.getByLabel("助手职责").fill("拆解事项并派活给研发助手");
+  await page.waitForFunction(
+    (target) => {
+      const el = document.querySelector('[data-testid="assistant-model"]');
+      return (
+        el &&
+        !el.disabled &&
+        [...el.options].some((option) => option.value === target)
+      );
+    },
+    model,
+  );
+  await page.getByTestId("assistant-model").selectOption(model);
   await page.getByTestId("assistant-dispatch-to-dev").check();
   await page.getByTestId("assistant-save").click();
   await page.getByTestId("assistant-row-lead").waitFor({ timeout: 30_000 });

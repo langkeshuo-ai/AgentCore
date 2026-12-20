@@ -75,6 +75,7 @@ import {
   shutdownLocalCliSessions,
 } from "../local-cli-service";
 import { registerLocalWorkIpc, shutdownLocalWork } from "../local-work-service";
+import { fakeMagpie, testModel } from "./magpieTestKit";
 
 let rootDir: string;
 let workspace: string;
@@ -85,7 +86,9 @@ beforeAll(async () => {
   await mkdir(workspace, { recursive: true });
   state.rootDir = rootDir;
   state.roots = [{ absPath: workspace }];
-  registerLocalCliIpc();
+  registerLocalCliIpc({
+    magpie: fakeMagpie({ models: [testModel("test/model")] }),
+  });
   registerLocalWorkIpc();
 });
 
@@ -200,6 +203,7 @@ describe("registerLocalWorkIpc", () => {
       name: "协调者",
       job: "派活",
       agent: "codex",
+      model: "test/model",
       dispatchTo: [],
     });
     const assistants = (await invoke(
@@ -223,6 +227,7 @@ describe("registerLocalWorkIpc", () => {
       name: "协调者",
       job: "派活",
       agent: "codex",
+      model: "test/model",
       dispatchTo: ["dev"],
     });
     await invoke(LOCAL_WORK_CHANNELS.saveAssistant, {

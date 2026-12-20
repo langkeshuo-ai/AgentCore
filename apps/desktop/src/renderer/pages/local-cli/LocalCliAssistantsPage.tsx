@@ -16,16 +16,22 @@ import type { FsRoot } from "@shared/ipc-contract";
 import {
   LOCAL_CLI_AGENTS,
   LOCAL_CLI_AGENT_LABELS,
+  MAGPIE_MODEL_MESSAGES,
   type LocalCliAgent,
 } from "@shared/local-cli-contract";
-import {
-  LOCAL_WORK_EFFORTS,
-  type LocalWorkAssistant,
-  type LocalWorkEffort,
-} from "@shared/local-work-contract";
+import type { LocalWorkAssistant } from "@shared/local-work-contract";
 import { Plus, Users } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { LocalCliTabs } from "./LocalCliTabs";
+import {
+  MagpieModelSelect,
+  MagpieStatusCard,
+  isCatalogReady,
+  isStaleModel,
+  magpieEffortOptions,
+  magpieSelectionError,
+  useMagpieCatalog,
+} from "./MagpieModelPicker";
 
 function errorMessage(err: unknown): string {
   if (err instanceof Error && err.message) return err.message;
@@ -79,7 +85,12 @@ function formFrom(assistant: LocalWorkAssistant): AssistantFormState {
 
 export function LocalCliAssistantsPage() {
   const api = typeof window !== "undefined" ? window.localWorkApi : undefined;
+  const localCliApi =
+    typeof window !== "undefined" ? window.localCliApi : undefined;
   const fsApi = typeof window !== "undefined" ? window.fsApi : undefined;
+  const magpie = useMagpieCatalog(localCliApi);
+  const catalogReady = isCatalogReady(magpie.catalog);
+  const catalogModels = magpie.catalog?.models ?? [];
 
   const [assistants, setAssistants] = useState<LocalWorkAssistant[]>([]);
   const [roots, setRoots] = useState<FsRoot[]>([]);
@@ -150,6 +161,28 @@ export function LocalCliAssistantsPage() {
     setForm((prev) => ({ ...prev, [key]: value }));
   }
 
+  function changeAgent(agent: LocalCliAgent) {
+    setForm((prev) => {
+      const allowed = magpieEffortOptions(agent, catalogModels, prev.model);
+      return {
+        ...prev,
+        agent,
+        effort: allowed.includes(prev.effort) ? prev.effort : "",
+      };
+    });
+  }
+
+  function changeModel(model: string) {
+    setForm((prev) => {
+      const allowed = magpieEffortOptions(prev.agent, catalogModels, model);
+      return {
+        ...prev,
+        model,
+        effort: allowed.includes(prev.effort) ? prev.effort : "",
+      };
+    });
+  }
+
   function toggleDispatchTarget(targetId: string, checked: boolean) {
     setForm((prev) => {
       const next = new Set(prev.dispatchTo);
@@ -168,6 +201,11 @@ export function LocalCliAssistantsPage() {
       setFormError("请填写助手 ID、名称与职责");
       return;
     }
+    const selectionError = magpieSelectionError(magpie.catalog, form.model);
+    if (selectionError) {
+      setFormError(selectionError);
+      return;
+    }
     setSaving(true);
     try {
       const saved = await api.saveAssistant({
@@ -176,7 +214,7 @@ export function LocalCliAssistantsPage() {
         job: form.job.trim(),
         agent: form.agent,
         model: form.model.trim(),
-        effort: (form.effort || undefined) as LocalWorkEffort | undefined,
+        effort: form.effort || undefined,
         workdir: form.workdir,
         enabled: form.enabled,
         dispatchTo: form.dispatchTo,
@@ -210,6 +248,11 @@ export function LocalCliAssistantsPage() {
 
   const dispatchTargets = assistants.filter(
     (assistant) => assistant.id !== form.id,
+  );
+  const effortOptions = magpieEffortOptions(
+    form.agent,
+    catalogModels,
+    form.model,
   );
 
   if (!api) {
@@ -341,6 +384,7 @@ export function LocalCliAssistantsPage() {
               <div className="text-sm font-medium">
                 {editingId === "__new__" ? "新建助手" : "编辑助手"}
               </div>
+              <MagpieStatusCard controller={magpie} />
               <div className="block space-y-1 text-xs text-muted-foreground">
                 <span>助手 ID（小写字母、数字、-、_）</span>
                 <Input
@@ -377,7 +421,7 @@ export function LocalCliAssistantsPage() {
                     aria-label="CLI 类型"
                     value={form.agent}
                     onChange={(event) =>
-                      updateForm("agent", event.target.value as LocalCliAgent)
+                      changeAgent(event.target.value as LocalCliAgent)
                     }
                   >
                     {LOCAL_CLI_AGENTS.map((value) => (
@@ -391,13 +435,15 @@ export function LocalCliAssistantsPage() {
                   <span>推理强度（可选）</span>
                   <Select
                     aria-label="推理强度（可选）"
+                    data-testid="assistant-effort"
                     value={form.effort}
+                    disabled={!catalogReady || effortOptions.length === 0}
                     onChange={(event) =>
                       updateForm("effort", event.target.value)
                     }
                   >
-                    <option value="">使用原生配置</option>
-                    {LOCAL_WORK_EFFORTS.map((effort) => (
+                    <option value="">使用模型默认</option>
+                    {effortOptions.map((effort) => (
                       <option key={effort} value={effort}>
                         {effort}
                       </option>
@@ -406,13 +452,23 @@ export function LocalCliAssistantsPage() {
                 </div>
               </div>
               <div className="block space-y-1 text-xs text-muted-foreground">
-                <span>模型（可选）</span>
-                <Input
-                  aria-label="模型（可选）"
+                <span>模型（Magpie 当前目录）</span>
+                <MagpieModelSelect
+                  ariaLabel="模型"
+                  testId="assistant-model"
+                  models={catalogModels}
                   value={form.model}
-                  onChange={(event) => updateForm("model", event.target.value)}
-                  placeholder="留空使用原生配置"
+                  disabled={!catalogReady}
+                  onChange={changeModel}
                 />
+                {catalogReady && isStaleModel(catalogModels, form.model) ? (
+                  <p
+                    data-testid="assistant-model-stale"
+                    className="text-destructive"
+                  >
+                    {MAGPIE_MODEL_MESSAGES.missing}
+                  </p>
+                ) : null}
               </div>
               <div className="block space-y-1 text-xs text-muted-foreground">
                 <span>默认工作区</span>
@@ -489,7 +545,7 @@ export function LocalCliAssistantsPage() {
               <div className="flex items-center gap-2">
                 <Button
                   type="submit"
-                  disabled={saving}
+                  disabled={saving || !catalogReady}
                   data-testid="assistant-save"
                 >
                   {saving ? "保存中…" : "保存助手"}

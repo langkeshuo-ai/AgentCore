@@ -17,6 +17,9 @@ import {
   LOCAL_CLI_INTERACT_FALLBACK,
   LOCAL_CLI_REWIND_NOTE,
   LOCAL_CLI_STEER_FALLBACK,
+  MAGPIE_MESSAGES,
+  MAGPIE_MODEL_MESSAGES,
+  type LocalCliMagpieCatalog,
 } from "@shared/local-cli-contract";
 import type { LocalCliApi } from "@shared/local-cli-contract";
 // @vitest-environment jsdom
@@ -82,11 +85,57 @@ function sessionView(id: string, title: string): LocalCliSessionView {
   };
 }
 
+const MAGPIE_READY: LocalCliMagpieCatalog = {
+  status: {
+    origin: "http://127.0.0.1:3425",
+    state: "ready",
+    version: "0.1.6651",
+    message: MAGPIE_MESSAGES.ready,
+  },
+  models: [
+    {
+      id: "test/claude-model",
+      displayName: "Claude Test",
+      vendor: "test",
+      contextLength: 200_000,
+      maxOutputTokens: 16_384,
+      capabilities: { tools: true, reasoning: true, vision: false },
+      reasoningLevels: ["low", "high", "max"],
+      nativeEndpoints: ["/v1/chat/completions"],
+      pricing: null,
+    },
+    {
+      id: "test/codex-model",
+      displayName: "Codex Test",
+      vendor: "test",
+      contextLength: 128_000,
+      maxOutputTokens: 8_192,
+      capabilities: { tools: true, reasoning: true, vision: false },
+      reasoningLevels: ["low", "high", "max", "ultra"],
+      nativeEndpoints: ["/v1/chat/completions"],
+      pricing: null,
+    },
+  ],
+};
+
+const MAGPIE_OFFLINE: LocalCliMagpieCatalog = {
+  status: {
+    origin: null,
+    state: "unavailable",
+    version: null,
+    message: MAGPIE_MESSAGES.unavailable,
+  },
+  models: [],
+};
+
 function makeCliApi(
   sessions: LocalCliSessionView[],
   overrides: Partial<LocalCliApi> = {},
 ): LocalCliApi {
   return {
+    magpieStatus: vi.fn().mockResolvedValue(MAGPIE_READY.status),
+    listModels: vi.fn().mockResolvedValue(MAGPIE_READY),
+    refreshMagpie: vi.fn().mockResolvedValue(MAGPIE_READY),
     listSessions: vi.fn().mockResolvedValue(sessions),
     createSession: vi.fn(),
     getSession: vi.fn(),
@@ -307,6 +356,7 @@ describe("本地 CLI 自动化与会话互联页签", () => {
       cwd: "C:\\work\\demo",
       prompt: "总结今天",
       agent: "claude",
+      model: "test/claude-model",
       reuseSession: "pinned",
       sessionKey: "session-pin-1",
       fallback: ["codex:test/model@low"],
@@ -339,6 +389,14 @@ describe("本地 CLI 自动化与会话互联页签", () => {
     fireEvent.change(screen.getByTestId("automation-prompt"), {
       target: { value: "总结今天" },
     });
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("automation-model") as HTMLSelectElement).disabled,
+      ).toBe(false),
+    );
+    fireEvent.change(screen.getByTestId("automation-model"), {
+      target: { value: "test/claude-model" },
+    });
     fireEvent.change(screen.getByTestId("automation-fallback"), {
       target: { value: "codex:test/model@low" },
     });
@@ -360,14 +418,168 @@ describe("本地 CLI 自动化与会话互联页签", () => {
         cwd: "C:\\work\\demo",
         prompt: "总结今天",
         agent: "claude",
-        model: undefined,
-        effort: undefined,
+        model: "test/claude-model",
         fallback: ["codex:test/model@low"],
         reuseSession: "pinned",
         sessionKey: "session-pin-1",
       }),
     );
   });
+
+  it("提示词自动化使用 Magpie 目录模型与档位，离线或旧选择不可提交", async () => {
+    const createSchedule = vi.fn().mockResolvedValue(
+      schedule({
+        id: "sched-prompt-2",
+        name: "codex-job",
+        kind: "prompt",
+        model: "test/codex-model",
+        effort: "ultra",
+      }),
+    );
+    const api = makeAutomationApi({ createSchedule });
+    vi.stubGlobal("localCliApi", makeCliApi([]));
+    vi.stubGlobal("localCliAutomationApi", api);
+    vi.stubGlobal("fsApi", {
+      listRoots: vi.fn().mockResolvedValue(ROOTS),
+    });
+    renderPage();
+    fireEvent.click(screen.getByTestId("local-cli-tab-automation"));
+    await screen.findByTestId("automation-panel");
+    fireEvent.click(screen.getByTestId("automation-new"));
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("automation-model") as HTMLSelectElement).disabled,
+      ).toBe(false),
+    );
+    expect(
+      screen.getByTestId("magpie-status-card").getAttribute("data-state"),
+    ).toBe("ready");
+    expect(screen.getByTestId("magpie-version").textContent).toContain(
+      "0.1.6651",
+    );
+    fireEvent.change(screen.getByTestId("automation-name"), {
+      target: { value: "codex-job" },
+    });
+    fireEvent.change(screen.getByTestId("automation-prompt"), {
+      target: { value: "巡检" },
+    });
+    fireEvent.change(screen.getByTestId("automation-agent"), {
+      target: { value: "codex" },
+    });
+
+    // 未选模型提交给出明确提示且不调用 IPC。
+    fireEvent.click(screen.getByTestId("automation-submit"));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      MAGPIE_MODEL_MESSAGES.required,
+    );
+    expect(createSchedule).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByTestId("automation-model"), {
+      target: { value: "test/codex-model" },
+    });
+    const effortSelect = screen.getByTestId(
+      "automation-effort",
+    ) as HTMLSelectElement;
+    const effortLabels = [...effortSelect.options].map((o) => o.value);
+    expect(effortLabels).toContain("ultra");
+    fireEvent.change(effortSelect, { target: { value: "ultra" } });
+    fireEvent.click(screen.getByTestId("automation-submit"));
+    await waitFor(() =>
+      expect(createSchedule).toHaveBeenCalledWith({
+        name: "codex-job",
+        cron: "0 9 * * 1-5",
+        kind: "prompt",
+        once: false,
+        enabled: true,
+        cwd: "C:\\work\\demo",
+        prompt: "巡检",
+        agent: "codex",
+        model: "test/codex-model",
+        effort: "ultra",
+        reuseSession: "fresh",
+      }),
+    );
+    cleanup();
+
+    // 离线：状态卡片展示错误文案，提示词提交按钮禁用；命令模式不受影响。
+    const offlineCreate = vi.fn().mockResolvedValue(
+      schedule({ id: "sched-cmd-2", name: "cmd-2", kind: "command" }),
+    );
+    const offlineApi = makeAutomationApi({ createSchedule: offlineCreate });
+    vi.stubGlobal(
+      "localCliApi",
+      makeCliApi([], {
+        listModels: vi.fn().mockResolvedValue(MAGPIE_OFFLINE),
+        magpieStatus: vi.fn().mockResolvedValue(MAGPIE_OFFLINE.status),
+      }),
+    );
+    vi.stubGlobal("localCliAutomationApi", offlineApi);
+    vi.stubGlobal("fsApi", {
+      listRoots: vi.fn().mockResolvedValue(ROOTS),
+    });
+    renderPage();
+    fireEvent.click(screen.getByTestId("local-cli-tab-automation"));
+    await screen.findByTestId("automation-panel");
+    fireEvent.click(screen.getByTestId("automation-new"));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("magpie-status-card").getAttribute("data-state"),
+      ).toBe("unavailable"),
+    );
+    expect(screen.getByTestId("magpie-status-message").textContent).toBe(
+      MAGPIE_MESSAGES.unavailable,
+    );
+    expect(
+      (screen.getByTestId("automation-submit") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    fireEvent.change(screen.getByTestId("automation-kind"), {
+      target: { value: "command" },
+    });
+    expect(
+      (screen.getByTestId("automation-submit") as HTMLButtonElement).disabled,
+    ).toBe(false);
+    cleanup();
+
+    // 编辑已保存但不在当前目录的模型：保留旧选择并标出，提交时报明确错误。
+    const stale = schedule({
+      id: "sched-stale",
+      name: "stale-job",
+      kind: "prompt",
+      cwd: "C:\\work\\demo",
+      model: "old/model",
+    });
+    const updateSchedule = vi.fn();
+    const staleApi = makeAutomationApi({
+      listSchedules: vi.fn().mockResolvedValue([stale]),
+      updateSchedule,
+    });
+    vi.stubGlobal("localCliApi", makeCliApi([]));
+    vi.stubGlobal("localCliAutomationApi", staleApi);
+    vi.stubGlobal("fsApi", {
+      listRoots: vi.fn().mockResolvedValue(ROOTS),
+    });
+    renderPage();
+    fireEvent.click(screen.getByTestId("local-cli-tab-automation"));
+    const row = await screen.findByTestId("automation-row");
+    fireEvent.click(within(row).getByTestId("automation-edit"));
+    await screen.findByTestId("automation-model-stale");
+    const staleSelect = screen.getByTestId(
+      "automation-model",
+    ) as HTMLSelectElement;
+    expect(staleSelect.value).toBe("old/model");
+    expect(
+      [...staleSelect.options].some(
+        (option) =>
+          option.value === "old/model" &&
+          option.textContent?.includes("不在当前目录"),
+      ),
+    ).toBe(true);
+    fireEvent.click(screen.getByTestId("automation-submit"));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      MAGPIE_MODEL_MESSAGES.missing,
+    );
+    expect(updateSchedule).not.toHaveBeenCalled();
+  }, 20000);
 
   it("会话互联：列出会话与引用、派发任务、接收结果回传并打开来源会话", async () => {
     const sessions = [

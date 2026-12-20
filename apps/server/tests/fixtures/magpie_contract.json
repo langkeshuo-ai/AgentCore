@@ -1,0 +1,1423 @@
+{
+  "description": "Local CLI Magpie discovery shared contract fixture. Read by apps/server/tests/test_magpie_shared_contract.py and apps/desktop/src/main/__tests__/magpieDiscovery.test.ts. Rules mirror apps/server/agentcore/llm/magpie.py.",
+  "messages": {
+    "unavailable": "暂时无法连接本机 Magpie，请确认 Magpie 已运行后重试。",
+    "incompatible": "本机服务不是兼容的 Magpie，或模型目录格式无效。",
+    "auth_required": "Magpie 拒绝了连接，请在 Magpie 中检查访问权限。",
+    "empty_catalog": "Magpie 中没有可用的聊天模型，请在 Magpie 中启用模型。",
+    "policy_blocked": "严格本地策略无法证明所有上游及 fallback 均在本机，已在发送前阻止请求。",
+    "ready": "Magpie 已连接；模型可能按 Magpie 的既有路由访问云端。"
+  },
+  "model_messages": {
+    "required": "请从 Magpie 当前目录选择聊天模型。",
+    "missing": "请从 Magpie 当前目录重新选择聊天模型；不会替换旧选择。"
+  },
+  "port_discovery": [
+    {
+      "name": "missing-settings",
+      "settings": null,
+      "expected": {
+        "ports": [
+          3425
+        ]
+      }
+    },
+    {
+      "name": "other-keys-only",
+      "settings": "{\"theme\": \"system\"}",
+      "expected": {
+        "ports": [
+          3425
+        ]
+      }
+    },
+    {
+      "name": "empty-object",
+      "settings": "{}",
+      "expected": {
+        "ports": [
+          3425
+        ]
+      }
+    },
+    {
+      "name": "custom-port",
+      "settings": "{\"port\": 4567}",
+      "expected": {
+        "ports": [
+          4567,
+          3425
+        ]
+      }
+    },
+    {
+      "name": "custom-port-equals-default",
+      "settings": "{\"port\": 3425}",
+      "expected": {
+        "ports": [
+          3425
+        ]
+      }
+    },
+    {
+      "name": "invalid-port-zero",
+      "settings": "{\"port\": 0}",
+      "expected": {
+        "state": "incompatible"
+      }
+    },
+    {
+      "name": "invalid-port-too-high",
+      "settings": "{\"port\": 65536}",
+      "expected": {
+        "state": "incompatible"
+      }
+    },
+    {
+      "name": "invalid-port-bool",
+      "settings": "{\"port\": true}",
+      "expected": {
+        "state": "incompatible"
+      }
+    },
+    {
+      "name": "invalid-port-string",
+      "settings": "{\"port\": \"3425\"}",
+      "expected": {
+        "state": "incompatible"
+      }
+    },
+    {
+      "name": "invalid-port-null",
+      "settings": "{\"port\": null}",
+      "expected": {
+        "state": "incompatible"
+      }
+    },
+    {
+      "name": "invalid-json",
+      "settings": "{bad",
+      "expected": {
+        "state": "incompatible"
+      }
+    },
+    {
+      "name": "non-object-array",
+      "settings": "[]",
+      "expected": {
+        "state": "incompatible"
+      }
+    },
+    {
+      "name": "oversized-settings",
+      "oversized": true,
+      "expected": {
+        "state": "incompatible"
+      }
+    }
+  ],
+  "chat_model": [
+    {
+      "row": {},
+      "chat": true
+    },
+    {
+      "row": {
+        "id": "x",
+        "type": "model"
+      },
+      "chat": true
+    },
+    {
+      "row": {
+        "kind": "chat"
+      },
+      "chat": true
+    },
+    {
+      "row": {
+        "kind": "text"
+      },
+      "chat": true
+    },
+    {
+      "row": {
+        "kind": "image"
+      },
+      "chat": false
+    },
+    {
+      "row": {
+        "kind": "embedding"
+      },
+      "chat": false
+    },
+    {
+      "row": {
+        "kind": "all"
+      },
+      "chat": false
+    },
+    {
+      "row": {
+        "kind": "CHAT"
+      },
+      "chat": false
+    },
+    {
+      "row": {
+        "kind": ""
+      },
+      "chat": false
+    },
+    {
+      "row": {
+        "kind": null
+      },
+      "chat": false
+    },
+    {
+      "row": {
+        "kind": 7
+      },
+      "chat": false
+    }
+  ],
+  "model_ids": [
+    {
+      "id": "route/team/model",
+      "valid": true
+    },
+    {
+      "id": "691/deepseek/deepseek-v4.1-flash-1214-free",
+      "valid": true
+    },
+    {
+      "id": "a",
+      "valid": true
+    },
+    {
+      "id": "a/b c",
+      "valid": true
+    },
+    {
+      "id": "模型/🚀",
+      "valid": true
+    },
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": true
+    },
+    {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": false
+    },
+    {
+      "id": "",
+      "valid": false
+    },
+    {
+      "id": " lead",
+      "valid": false
+    },
+    {
+      "id": "trail ",
+      "valid": false
+    },
+    {
+      "id": "\t",
+      "valid": false
+    },
+    {
+      "id": "a\u0000b",
+      "valid": false
+    },
+    {
+      "id": "a\nb",
+      "valid": false
+    }
+  ],
+  "loopback": [
+    {
+      "input": "http://127.0.0.1:3425",
+      "expected": "http://127.0.0.1:3425"
+    },
+    {
+      "input": "http://127.0.0.1:3425/",
+      "expected": "http://127.0.0.1:3425"
+    },
+    {
+      "input": "http://localhost:3425",
+      "expected": "http://127.0.0.1:3425"
+    },
+    {
+      "input": "http://LOCALHOST:3425",
+      "expected": "http://127.0.0.1:3425"
+    },
+    {
+      "input": "http://0.0.0.0:3425",
+      "expected": "http://127.0.0.1:3425"
+    },
+    {
+      "input": "http://[::]:3425",
+      "expected": "http://127.0.0.1:3425"
+    },
+    {
+      "input": "http://[::1]:3425",
+      "expected": "http://[::1]:3425"
+    },
+    {
+      "input": "https://127.0.0.1:3425",
+      "valid": false
+    },
+    {
+      "input": "http://192.168.1.1:3425",
+      "valid": false
+    },
+    {
+      "input": "http://127.0.0.1",
+      "valid": false
+    },
+    {
+      "input": "http://127.0.0.1:0",
+      "valid": false
+    },
+    {
+      "input": "http://127.0.0.1:70000",
+      "valid": false
+    },
+    {
+      "input": "http://u:p@127.0.0.1:3425",
+      "valid": false
+    },
+    {
+      "input": "http://127.0.0.1:3425/v1",
+      "valid": false
+    },
+    {
+      "input": "http://127.0.0.1:3425?key=x",
+      "valid": false
+    },
+    {
+      "input": "http://127.0.0.1:3425#frag",
+      "valid": false
+    },
+    {
+      "input": "http://localhost.attacker.invalid:3425",
+      "valid": false
+    },
+    {
+      "input": "http://127.0.0.1:3425 ",
+      "valid": false
+    },
+    {
+      "input": "ftp://127.0.0.1:3425",
+      "valid": false
+    }
+  ],
+  "connection": [
+    {
+      "name": "ready",
+      "hello": {
+        "status": 200,
+        "body": {
+          "name": "magpie",
+          "version": "0.1.6651"
+        }
+      },
+      "models": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": "route/team/model",
+              "display_name": "Team Model",
+              "owned_by": "team",
+              "context_length": 128000,
+              "max_output_tokens": 8192,
+              "tool_call": true,
+              "reasoning": true,
+              "reasoning_levels": [
+                "low",
+                "high",
+                "ultra"
+              ],
+              "native_endpoints": [
+                "/v1/responses"
+              ],
+              "pricing": null,
+              "modalities": {
+                "input": [
+                  "text",
+                  "image"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "state": "ready",
+        "version": "0.1.6651",
+        "origin": "http://127.0.0.1:3425",
+        "calls": [
+          "/api/hello",
+          "/v1/models"
+        ],
+        "model_ids": [
+          "route/team/model"
+        ]
+      }
+    },
+    {
+      "name": "ready-without-version",
+      "hello": {
+        "status": 200,
+        "body": {
+          "name": "magpie"
+        }
+      },
+      "models": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": "route/team/model",
+              "display_name": "Team Model",
+              "owned_by": "team",
+              "context_length": 128000,
+              "max_output_tokens": 8192,
+              "tool_call": true,
+              "reasoning": true,
+              "reasoning_levels": [
+                "low",
+                "high",
+                "ultra"
+              ],
+              "native_endpoints": [
+                "/v1/responses"
+              ],
+              "pricing": null,
+              "modalities": {
+                "input": [
+                  "text",
+                  "image"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "state": "ready",
+        "version": null,
+        "origin": "http://127.0.0.1:3425",
+        "calls": [
+          "/api/hello",
+          "/v1/models"
+        ],
+        "model_ids": [
+          "route/team/model"
+        ]
+      }
+    },
+    {
+      "name": "ready-non-string-version",
+      "hello": {
+        "status": 200,
+        "body": {
+          "name": "magpie",
+          "version": 5
+        }
+      },
+      "models": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": "route/team/model",
+              "display_name": "Team Model",
+              "owned_by": "team",
+              "context_length": 128000,
+              "max_output_tokens": 8192,
+              "tool_call": true,
+              "reasoning": true,
+              "reasoning_levels": [
+                "low",
+                "high",
+                "ultra"
+              ],
+              "native_endpoints": [
+                "/v1/responses"
+              ],
+              "pricing": null,
+              "modalities": {
+                "input": [
+                  "text",
+                  "image"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "state": "ready",
+        "version": null,
+        "origin": "http://127.0.0.1:3425",
+        "calls": [
+          "/api/hello",
+          "/v1/models"
+        ],
+        "model_ids": [
+          "route/team/model"
+        ]
+      }
+    },
+    {
+      "name": "wrong-identity",
+      "hello": {
+        "status": 200,
+        "body": {
+          "name": "other",
+          "version": "1.0"
+        }
+      },
+      "models": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": "route/team/model",
+              "display_name": "Team Model",
+              "owned_by": "team",
+              "context_length": 128000,
+              "max_output_tokens": 8192,
+              "tool_call": true,
+              "reasoning": true,
+              "reasoning_levels": [
+                "low",
+                "high",
+                "ultra"
+              ],
+              "native_endpoints": [
+                "/v1/responses"
+              ],
+              "pricing": null,
+              "modalities": {
+                "input": [
+                  "text",
+                  "image"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "state": "incompatible",
+        "version": null,
+        "origin": null,
+        "calls": [
+          "/api/hello"
+        ]
+      }
+    },
+    {
+      "name": "missing-identity-name",
+      "hello": {
+        "status": 200,
+        "body": {}
+      },
+      "models": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": "route/team/model",
+              "display_name": "Team Model",
+              "owned_by": "team",
+              "context_length": 128000,
+              "max_output_tokens": 8192,
+              "tool_call": true,
+              "reasoning": true,
+              "reasoning_levels": [
+                "low",
+                "high",
+                "ultra"
+              ],
+              "native_endpoints": [
+                "/v1/responses"
+              ],
+              "pricing": null,
+              "modalities": {
+                "input": [
+                  "text",
+                  "image"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "state": "incompatible",
+        "version": null,
+        "origin": null,
+        "calls": [
+          "/api/hello"
+        ]
+      }
+    },
+    {
+      "name": "hello-401",
+      "hello": {
+        "status": 401
+      },
+      "models": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": "route/team/model",
+              "display_name": "Team Model",
+              "owned_by": "team",
+              "context_length": 128000,
+              "max_output_tokens": 8192,
+              "tool_call": true,
+              "reasoning": true,
+              "reasoning_levels": [
+                "low",
+                "high",
+                "ultra"
+              ],
+              "native_endpoints": [
+                "/v1/responses"
+              ],
+              "pricing": null,
+              "modalities": {
+                "input": [
+                  "text",
+                  "image"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "state": "auth_required",
+        "version": null,
+        "origin": null,
+        "calls": [
+          "/api/hello"
+        ]
+      }
+    },
+    {
+      "name": "hello-403",
+      "hello": {
+        "status": 403
+      },
+      "models": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": "route/team/model",
+              "display_name": "Team Model",
+              "owned_by": "team",
+              "context_length": 128000,
+              "max_output_tokens": 8192,
+              "tool_call": true,
+              "reasoning": true,
+              "reasoning_levels": [
+                "low",
+                "high",
+                "ultra"
+              ],
+              "native_endpoints": [
+                "/v1/responses"
+              ],
+              "pricing": null,
+              "modalities": {
+                "input": [
+                  "text",
+                  "image"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "state": "auth_required",
+        "version": null,
+        "origin": null,
+        "calls": [
+          "/api/hello"
+        ]
+      }
+    },
+    {
+      "name": "hello-500",
+      "hello": {
+        "status": 500
+      },
+      "models": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": "route/team/model",
+              "display_name": "Team Model",
+              "owned_by": "team",
+              "context_length": 128000,
+              "max_output_tokens": 8192,
+              "tool_call": true,
+              "reasoning": true,
+              "reasoning_levels": [
+                "low",
+                "high",
+                "ultra"
+              ],
+              "native_endpoints": [
+                "/v1/responses"
+              ],
+              "pricing": null,
+              "modalities": {
+                "input": [
+                  "text",
+                  "image"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "state": "unavailable",
+        "version": null,
+        "origin": null,
+        "calls": [
+          "/api/hello"
+        ]
+      }
+    },
+    {
+      "name": "hello-503",
+      "hello": {
+        "status": 503
+      },
+      "models": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": "route/team/model",
+              "display_name": "Team Model",
+              "owned_by": "team",
+              "context_length": 128000,
+              "max_output_tokens": 8192,
+              "tool_call": true,
+              "reasoning": true,
+              "reasoning_levels": [
+                "low",
+                "high",
+                "ultra"
+              ],
+              "native_endpoints": [
+                "/v1/responses"
+              ],
+              "pricing": null,
+              "modalities": {
+                "input": [
+                  "text",
+                  "image"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "state": "unavailable",
+        "version": null,
+        "origin": null,
+        "calls": [
+          "/api/hello"
+        ]
+      }
+    },
+    {
+      "name": "hello-302-redirect",
+      "hello": {
+        "status": 302,
+        "headers": {
+          "location": "https://example.com"
+        }
+      },
+      "models": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": "route/team/model",
+              "display_name": "Team Model",
+              "owned_by": "team",
+              "context_length": 128000,
+              "max_output_tokens": 8192,
+              "tool_call": true,
+              "reasoning": true,
+              "reasoning_levels": [
+                "low",
+                "high",
+                "ultra"
+              ],
+              "native_endpoints": [
+                "/v1/responses"
+              ],
+              "pricing": null,
+              "modalities": {
+                "input": [
+                  "text",
+                  "image"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "state": "incompatible",
+        "version": null,
+        "origin": null,
+        "calls": [
+          "/api/hello"
+        ]
+      }
+    },
+    {
+      "name": "hello-404",
+      "hello": {
+        "status": 404
+      },
+      "models": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": "route/team/model",
+              "display_name": "Team Model",
+              "owned_by": "team",
+              "context_length": 128000,
+              "max_output_tokens": 8192,
+              "tool_call": true,
+              "reasoning": true,
+              "reasoning_levels": [
+                "low",
+                "high",
+                "ultra"
+              ],
+              "native_endpoints": [
+                "/v1/responses"
+              ],
+              "pricing": null,
+              "modalities": {
+                "input": [
+                  "text",
+                  "image"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "state": "incompatible",
+        "version": null,
+        "origin": null,
+        "calls": [
+          "/api/hello"
+        ]
+      }
+    },
+    {
+      "name": "hello-invalid-json",
+      "hello": {
+        "status": 200,
+        "raw": "{not json"
+      },
+      "models": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": "route/team/model",
+              "display_name": "Team Model",
+              "owned_by": "team",
+              "context_length": 128000,
+              "max_output_tokens": 8192,
+              "tool_call": true,
+              "reasoning": true,
+              "reasoning_levels": [
+                "low",
+                "high",
+                "ultra"
+              ],
+              "native_endpoints": [
+                "/v1/responses"
+              ],
+              "pricing": null,
+              "modalities": {
+                "input": [
+                  "text",
+                  "image"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "state": "incompatible",
+        "version": null,
+        "origin": null,
+        "calls": [
+          "/api/hello"
+        ]
+      }
+    },
+    {
+      "name": "hello-array-body",
+      "hello": {
+        "status": 200,
+        "raw": "[]"
+      },
+      "models": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": "route/team/model",
+              "display_name": "Team Model",
+              "owned_by": "team",
+              "context_length": 128000,
+              "max_output_tokens": 8192,
+              "tool_call": true,
+              "reasoning": true,
+              "reasoning_levels": [
+                "low",
+                "high",
+                "ultra"
+              ],
+              "native_endpoints": [
+                "/v1/responses"
+              ],
+              "pricing": null,
+              "modalities": {
+                "input": [
+                  "text",
+                  "image"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "state": "incompatible",
+        "version": null,
+        "origin": null,
+        "calls": [
+          "/api/hello"
+        ]
+      }
+    },
+    {
+      "name": "models-401",
+      "hello": {
+        "status": 200,
+        "body": {
+          "name": "magpie",
+          "version": "0.1.6651"
+        }
+      },
+      "models": {
+        "status": 401
+      },
+      "expected": {
+        "state": "auth_required",
+        "version": null,
+        "origin": null,
+        "calls": [
+          "/api/hello",
+          "/v1/models"
+        ]
+      }
+    },
+    {
+      "name": "models-403",
+      "hello": {
+        "status": 200,
+        "body": {
+          "name": "magpie",
+          "version": "0.1.6651"
+        }
+      },
+      "models": {
+        "status": 403
+      },
+      "expected": {
+        "state": "auth_required",
+        "version": null,
+        "origin": null,
+        "calls": [
+          "/api/hello",
+          "/v1/models"
+        ]
+      }
+    },
+    {
+      "name": "models-503",
+      "hello": {
+        "status": 200,
+        "body": {
+          "name": "magpie",
+          "version": "0.1.6651"
+        }
+      },
+      "models": {
+        "status": 503
+      },
+      "expected": {
+        "state": "unavailable",
+        "version": null,
+        "origin": null,
+        "calls": [
+          "/api/hello",
+          "/v1/models"
+        ]
+      }
+    },
+    {
+      "name": "models-302-redirect",
+      "hello": {
+        "status": 200,
+        "body": {
+          "name": "magpie",
+          "version": "0.1.6651"
+        }
+      },
+      "models": {
+        "status": 302,
+        "headers": {
+          "location": "https://example.com"
+        }
+      },
+      "expected": {
+        "state": "incompatible",
+        "version": null,
+        "origin": null,
+        "calls": [
+          "/api/hello",
+          "/v1/models"
+        ]
+      }
+    },
+    {
+      "name": "models-not-object",
+      "hello": {
+        "status": 200,
+        "body": {
+          "name": "magpie",
+          "version": "0.1.6651"
+        }
+      },
+      "models": {
+        "status": 200,
+        "raw": "[]"
+      },
+      "expected": {
+        "state": "incompatible",
+        "version": null,
+        "origin": null,
+        "calls": [
+          "/api/hello",
+          "/v1/models"
+        ]
+      }
+    },
+    {
+      "name": "models-data-missing",
+      "hello": {
+        "status": 200,
+        "body": {
+          "name": "magpie",
+          "version": "0.1.6651"
+        }
+      },
+      "models": {
+        "status": 200,
+        "body": {}
+      },
+      "expected": {
+        "state": "incompatible",
+        "version": null,
+        "origin": null,
+        "calls": [
+          "/api/hello",
+          "/v1/models"
+        ]
+      }
+    },
+    {
+      "name": "models-data-not-list",
+      "hello": {
+        "status": 200,
+        "body": {
+          "name": "magpie",
+          "version": "0.1.6651"
+        }
+      },
+      "models": {
+        "status": 200,
+        "body": {
+          "data": {}
+        }
+      },
+      "expected": {
+        "state": "incompatible",
+        "version": null,
+        "origin": null,
+        "calls": [
+          "/api/hello",
+          "/v1/models"
+        ]
+      }
+    },
+    {
+      "name": "models-empty-catalog",
+      "hello": {
+        "status": 200,
+        "body": {
+          "name": "magpie",
+          "version": "0.1.6651"
+        }
+      },
+      "models": {
+        "status": 200,
+        "body": {
+          "data": []
+        }
+      },
+      "expected": {
+        "state": "empty_catalog",
+        "version": "0.1.6651",
+        "origin": "http://127.0.0.1:3425",
+        "calls": [
+          "/api/hello",
+          "/v1/models"
+        ],
+        "model_ids": []
+      }
+    },
+    {
+      "name": "models-non-chat-only",
+      "hello": {
+        "status": 200,
+        "body": {
+          "name": "magpie",
+          "version": "0.1.6651"
+        }
+      },
+      "models": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": "embed/only",
+              "kind": "embedding"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "state": "empty_catalog",
+        "version": "0.1.6651",
+        "origin": "http://127.0.0.1:3425",
+        "calls": [
+          "/api/hello",
+          "/v1/models"
+        ],
+        "model_ids": []
+      }
+    },
+    {
+      "name": "models-kind-null-row-is-skipped",
+      "hello": {
+        "status": 200,
+        "body": {
+          "name": "magpie",
+          "version": "0.1.6651"
+        }
+      },
+      "models": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": "x/kind-null",
+              "kind": null
+            },
+            {
+              "id": "z/chat"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "state": "ready",
+        "version": "0.1.6651",
+        "origin": "http://127.0.0.1:3425",
+        "calls": [
+          "/api/hello",
+          "/v1/models"
+        ],
+        "model_ids": [
+          "z/chat"
+        ]
+      }
+    },
+    {
+      "name": "models-row-not-object",
+      "hello": {
+        "status": 200,
+        "body": {
+          "name": "magpie",
+          "version": "0.1.6651"
+        }
+      },
+      "models": {
+        "status": 200,
+        "body": {
+          "data": [
+            5
+          ]
+        }
+      },
+      "expected": {
+        "state": "incompatible",
+        "version": null,
+        "origin": null,
+        "calls": [
+          "/api/hello",
+          "/v1/models"
+        ]
+      }
+    },
+    {
+      "name": "models-missing-id",
+      "hello": {
+        "status": 200,
+        "body": {
+          "name": "magpie",
+          "version": "0.1.6651"
+        }
+      },
+      "models": {
+        "status": 200,
+        "body": {
+          "data": [
+            {}
+          ]
+        }
+      },
+      "expected": {
+        "state": "incompatible",
+        "version": null,
+        "origin": null,
+        "calls": [
+          "/api/hello",
+          "/v1/models"
+        ]
+      }
+    },
+    {
+      "name": "models-empty-id",
+      "hello": {
+        "status": 200,
+        "body": {
+          "name": "magpie",
+          "version": "0.1.6651"
+        }
+      },
+      "models": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": ""
+            }
+          ]
+        }
+      },
+      "expected": {
+        "state": "incompatible",
+        "version": null,
+        "origin": null,
+        "calls": [
+          "/api/hello",
+          "/v1/models"
+        ]
+      }
+    },
+    {
+      "name": "models-id-leading-space",
+      "hello": {
+        "status": 200,
+        "body": {
+          "name": "magpie",
+          "version": "0.1.6651"
+        }
+      },
+      "models": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": " lead"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "state": "incompatible",
+        "version": null,
+        "origin": null,
+        "calls": [
+          "/api/hello",
+          "/v1/models"
+        ]
+      }
+    },
+    {
+      "name": "models-id-too-long",
+      "hello": {
+        "status": 200,
+        "body": {
+          "name": "magpie",
+          "version": "0.1.6651"
+        }
+      },
+      "models": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "state": "incompatible",
+        "version": null,
+        "origin": null,
+        "calls": [
+          "/api/hello",
+          "/v1/models"
+        ]
+      }
+    },
+    {
+      "name": "models-duplicate-id",
+      "hello": {
+        "status": 200,
+        "body": {
+          "name": "magpie",
+          "version": "0.1.6651"
+        }
+      },
+      "models": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": "dup/id"
+            },
+            {
+              "id": "dup/id"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "state": "incompatible",
+        "version": null,
+        "origin": null,
+        "calls": [
+          "/api/hello",
+          "/v1/models"
+        ]
+      }
+    }
+  ],
+  "model_projection": {
+    "raw": {
+      "id": "691/deepseek/deepseek-v4.1-flash-1214-free",
+      "display_name": "DeepSeek V4.1 Flash 1214 (free)",
+      "owned_by": "691",
+      "context_length": 1000000,
+      "max_output_tokens": 384000,
+      "tool_call": true,
+      "reasoning": true,
+      "reasoning_levels": [
+        "low",
+        "high",
+        "max"
+      ],
+      "supported_reasoning_levels": [
+        {
+          "effort": "low"
+        },
+        {
+          "effort": "high"
+        },
+        {
+          "effort": "max"
+        }
+      ],
+      "native_endpoints": [
+        "/v1/chat/completions"
+      ],
+      "pricing": null,
+      "modalities": {
+        "input": [
+          "text"
+        ]
+      }
+    },
+    "expected": {
+      "id": "691/deepseek/deepseek-v4.1-flash-1214-free",
+      "displayName": "DeepSeek V4.1 Flash 1214 (free)",
+      "vendor": "691",
+      "contextLength": 1000000,
+      "maxOutputTokens": 384000,
+      "capabilities": {
+        "tools": true,
+        "reasoning": true,
+        "vision": false
+      },
+      "reasoningLevels": [
+        "low",
+        "high",
+        "max"
+      ],
+      "nativeEndpoints": [
+        "/v1/chat/completions"
+      ],
+      "pricing": null
+    }
+  }
+}

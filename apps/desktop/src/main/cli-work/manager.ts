@@ -22,7 +22,6 @@ import {
 } from "@shared/local-cli-contract";
 import {
   LOCAL_WORK_ARCHIVE_REASONS,
-  LOCAL_WORK_EFFORTS,
   type LocalWorkArchiveReason,
   type LocalWorkAssistant,
   type LocalWorkChange,
@@ -39,6 +38,7 @@ import {
   type LocalWorkTaskStatus,
   type LocalWorkUpdateItemInput,
 } from "@shared/local-work-contract";
+import { MagpieError, isValidModelId } from "../magpie-discovery";
 import {
   type LocalWorkState,
   LocalWorkStore,
@@ -49,6 +49,12 @@ import {
 export interface WorkSessionAdapter {
   create(input: LocalCliCreateSessionInput): Promise<LocalCliSessionView>;
   send(sessionId: string, prompt: string): Promise<LocalCliSendTurnResult>;
+  /** 按 Magpie 当前目录校验助手的模型/档位；缺省时跳过（仅测试替身）。 */
+  validateSelection?(
+    agent: LocalCliAgent,
+    model?: string | null,
+    effort?: string | null,
+  ): Promise<unknown> | unknown;
 }
 
 export interface WorkEventSource {
@@ -70,10 +76,9 @@ const MAX_NOTES_CHARS = 4000;
 const MAX_OWNER_CHARS = 80;
 const MAX_BRIEF_CHARS = 32_000;
 const MAX_JOB_CHARS = 2000;
-const modelPattern = /^[\x21-\x7e]{1,200}$/;
+const effortSyntax = /^[a-z][a-z0-9_-]{0,31}$/;
 const ARCHIVE_REASONS: readonly LocalWorkArchiveReason[] =
   LOCAL_WORK_ARCHIVE_REASONS;
-const EFFORTS: readonly LocalWorkEffort[] = LOCAL_WORK_EFFORTS;
 
 function trimString(value: unknown, name: string, max: number): string {
   if (typeof value !== "string") throw new Error(`Invalid ${name}`);
@@ -100,9 +105,11 @@ function optionalOwner(value: unknown): string | null {
   return trimmed;
 }
 
-function validateModel(value: unknown): string | undefined {
-  if (value === undefined || value === null || value === "") return undefined;
-  if (typeof value !== "string" || !modelPattern.test(value)) {
+function validateModel(value: unknown): string {
+  if (value === undefined || value === null || value === "") {
+    throw new MagpieError("model_required");
+  }
+  if (typeof value !== "string" || !isValidModelId(value)) {
     throw new Error("Invalid model");
   }
   return value;
@@ -110,13 +117,10 @@ function validateModel(value: unknown): string | undefined {
 
 function validateEffort(value: unknown): LocalWorkEffort | undefined {
   if (value === undefined || value === null || value === "") return undefined;
-  if (
-    typeof value !== "string" ||
-    !EFFORTS.includes(value as LocalWorkEffort)
-  ) {
+  if (typeof value !== "string" || !effortSyntax.test(value)) {
     throw new Error("Invalid effort");
   }
-  return value as LocalWorkEffort;
+  return value;
 }
 
 function itemNumber(id: string): number {
@@ -441,6 +445,7 @@ export class CliWorkManager {
       workdir = resolve(input.workdir);
       await this.validateWorkspace(workdir);
     }
+    await this.options.sessions.validateSelection?.(agent, model, effort);
     if (input.enabled !== undefined && typeof input.enabled !== "boolean") {
       throw new Error("Invalid enabled");
     }
@@ -473,8 +478,7 @@ export class CliWorkManager {
         existing.name = name;
         existing.job = job;
         existing.agent = agent;
-        if (model) existing.model = model;
-        else existing.model = undefined;
+        existing.model = model;
         if (effort) existing.effort = effort;
         else existing.effort = undefined;
         if (workdir) existing.workdir = workdir;
@@ -489,7 +493,7 @@ export class CliWorkManager {
         name,
         job,
         agent,
-        ...(model ? { model } : {}),
+        model,
         ...(effort ? { effort } : {}),
         ...(workdir ? { workdir } : {}),
         enabled: input.enabled ?? true,
@@ -610,6 +614,11 @@ export class CliWorkManager {
     if (!isAbsolute(workdir)) throw new Error("工作区必须是绝对路径");
     workdir = resolve(workdir);
     await this.validateWorkspace(workdir);
+    await this.options.sessions.validateSelection?.(
+      assistant.agent,
+      assistant.model,
+      assistant.effort,
+    );
 
     const createdSession = await this.options.sessions.create({
       agent: assistant.agent,

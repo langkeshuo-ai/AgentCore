@@ -24,6 +24,10 @@ import {
   registerLocalCliAutomationIpc,
   shutdownLocalCliAutomation,
 } from "./local-cli-automation-service";
+import {
+  MagpieDiscovery,
+  type MagpieCatalogProvider,
+} from "./magpie-discovery";
 
 function normalizedPath(value: string): string {
   const resolved = resolve(value);
@@ -104,6 +108,7 @@ export async function validateAuthorizedWorktreePath(
 }
 
 let manager: CliSessionManager | null = null;
+let discovery: MagpieDiscovery | null = null;
 let unsubscribeSink: (() => void) | null = null;
 let unsubscribeQueue: (() => void) | null = null;
 let registered = false;
@@ -111,6 +116,11 @@ let registered = false;
 /** 供工作层（事项 / 助手 / 调度）复用同一会话内核；未注册时返回 null。 */
 export function getLocalCliSessionManager(): CliSessionManager | null {
   return manager;
+}
+
+/** 供主进程其他服务复用同一 Magpie 发现器（缓存共享）；未注册时返回 null。 */
+export function getMagpieDiscovery(): MagpieDiscovery | null {
+  return discovery;
 }
 
 function broadcastToWindows(channel: string, payload: unknown): void {
@@ -146,15 +156,23 @@ function requireString(value: unknown, name: string): string {
   return value;
 }
 
+export interface RegisterLocalCliIpcOptions {
+  /** 测试可注入目录替身；默认真实只读发现器。 */
+  magpie?: MagpieCatalogProvider;
+}
+
 /** 注册本地 CLI 会话 IPC。须在 app ready 后调用。 */
-export function registerLocalCliIpc(): void {
+export function registerLocalCliIpc(options: RegisterLocalCliIpcOptions = {}): void {
   if (registered) return;
   registered = true;
   const rootDir = join(app.getPath("userData"), "cli-sessions");
   const worktreeRootDir = join(app.getPath("userData"), "worktrees");
+  const magpieDiscovery = new MagpieDiscovery();
+  discovery = magpieDiscovery;
   manager = new CliSessionManager({
     rootDir,
     worktreeRootDir,
+    magpie: options.magpie ?? magpieDiscovery,
     validateWorkspace: validateAuthorizedWorkspace,
     validateWorktreePath: (target) =>
       validateAuthorizedWorktreePath(target, worktreeRootDir),
@@ -167,6 +185,15 @@ export function registerLocalCliIpc(): void {
     validateWorkspace: validateAuthorizedWorkspace,
   });
 
+  ipcMain.handle(LOCAL_CLI_CHANNELS.magpieStatus, async () =>
+    (await (options.magpie ?? magpieDiscovery).getCatalog()).status,
+  );
+  ipcMain.handle(LOCAL_CLI_CHANNELS.listModels, () =>
+    (options.magpie ?? magpieDiscovery).getCatalog(),
+  );
+  ipcMain.handle(LOCAL_CLI_CHANNELS.refreshMagpie, () =>
+    options.magpie ? options.magpie.getCatalog() : magpieDiscovery.refresh(),
+  );
   ipcMain.handle(LOCAL_CLI_CHANNELS.listSessions, () => current.list());
 
   ipcMain.handle(LOCAL_CLI_CHANNELS.createSession, (_e, raw: unknown) => {
@@ -312,4 +339,5 @@ export function shutdownLocalCliSessions(): void {
   unsubscribeSink = null;
   unsubscribeQueue?.();
   unsubscribeQueue = null;
+  discovery = null;
 }

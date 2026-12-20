@@ -6,6 +6,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { CliEvent, CliTurn } from "../cli-adapters";
 import { LocalCliAutomationService } from "../cli-sessions/automation";
 import { CliSessionManager, type RunTurn } from "../cli-sessions/manager";
+import {
+  fakeMagpie,
+  permissiveMagpie,
+  testModel,
+} from "./magpieTestKit";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -87,6 +92,7 @@ describe("本地 CLI 自动化：定义校验、触发与执行记录", () => {
   ) {
     const calls = options.calls ?? [];
     const manager = new CliSessionManager({
+      magpie: permissiveMagpie(),
       rootDir: join(rootDir, "cli-sessions"),
       run: echoRun(calls, options.behavior),
     });
@@ -142,6 +148,7 @@ describe("本地 CLI 自动化：定义校验、触发与执行记录", () => {
         name: "DAILY",
         cron: "0 9 * * *",
         cwd: workspace,
+        model: "test/model",
         prompt: "重复名称",
       }),
     ).rejects.toThrow(/同名自动化已存在/);
@@ -150,6 +157,7 @@ describe("本地 CLI 自动化：定义校验、触发与执行记录", () => {
         name: "bad-cron",
         cron: "61 * * * *",
         cwd: workspace,
+        model: "test/model",
         prompt: "x",
       }),
     ).rejects.toThrow(/cron/);
@@ -158,6 +166,7 @@ describe("本地 CLI 自动化：定义校验、触发与执行记录", () => {
         name: "no-cwd",
         cron: "0 9 * * *",
         prompt: "x",
+        model: "test/model",
       }),
     ).rejects.toThrow(/工作区/);
     await expect(
@@ -165,6 +174,7 @@ describe("本地 CLI 自动化：定义校验、触发与执行记录", () => {
         name: "no-prompt",
         cron: "0 9 * * *",
         cwd: workspace,
+        model: "test/model",
         prompt: "   ",
       }),
     ).rejects.toThrow(/提示词不能为空/);
@@ -173,6 +183,7 @@ describe("本地 CLI 自动化：定义校验、触发与执行记录", () => {
         name: "bad-fallback",
         cron: "0 9 * * *",
         cwd: workspace,
+        model: "test/model",
         prompt: "x",
         fallback: ["gpt-4"],
       }),
@@ -182,6 +193,7 @@ describe("本地 CLI 自动化：定义校验、触发与执行记录", () => {
         name: "bad-pin",
         cron: "0 9 * * *",
         cwd: workspace,
+        model: "test/model",
         prompt: "x",
         reuseSession: "pinned",
         sessionKey: randomUUID(),
@@ -190,6 +202,7 @@ describe("本地 CLI 自动化：定义校验、触发与执行记录", () => {
 
     const codexPinned = await manager.create({
       agent: "codex",
+      model: "test/model",
       cwd: workspace,
     });
     await expect(
@@ -197,6 +210,7 @@ describe("本地 CLI 自动化：定义校验、触发与执行记录", () => {
         name: "mismatch-pin",
         cron: "0 9 * * *",
         cwd: workspace,
+        model: "test/model",
         prompt: "x",
         agent: "claude",
         reuseSession: "pinned",
@@ -208,6 +222,7 @@ describe("本地 CLI 自动化：定义校验、触发与执行记录", () => {
       name: "pinned-ok",
       cron: "0 9 * * *",
       cwd: workspace,
+      model: "test/model",
       prompt: "x",
       agent: "codex",
       reuseSession: "pinned",
@@ -278,6 +293,7 @@ describe("本地 CLI 自动化：定义校验、触发与执行记录", () => {
       name: "shared-run",
       cron: "0 9 * * *",
       cwd: workspace,
+      model: "test/model",
       prompt: "共享一",
       reuseSession: "shared",
     });
@@ -297,12 +313,14 @@ describe("本地 CLI 自动化：定义校验、触发与执行记录", () => {
 
     const pinnedSession = await manager.create({
       agent: "claude",
+      model: "test/model",
       cwd: workspace,
     });
     const pinned = await service.createSchedule({
       name: "pinned-run",
       cron: "0 9 * * *",
       cwd: workspace,
+      model: "test/model",
       prompt: "固定会话问题",
       reuseSession: "pinned",
       sessionKey: pinnedSession.session.id,
@@ -325,6 +343,7 @@ describe("本地 CLI 自动化：定义校验、触发与执行记录", () => {
       name: "once-job",
       cron: "* * * * *",
       cwd: workspace,
+      model: "test/model",
       prompt: "只跑一次",
       once: true,
     });
@@ -332,6 +351,7 @@ describe("本地 CLI 自动化：定义校验、触发与执行记录", () => {
       name: "disabled-job",
       cron: "* * * * *",
       cwd: workspace,
+      model: "test/model",
       prompt: "不应触发",
       enabled: false,
     });
@@ -383,6 +403,7 @@ describe("本地 CLI 自动化：定义校验、触发与执行记录", () => {
       name: "fallback-job",
       cron: "0 9 * * *",
       cwd: workspace,
+      model: "test/model",
       prompt: "回退测试",
       agent: "claude",
       fallback: ["codex:test/fallback@high"],
@@ -481,6 +502,7 @@ describe("本地 CLI 自动化：定义校验、触发与执行记录", () => {
       name: "state-job",
       cron: "0 9 * * *",
       cwd: workspace,
+      model: "test/model",
       prompt: "原始提示",
     });
 
@@ -488,14 +510,14 @@ describe("本地 CLI 自动化：定义校验、触发与执行记录", () => {
       title: "新标题",
       prompt: "更新后的提示",
       cron: "30 10 * * *",
-      fallback: ["codex"],
+      fallback: ["codex:test/fallback"],
       model: "test/model-2",
     });
     expect(updated).toMatchObject({
       title: "新标题",
       prompt: "更新后的提示",
       cron: "30 10 * * *",
-      fallback: ["codex"],
+      fallback: ["codex:test/fallback"],
       model: "test/model-2",
     });
     expect(updated.nextRunAt).not.toBe(created.nextRunAt);
@@ -525,6 +547,7 @@ describe("本地 CLI 自动化：定义校验、触发与执行记录", () => {
 
     // 持久化后重载：定义与状态保留。
     const manager = new CliSessionManager({
+      magpie: permissiveMagpie(),
       rootDir: join(rootDir, "cli-sessions"),
       run: echoRun([]),
     });
@@ -547,6 +570,7 @@ describe("本地 CLI 自动化：定义校验、触发与执行记录", () => {
     // 过期 nextRunAt 在重载时按当前时间重算，不补跑。
     current = new Date(2026, 11, 25, 12, 0, 0);
     const manager2 = new CliSessionManager({
+      magpie: permissiveMagpie(),
       rootDir: join(rootDir, "cli-sessions"),
       run: echoRun([]),
     });
@@ -570,4 +594,105 @@ describe("本地 CLI 自动化：定义校验、触发与执行记录", () => {
       /未找到指定自动化/,
     );
   });
+});
+
+
+describe("本地 CLI 自动化 · Magpie 模型目录校验", () => {
+  let rootDir: string;
+  let workspace: string;
+
+  beforeEach(async () => {
+    rootDir = await mkdtemp(join(tmpdir(), "agentcore-cli-schedules-magpie-"));
+    workspace = join(rootDir, "workspace");
+    await mkdir(workspace, { recursive: true });
+  });
+
+  afterEach(async () => {
+    await rm(rootDir, { recursive: true, force: true, maxRetries: 10 });
+  });
+
+  it("主模型与 fallback 的模型部分按 Magpie 当前目录校验，触发时主任务失败按 fallback 继续", async () => {
+    const magpie = fakeMagpie({
+      models: [
+        testModel("test/model"),
+        testModel("test/fallback", { reasoningLevels: ["low", "high"] }),
+      ],
+    });
+    const calls: RunCall[] = [];
+    const manager = new CliSessionManager({
+      magpie,
+      rootDir: join(rootDir, "cli-sessions"),
+      run: echoRun(calls),
+    });
+    const service = new LocalCliAutomationService({
+      manager,
+      rootDir: join(rootDir, "automation"),
+      autoStart: false,
+    });
+    const base = {
+      name: "magpie-job",
+      cron: "0 9 * * *",
+      cwd: workspace,
+      prompt: "巡检",
+      agent: "claude" as const,
+    };
+    await expect(service.createSchedule({ ...base, name: "no-model" })).rejects.toThrow(
+      /请从 Magpie 当前目录选择聊天模型/,
+    );
+    await expect(
+      service.createSchedule({ ...base, name: "gone-model", model: "gone/model" }),
+    ).rejects.toThrow(/请从 Magpie 当前目录重新选择聊天模型/);
+    await expect(
+      service.createSchedule({
+        ...base,
+        name: "no-fallback-model",
+        model: "test/model",
+        fallback: ["codex"],
+      }),
+    ).rejects.toThrow(/fallback 必须指定 Magpie 模型/);
+    await expect(
+      service.createSchedule({
+        ...base,
+        name: "bad-fallback-model",
+        model: "test/model",
+        fallback: ["codex:gone/model"],
+      }),
+    ).rejects.toThrow(/请从 Magpie 当前目录重新选择聊天模型/);
+    await expect(
+      service.createSchedule({
+        ...base,
+        name: "bad-effort",
+        model: "test/model",
+        fallback: ["codex:test/fallback@max"],
+      }),
+    ).rejects.toThrow(/不支持推理强度/);
+
+    const schedule = await service.createSchedule({
+      ...base,
+      model: "test/model",
+      fallback: ["codex:test/fallback@high"],
+    });
+    // fallback 模型保留但主模型被移除：触发时主任务 create 失败，按 fallback 完成。
+    magpie.setModels([testModel("test/fallback", { reasoningLevels: ["low", "high"] })]);
+    const fallbackRun = await service.runScheduleNow(schedule.id);
+    expect(fallbackRun).toMatchObject({
+      status: "completed",
+      agent: "codex",
+      model: "test/fallback",
+      effort: "high",
+    });
+    // 全部模型移除：触发失败并记录明确错误，不 spawn。
+    const callsBefore = calls.length;
+    magpie.setModels([]);
+    const failedRun = await service.runScheduleNow(schedule.id);
+    expect(failedRun.status).toBe("failed");
+    expect(failedRun.error).toContain("请从 Magpie 当前目录重新选择聊天模型");
+    expect(calls).toHaveLength(callsBefore);
+    // 目录恢复后重试成功。
+    magpie.setModels([testModel("test/model"), testModel("test/fallback")]);
+    const retried = await service.runScheduleNow(schedule.id);
+    expect(retried.status).toBe("completed");
+    expect(retried.agent).toBe("claude");
+    expect(retried.model).toBe("test/model");
+  }, 30000);
 });
