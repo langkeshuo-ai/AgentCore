@@ -1,5 +1,11 @@
 # 会话表面开发交接
 
+## 2026-12-20 本机新包切换完成 + 工作树提交推送
+
+- **切换结果**：`tmp/current-validation/switch-to-new-build.ps1` 在 17:37:05 收到本轮结束事件后执行：17:37:22 旧 app 停止、17:37:24 PostgreSQL 停止；profile 冷备 `C:\Users\C\AgentCore-profile-backup-20261220-161500`（749,255,480 bytes，hasPostgres=True、hasLocalEnv=True）；旧安装目录改名 `E:\AgentCore-local-dev\20261219-nsis-verify.before-sidechat-20261220`；新包 `apps/desktop/release/current-validation-20261220-160523/win-unpacked` 复制到原路径（`COPY_NEW_EXIT 1`，robocopy 1=成功），17:39:55 启动新 exe，17:40:35 日志 `SWITCH_DONE`（`tmp/current-validation/switch-20261220.log`）。脚本 15s 监听检查 `api18474Listen=False`（API 尚未起）；随后 18474/18475 正常监听，18:56 复核 `/readyz` 200（database=true）。
+- **切换后核对**：安装目录 `resources/app/out/renderer/index.html` 引用 `index-DzLo51m9.js`（旧 `index-DQxCST3A.js`），`resources/app/package.json` version 1.0.4；sidecar/api-runtime 的 `agentcore/conversation/auto_delivery.py`、`llm/model_profiles.py` SHA256 与源码一致；`/version` 返回服务端包版本 1.0.3（git_sha=unknown，既有口径）。
+- **提交推送**：`718638a`（server）、`e4a7787`（desktop）、`6a64d68`（docs）已推送 `origin/claude/infallible-snyder-4dc50f`；工作树仅剩未跟踪 `experiments/`（未入库）。提交前修复 `tests/test_model_profiles.py::test_provider_first_fallback_uses_url_seed_not_stored_column`（对齐新契约：custom 无 seed 抛 ValidationError，不再回退 PLATFORM_MODEL_FLASH），`test_model_profiles.py` 37 passed。
+
 ## 2026-12-20 旁聊通知点击回到「主对话 + 旁聊」视图 + 本机新包切换
 
 - **Bug 与根因**：点击旁聊的 OS 通知或 toast「查看/去处理」后，`teamActivityNotifications.ts` 的 `jumpTo(conversationId)` 无条件 `switchConversation(sideId)` + `#/conversations/<sideId>`，把仍挂在主对话上的旁聊当普通对话直达，丢失右坞旁聊页签；同时 `isConversationOnScene` 不认右坞激活的旁聊页签，正在看旁聊时也会弹「已完成」。
