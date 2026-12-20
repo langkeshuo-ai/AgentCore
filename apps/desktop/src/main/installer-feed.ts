@@ -105,9 +105,9 @@ export function resolveInstallerArtifact(
   );
   const sha512 = latest
     ? platform === "win32"
-      ? nonEmpty(latest.winSha512) ?? undefined
+      ? (nonEmpty(latest.winSha512) ?? undefined)
       : platform === "darwin"
-        ? nonEmpty(latest.macSha512) ?? undefined
+        ? (nonEmpty(latest.macSha512) ?? undefined)
         : undefined
     : undefined;
   return {

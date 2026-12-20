@@ -1,14 +1,14 @@
 import { Badge, Button, Select } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import {
-  MAGPIE_MESSAGES,
-  MAGPIE_MODEL_MESSAGES,
-  effortOptionsFor,
   type LocalCliAgent,
   type LocalCliApi,
   type LocalCliMagpieCatalog,
   type LocalCliMagpieModel,
   type LocalCliMagpieState,
+  MAGPIE_MESSAGES,
+  MAGPIE_MODEL_MESSAGES,
+  effortOptionsFor,
 } from "@shared/local-cli-contract";
 import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -49,7 +49,11 @@ export function useMagpieCatalog(
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setError(err instanceof Error && err.message ? err.message : "读取 Magpie 模型目录失败");
+        setError(
+          err instanceof Error && err.message
+            ? err.message
+            : "读取 Magpie 模型目录失败",
+        );
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -69,7 +73,11 @@ export function useMagpieCatalog(
       setCatalog(await api.refreshMagpie());
       setError(null);
     } catch (err) {
-      setError(err instanceof Error && err.message ? err.message : "刷新 Magpie 模型目录失败");
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : "刷新 Magpie 模型目录失败",
+      );
     } finally {
       setRefreshing(false);
     }
@@ -79,9 +87,7 @@ export function useMagpieCatalog(
 }
 
 /** 连接可用且目录非空才允许提交模型选择。 */
-export function isCatalogReady(
-  catalog: LocalCliMagpieCatalog | null,
-): boolean {
+export function isCatalogReady(catalog: LocalCliMagpieCatalog | null): boolean {
   return (
     catalog !== null &&
     catalog.status.state === "ready" &&
@@ -137,7 +143,8 @@ export function magpieStateTone(
   state: LocalCliMagpieState,
 ): "success" | "destructive" | "muted" {
   if (state === "ready") return "success";
-  if (state === "incompatible" || state === "auth_required") return "destructive";
+  if (state === "incompatible" || state === "auth_required")
+    return "destructive";
   return "muted";
 }
 

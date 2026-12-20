@@ -84,11 +84,7 @@ export function fakeMagpie(
         message: MAGPIE_MESSAGES[state],
       };
       if (state !== "ready") return { status, models: [] };
-      const all = permissive
-        ? models.length > 0
-          ? models
-          : []
-        : models;
+      const all = permissive ? (models.length > 0 ? models : []) : models;
       if (all.length === 0 && state === "ready") {
         // permissive 且无显式目录时返回一个占位，避免空目录把旧用例拦掉。
         return permissive

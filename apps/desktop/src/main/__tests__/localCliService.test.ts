@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, parse } from "node:path";
 import { LOCAL_CLI_CHANNELS } from "@shared/local-cli-contract";
@@ -184,6 +184,27 @@ describe("registerLocalCliIpc", () => {
       status: { state: string };
     };
     expect(refreshed.status.state).toBe("ready");
+    const settings = (await invoke(LOCAL_CLI_CHANNELS.getSettings)) as {
+      maxRunning: number;
+    };
+    expect(settings.maxRunning).toBe(4);
+    await expect(
+      invoke(LOCAL_CLI_CHANNELS.updateSettings, "not-an-object"),
+    ).rejects.toThrow(/Invalid local CLI request/);
+    await expect(
+      invoke(LOCAL_CLI_CHANNELS.updateSettings, { maxRunning: 0 }),
+    ).rejects.toThrow(/Invalid maxRunning/);
+    await expect(
+      invoke(LOCAL_CLI_CHANNELS.updateSettings, { maxRunning: 1.5 }),
+    ).rejects.toThrow(/Invalid maxRunning/);
+    const updatedSettings = (await invoke(LOCAL_CLI_CHANNELS.updateSettings, {
+      maxRunning: 2,
+    })) as { maxRunning: number };
+    expect(updatedSettings.maxRunning).toBe(2);
+    const storedSettings = JSON.parse(
+      await readFile(join(rootDir, "local-cli-settings.json"), "utf-8"),
+    ) as { maxRunning?: number };
+    expect(storedSettings.maxRunning).toBe(2);
 
     const created = (await invoke(LOCAL_CLI_CHANNELS.createSession, {
       agent: "claude",
@@ -297,5 +318,33 @@ describe("registerLocalCliIpc", () => {
     expect(removed.worktreeRemoved).toBe(false);
 
     shutdownLocalCliSessions();
+  });
+
+  it("注册时读取已保存的并发上限设置，设置文件损坏时回落到默认值", async () => {
+    await writeFile(
+      join(rootDir, "local-cli-settings.json"),
+      JSON.stringify({ maxRunning: 3 }),
+      "utf-8",
+    );
+    registerLocalCliIpc({
+      magpie: fakeMagpie({ models: [testModel("test/model")] }),
+    });
+    const handler = state.handlers.get(LOCAL_CLI_CHANNELS.getSettings);
+    if (!handler) throw new Error("missing getSettings handler");
+    expect((await handler({}, undefined)) as { maxRunning: number }).toEqual({
+      maxRunning: 3,
+    });
+    shutdownLocalCliSessions();
+
+    await writeFile(join(rootDir, "local-cli-settings.json"), "not-json");
+    state.handlers.clear();
+    registerLocalCliIpc({
+      magpie: fakeMagpie({ models: [testModel("test/model")] }),
+    });
+    const fallbackHandler = state.handlers.get(LOCAL_CLI_CHANNELS.getSettings);
+    if (!fallbackHandler) throw new Error("missing getSettings handler");
+    expect(
+      (await fallbackHandler({}, undefined)) as { maxRunning: number },
+    ).toEqual({ maxRunning: 4 });
   });
 });

@@ -43,7 +43,10 @@ export interface CliArgOptions {
   provider?: CliProvider;
 }
 
-function magpieSettings(provider: CliProvider, model: string | undefined): string {
+function magpieSettings(
+  provider: CliProvider,
+  model: string | undefined,
+): string {
   // P0 实测：用户 ~/.claude/settings.json 的 env 覆盖进程 env，必须用 --settings 显式覆盖；
   // API_KEY 置空可去掉 x-api-key，只保留 Bearer 归属标识。小模型 env 同样指向所选模型。
   const rawModel = model?.replace(/\[1m\]$/, "");

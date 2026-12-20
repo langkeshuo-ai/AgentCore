@@ -41,13 +41,10 @@ import {
   shutdownLocalCliSessions,
 } from "./local-cli-service";
 import {
-  registerLocalWorkIpc,
-  shutdownLocalWork,
-} from "./local-work-service";
-import {
   registerLocalStoreIpc,
   sweepOrphanLocalStoreFiles,
 } from "./local-store";
+import { registerLocalWorkIpc, shutdownLocalWork } from "./local-work-service";
 import { registerLogIpc } from "./log-service";
 import { registerMcpIpc, shutdownAllMcpSessions } from "./mcp-service";
 import {

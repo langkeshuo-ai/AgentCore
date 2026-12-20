@@ -17,10 +17,10 @@ import {
   LOCAL_CLI_INTERACT_FALLBACK,
   LOCAL_CLI_REWIND_NOTE,
   LOCAL_CLI_STEER_FALLBACK,
-  MAGPIE_MESSAGES,
-  MAGPIE_MODEL_MESSAGES,
   type LocalCliMagpieCatalog,
   type LocalCliMagpieModel,
+  MAGPIE_MESSAGES,
+  MAGPIE_MODEL_MESSAGES,
 } from "@shared/local-cli-contract";
 // @vitest-environment jsdom
 import {
@@ -170,6 +170,8 @@ function makeApi(overrides: Partial<LocalCliApi> = {}): LocalCliApi {
     magpieStatus: vi.fn().mockResolvedValue(MAGPIE_READY.status),
     listModels: vi.fn().mockResolvedValue(MAGPIE_READY),
     refreshMagpie: vi.fn().mockResolvedValue(MAGPIE_READY),
+    getSettings: vi.fn().mockResolvedValue({ maxRunning: 4 }),
+    updateSettings: vi.fn((input) => Promise.resolve(input)),
     listSessions: vi.fn().mockResolvedValue([]),
     createSession: vi.fn(),
     getSession: vi.fn(),
@@ -1024,9 +1026,7 @@ describe("LocalCliPage", () => {
       ).toBe("unavailable"),
     );
     expect(screen.getByTestId("magpie-version").textContent).toContain("未知");
-    expect(screen.getByTestId("magpie-model-count").textContent).toContain(
-      "0",
-    );
+    expect(screen.getByTestId("magpie-model-count").textContent).toContain("0");
     expect(screen.getByTestId("magpie-status-message").textContent).toBe(
       MAGPIE_MESSAGES.unavailable,
     );
@@ -1077,9 +1077,7 @@ describe("LocalCliPage", () => {
         (screen.getByTestId("local-cli-model") as HTMLSelectElement).disabled,
       ).toBe(false),
     );
-    const select = screen.getByTestId(
-      "local-cli-model",
-    ) as HTMLSelectElement;
+    const select = screen.getByTestId("local-cli-model") as HTMLSelectElement;
     const labels = [...select.options].map((option) => option.textContent);
     expect(
       labels.some(
@@ -1101,9 +1099,7 @@ describe("LocalCliPage", () => {
     expect(screen.getByTestId("magpie-version").textContent).toContain(
       "0.1.6651",
     );
-    expect(screen.getByTestId("magpie-model-count").textContent).toContain(
-      "2",
-    );
+    expect(screen.getByTestId("magpie-model-count").textContent).toContain("2");
 
     fireEvent.click(screen.getByRole("button", { name: "创建会话" }));
     expect((await screen.findByRole("alert")).textContent).toContain(
@@ -1142,9 +1138,7 @@ describe("LocalCliPage", () => {
         (screen.getByTestId("local-cli-model") as HTMLSelectElement).disabled,
       ).toBe(false),
     );
-    const select = screen.getByTestId(
-      "local-cli-model",
-    ) as HTMLSelectElement;
+    const select = screen.getByTestId("local-cli-model") as HTMLSelectElement;
     fireEvent.change(select, { target: { value: "test/codex-model" } });
     fireEvent.click(screen.getByTestId("magpie-refresh"));
     await screen.findByTestId("local-cli-model-stale");
@@ -1161,6 +1155,41 @@ describe("LocalCliPage", () => {
       MAGPIE_MODEL_MESSAGES.missing,
     );
     expect(api.createSession).not.toHaveBeenCalled();
+  }, 20000);
+
+  it("设置页读取并保存全局并发上限，非法值给出提示", async () => {
+    const updateSettings = vi.fn((input: { maxRunning: number }) =>
+      Promise.resolve(input),
+    );
+    const api = makeApi({ updateSettings });
+    vi.stubGlobal("localCliApi", api);
+    vi.stubGlobal("fsApi", { listRoots: vi.fn().mockResolvedValue(ROOTS) });
+    renderPage("/local-cli");
+    await screen.findByText("还没有本地 CLI 会话，点击「新建会话」开始。");
+    fireEvent.click(screen.getByTestId("local-cli-tab-settings"));
+    await screen.findByTestId("local-cli-settings-panel");
+    const input = screen.getByTestId(
+      "local-cli-max-running",
+    ) as HTMLInputElement;
+    await waitFor(() => expect(input.value).toBe("4"));
+    expect(api.getSettings).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(input, { target: { value: "0" } });
+    fireEvent.click(screen.getByTestId("local-cli-save-settings"));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "不小于 1 的整数",
+    );
+    expect(updateSettings).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "6" } });
+    fireEvent.click(screen.getByTestId("local-cli-save-settings"));
+    await waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith({ maxRunning: 6 }),
+    );
+    expect(
+      (await screen.findByTestId("local-cli-settings-notice")).textContent,
+    ).toContain("6");
+    expect(input.value).toBe("6");
   }, 20000);
 
   it("没有本地 CLI 桥接时提示仅桌面端可用", () => {

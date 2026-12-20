@@ -143,7 +143,8 @@ async function loadUpdater(enabled = true) {
     sent,
     lastStatus,
     channels: UPDATER_CHANNELS,
-    configure: () => invoke(UPDATER_CHANNELS.configure, undefined, "http://127.0.0.1:18474"),
+    configure: () =>
+      invoke(UPDATER_CHANNELS.configure, undefined, "http://127.0.0.1:18474"),
     getStatus: () => invoke(UPDATER_CHANNELS.getStatus) as Status,
     check: () => invoke(UPDATER_CHANNELS.check) as Promise<void>,
     download: () => invoke(UPDATER_CHANNELS.download) as Promise<void>,
@@ -200,7 +201,10 @@ describe("updater installer download (GitHub → Downloads)", () => {
     vi.mocked(net.fetch).mockClear();
     vi.mocked(powerMonitor.on).mockClear();
     const u = await loadUpdater(false);
-    expect(u.getStatus()).toEqual({ phase: "unsupported", autoInstallCapable: false });
+    expect(u.getStatus()).toEqual({
+      phase: "unsupported",
+      autoInstallCapable: false,
+    });
     await u.configure();
     await u.check();
     await u.download();

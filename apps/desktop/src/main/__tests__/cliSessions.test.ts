@@ -18,8 +18,8 @@ import {
   LocalCliEventSink,
   type RunTurn,
 } from "../cli-sessions/manager";
-import { fakeMagpie, permissiveMagpie, testModel } from "./magpieTestKit";
 import { isSafeCliSessionId } from "../cli-sessions/store";
+import { fakeMagpie, permissiveMagpie, testModel } from "./magpieTestKit";
 
 const nativeId = "22222222-2222-4222-8222-222222222222";
 
@@ -278,7 +278,11 @@ describe("本地 CLI 会话内核", () => {
       rootDir: join(rootDir, "cli-sessions"),
       run,
     });
-    const created = await manager.create({ agent: "codex", cwd: workspace, model: "test/model" });
+    const created = await manager.create({
+      agent: "codex",
+      cwd: workspace,
+      model: "test/model",
+    });
 
     const first = await manager.send(created.session.id, "一");
     const second = await manager.send(created.session.id, "二");
@@ -328,7 +332,11 @@ describe("本地 CLI 会话内核", () => {
       rootDir: join(rootDir, "cli-sessions"),
       run,
     });
-    const created = await manager.create({ agent: "claude", cwd: workspace, model: "test/model" });
+    const created = await manager.create({
+      agent: "claude",
+      cwd: workspace,
+      model: "test/model",
+    });
     await manager.send(created.session.id, "长任务");
     await waitFor(async () => {
       const events = (await manager.detail(created.session.id)).events;
@@ -358,7 +366,11 @@ describe("本地 CLI 会话内核", () => {
       rootDir: join(rootDir, "cli-sessions"),
       run,
     });
-    const created = await manager.create({ agent: "codex", cwd: workspace, model: "test/model" });
+    const created = await manager.create({
+      agent: "codex",
+      cwd: workspace,
+      model: "test/model",
+    });
     await manager.send(created.session.id, "问");
     await manager.idle(created.session.id);
 
@@ -428,8 +440,16 @@ describe("本地 CLI 会话内核", () => {
       rootDir: join(rootDir, "cli-sessions"),
       run,
     });
-    const first = await manager.create({ agent: "claude", cwd: workspace, model: "test/model" });
-    const second = await manager.create({ agent: "codex", cwd: workspace, model: "test/model" });
+    const first = await manager.create({
+      agent: "claude",
+      cwd: workspace,
+      model: "test/model",
+    });
+    const second = await manager.create({
+      agent: "codex",
+      cwd: workspace,
+      model: "test/model",
+    });
 
     const slow = await manager.send(first.session.id, "慢");
     const fast = await manager.send(second.session.id, "快");
@@ -476,7 +496,11 @@ describe("本地 CLI 会话内核", () => {
     });
     const snapshots: LocalCliQueueSnapshot[] = [];
     manager.subscribeQueue((snapshot) => snapshots.push(snapshot));
-    const created = await manager.create({ agent: "claude", cwd: workspace, model: "test/model" });
+    const created = await manager.create({
+      agent: "claude",
+      cwd: workspace,
+      model: "test/model",
+    });
     const id = created.session.id;
 
     const first = await manager.send(id, "一");
@@ -553,7 +577,11 @@ describe("本地 CLI 会话内核", () => {
       rootDir: join(rootDir, "cli-sessions"),
       run,
     });
-    const created = await manager.create({ agent: "codex", cwd: workspace, model: "test/model" });
+    const created = await manager.create({
+      agent: "codex",
+      cwd: workspace,
+      model: "test/model",
+    });
     const id = created.session.id;
 
     const first = await manager.send(id, "一");
@@ -608,10 +636,18 @@ describe("本地 CLI 会话内核", () => {
       rootDir: join(rootDir, "cli-sessions"),
     });
     await expect(
-      manager.create({ agent: "unknown" as LocalCliAgent, cwd: workspace, model: "test/model" }),
+      manager.create({
+        agent: "unknown" as LocalCliAgent,
+        cwd: workspace,
+        model: "test/model",
+      }),
     ).rejects.toThrow(/agent|Unsupported/i);
     await expect(
-      manager.create({ agent: "claude", cwd: "relative/path", model: "test/model" }),
+      manager.create({
+        agent: "claude",
+        cwd: "relative/path",
+        model: "test/model",
+      }),
     ).rejects.toThrow(/绝对路径/);
     await expect(
       manager.create({ agent: "claude", cwd: homedir(), model: "test/model" }),
@@ -625,7 +661,11 @@ describe("本地 CLI 会话内核", () => {
       manager.create({ agent: "claude", cwd: file, model: "test/model" }),
     ).rejects.toThrow(/目录/);
 
-    const created = await manager.create({ agent: "claude", cwd: workspace, model: "test/model" });
+    const created = await manager.create({
+      agent: "claude",
+      cwd: workspace,
+      model: "test/model",
+    });
     await expect(manager.send(created.session.id, "   ")).rejects.toThrow(
       /empty/i,
     );
@@ -845,7 +885,11 @@ describe("本地 CLI 会话内核", () => {
       rootDir: join(rootDir, "cli-sessions"),
       run,
     });
-    const created = await manager.create({ agent: "claude", cwd: workspace, model: "test/model" });
+    const created = await manager.create({
+      agent: "claude",
+      cwd: workspace,
+      model: "test/model",
+    });
     const id = created.session.id;
     await manager.send(id, "一");
     await waitFor(async () =>
@@ -892,8 +936,16 @@ describe("本地 CLI 会话内核", () => {
       maxRunning: 1,
       run,
     });
-    const first = await manager.create({ agent: "claude", cwd: workspace, model: "test/model" });
-    const second = await manager.create({ agent: "codex", cwd: workspace, model: "test/model" });
+    const first = await manager.create({
+      agent: "claude",
+      cwd: workspace,
+      model: "test/model",
+    });
+    const second = await manager.create({
+      agent: "codex",
+      cwd: workspace,
+      model: "test/model",
+    });
     const a = await manager.send(first.session.id, "A");
     expect(a.queued).toBe(false);
     await waitFor(() => gates.has("A"));
@@ -918,11 +970,70 @@ describe("本地 CLI 会话内核", () => {
     expect(
       () =>
         new CliSessionManager({
-      magpie: permissiveMagpie(),
+          magpie: permissiveMagpie(),
           rootDir: join(rootDir, "invalid-limit"),
           maxRunning: 0,
         }),
     ).toThrow(/Invalid maxRunning/);
+  }, 30000);
+
+  it("全局运行上限可在运行时调整，调大后唤醒等待中的排队轮次", async () => {
+    const gates = new Map<
+      string,
+      { promise: Promise<void>; resolve: () => void }
+    >();
+    const starts: string[] = [];
+    const run: RunTurn = (_agent, turn) =>
+      (async function* (): AsyncGenerator<CliEvent> {
+        starts.push(turn.prompt);
+        yield { type: "session", sessionId: nativeId };
+        const gate = deferred();
+        gates.set(turn.prompt, gate);
+        await gate.promise;
+        yield { type: "done" };
+      })();
+    const manager = new CliSessionManager({
+      magpie: permissiveMagpie(),
+      rootDir: join(rootDir, "cli-sessions"),
+      maxRunning: 1,
+      run,
+    });
+    expect(manager.getMaxRunning()).toBe(1);
+    const first = await manager.create({
+      agent: "claude",
+      cwd: workspace,
+      model: "test/model",
+    });
+    const second = await manager.create({
+      agent: "codex",
+      cwd: workspace,
+      model: "test/model",
+    });
+    await manager.send(first.session.id, "A");
+    await waitFor(() => gates.has("A"));
+    const queued = await manager.send(second.session.id, "B");
+    expect(queued.queued).toBe(true);
+    await sleep(100);
+    expect(starts).toEqual(["A"]);
+
+    expect(() => manager.setMaxRunning(0)).toThrow(/Invalid maxRunning/);
+    expect(() => manager.setMaxRunning(1.5)).toThrow(/Invalid maxRunning/);
+    expect(manager.getMaxRunning()).toBe(1);
+    expect(starts).toEqual(["A"]);
+
+    manager.setMaxRunning(2);
+    expect(manager.getMaxRunning()).toBe(2);
+    await waitFor(() => gates.has("B"));
+    expect(starts).toEqual(["A", "B"]);
+    gates.get("A")?.resolve();
+    gates.get("B")?.resolve();
+    await manager.idle(first.session.id);
+    await manager.idle(second.session.id);
+    expect(
+      (await manager.detail(second.session.id)).events.some(
+        (event) => event.type === "message_end",
+      ),
+    ).toBe(true);
   }, 30000);
 
   it("真实 runCli 子进程：原生 UUID 绑定、续聊 resume 与 JSONL 落盘", async () => {
@@ -941,7 +1052,11 @@ describe("本地 CLI 会话内核", () => {
       rootDir: join(rootDir, "cli-sessions"),
       command: [process.execPath, "-e", source, "--"],
     });
-    const created = await manager.create({ agent: "codex", cwd: workspace, model: "test/model" });
+    const created = await manager.create({
+      agent: "codex",
+      cwd: workspace,
+      model: "test/model",
+    });
     await manager.send(created.session.id, "第一轮");
     await manager.idle(created.session.id);
     await manager.send(created.session.id, "第二轮");
@@ -967,7 +1082,6 @@ describe("本地 CLI 会话内核", () => {
     });
   }, 15000);
 });
-
 
 describe("本地 CLI 会话内核 · Magpie 模型目录校验", () => {
   let rootDir: string;
@@ -1019,7 +1133,9 @@ describe("本地 CLI 会话内核 · Magpie 模型目录校验", () => {
 
   it("spawn 前校验：模型移除/离线/档位变化产出 error 事件，队列按失败暂停，目录恢复后重试成功", async () => {
     const magpie = fakeMagpie({
-      models: [testModel("test/model", { reasoningLevels: ["low", "high", "ultra"] })],
+      models: [
+        testModel("test/model", { reasoningLevels: ["low", "high", "ultra"] }),
+      ],
     });
     const calls: CliTurn[] = [];
     const gate = deferred();
@@ -1046,7 +1162,7 @@ describe("本地 CLI 会话内核 · Magpie 模型目录校验", () => {
     expect(created.session.effort).toBe("ultra");
     const id = created.session.id;
 
-    const a = await manager.send(id, "A");
+    await manager.send(id, "A");
     await waitFor(() => calls.length === 1);
     expect(calls[0]).toMatchObject({
       model: "test/model",
@@ -1079,12 +1195,12 @@ describe("本地 CLI 会话内核 · Magpie 模型目录校验", () => {
     ).toBe("error");
     expect(detail.queuePaused).toBe(true);
     expect(detail.queuePauseReason).toBe(LOCAL_CLI_QUEUE_PAUSED_FAILED);
-    expect(detail.queue.find((entry) => entry.turnId === b.turnId)?.status).toBe(
-      "failed",
-    );
-    expect(detail.queue.find((entry) => entry.turnId === c.turnId)?.status).toBe(
-      "queued",
-    );
+    expect(
+      detail.queue.find((entry) => entry.turnId === b.turnId)?.status,
+    ).toBe("failed");
+    expect(
+      detail.queue.find((entry) => entry.turnId === c.turnId)?.status,
+    ).toBe("queued");
     expect(detail.session.lastStatus).toBe("failed");
     expect(detail.session.turnCount).toBe(2);
 
@@ -1167,8 +1283,14 @@ describe("本地 CLI 会话内核 · Magpie 模型目录校验", () => {
     await manager.idle(codex.session.id);
     expect(calls[0].model).toBe("big/claude-model[1m]");
     expect(calls[1].model).toBe("big/codex-model");
-    expect(calls[0].provider).toEqual({ kind: "magpie", origin: magpie.origin });
-    expect(calls[1].provider).toEqual({ kind: "magpie", origin: magpie.origin });
+    expect(calls[0].provider).toEqual({
+      kind: "magpie",
+      origin: magpie.origin,
+    });
+    expect(calls[1].provider).toEqual({
+      kind: "magpie",
+      origin: magpie.origin,
+    });
     expect((await manager.detail(claude.session.id)).session.model).toBe(
       "big/claude-model",
     );
@@ -1177,7 +1299,14 @@ describe("本地 CLI 会话内核 · Magpie 模型目录校验", () => {
     );
 
     // 模拟升级前的老会话（无 model 字段）：发送后产生明确错误事件。
-    const store = (manager as unknown as { store: { createSession: (meta: unknown) => Promise<unknown>; updateSession: (id: string, patch: unknown) => Promise<unknown> } }).store;
+    const store = (
+      manager as unknown as {
+        store: {
+          createSession: (meta: unknown) => Promise<unknown>;
+          updateSession: (id: string, patch: unknown) => Promise<unknown>;
+        };
+      }
+    ).store;
     const legacyId = "66666666-6666-4666-8666-666666666666";
     await store.createSession({
       id: legacyId,

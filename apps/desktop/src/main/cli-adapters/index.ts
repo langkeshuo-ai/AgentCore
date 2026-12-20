@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
-import { isValidModelId, MAGPIE_APPLICATION_KEY } from "../magpie-discovery";
+import { MAGPIE_APPLICATION_KEY, isValidModelId } from "../magpie-discovery";
 import { killProcessTree, treeSpawnOptions } from "../proc-tree";
 import { type CliEvent, type CliProvider, adapters, object } from "./protocol";
 
@@ -123,10 +123,7 @@ export async function* runCli(
     if (!isValidModelId(base)) throw new Error("Invalid model");
   }
   // 档位是否属于所选模型由目录校验（manager）；这里只校验安全参数语法。
-  if (
-    turn.effort !== undefined &&
-    !/^[a-z][a-z0-9_-]{0,31}$/.test(turn.effort)
-  )
+  if (turn.effort !== undefined && !/^[a-z][a-z0-9_-]{0,31}$/.test(turn.effort))
     throw new Error("Invalid effort");
   if (!isAbsolute(cwd) || !turn.prompt.trim())
     throw new Error("Expected absolute cwd and prompt");

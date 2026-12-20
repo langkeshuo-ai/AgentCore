@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import type { FsRoot } from "@shared/ipc-contract";
 import {
+  type LocalCliMagpieCatalog,
   MAGPIE_MESSAGES,
   MAGPIE_MODEL_MESSAGES,
-  type LocalCliMagpieCatalog,
 } from "@shared/local-cli-contract";
 import type {
   LocalWorkApi,
@@ -87,6 +87,8 @@ function stubMagpie(catalog: LocalCliMagpieCatalog = MAGPIE_READY) {
     magpieStatus: vi.fn().mockResolvedValue(catalog.status),
     listModels: vi.fn().mockResolvedValue(catalog),
     refreshMagpie: vi.fn().mockResolvedValue(catalog),
+    getSettings: vi.fn().mockResolvedValue({ maxRunning: 4 }),
+    updateSettings: vi.fn((input) => Promise.resolve(input)),
     listSessions: vi.fn().mockResolvedValue([]),
   });
 }
@@ -619,9 +621,9 @@ describe("LocalCliAssistantsPage", () => {
         (screen.getByTestId("assistant-model") as HTMLSelectElement).disabled,
       ).toBe(false),
     );
-    expect(screen.getByTestId("magpie-status-card").getAttribute("data-state")).toBe(
-      "ready",
-    );
+    expect(
+      screen.getByTestId("magpie-status-card").getAttribute("data-state"),
+    ).toBe("ready");
     expect(screen.getByTestId("magpie-version").textContent).toContain(
       "0.1.6651",
     );
@@ -631,9 +633,7 @@ describe("LocalCliAssistantsPage", () => {
     fireEvent.change(screen.getByTestId("assistant-model"), {
       target: { value: "test/codex-model" },
     });
-    const effort = screen.getByTestId(
-      "assistant-effort",
-    ) as HTMLSelectElement;
+    const effort = screen.getByTestId("assistant-effort") as HTMLSelectElement;
     expect([...effort.options].map((o) => o.value)).toContain("ultra");
     fireEvent.change(effort, { target: { value: "ultra" } });
     // Claude 不接受 ultra 档位：切换 CLI 后清掉不支持的旧档位。

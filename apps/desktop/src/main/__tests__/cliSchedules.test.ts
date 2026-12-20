@@ -6,11 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { CliEvent, CliTurn } from "../cli-adapters";
 import { LocalCliAutomationService } from "../cli-sessions/automation";
 import { CliSessionManager, type RunTurn } from "../cli-sessions/manager";
-import {
-  fakeMagpie,
-  permissiveMagpie,
-  testModel,
-} from "./magpieTestKit";
+import { fakeMagpie, permissiveMagpie, testModel } from "./magpieTestKit";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -596,7 +592,6 @@ describe("本地 CLI 自动化：定义校验、触发与执行记录", () => {
   });
 });
 
-
 describe("本地 CLI 自动化 · Magpie 模型目录校验", () => {
   let rootDir: string;
   let workspace: string;
@@ -636,11 +631,15 @@ describe("本地 CLI 自动化 · Magpie 模型目录校验", () => {
       prompt: "巡检",
       agent: "claude" as const,
     };
-    await expect(service.createSchedule({ ...base, name: "no-model" })).rejects.toThrow(
-      /请从 Magpie 当前目录选择聊天模型/,
-    );
     await expect(
-      service.createSchedule({ ...base, name: "gone-model", model: "gone/model" }),
+      service.createSchedule({ ...base, name: "no-model" }),
+    ).rejects.toThrow(/请从 Magpie 当前目录选择聊天模型/);
+    await expect(
+      service.createSchedule({
+        ...base,
+        name: "gone-model",
+        model: "gone/model",
+      }),
     ).rejects.toThrow(/请从 Magpie 当前目录重新选择聊天模型/);
     await expect(
       service.createSchedule({
@@ -673,7 +672,9 @@ describe("本地 CLI 自动化 · Magpie 模型目录校验", () => {
       fallback: ["codex:test/fallback@high"],
     });
     // fallback 模型保留但主模型被移除：触发时主任务 create 失败，按 fallback 完成。
-    magpie.setModels([testModel("test/fallback", { reasoningLevels: ["low", "high"] })]);
+    magpie.setModels([
+      testModel("test/fallback", { reasoningLevels: ["low", "high"] }),
+    ]);
     const fallbackRun = await service.runScheduleNow(schedule.id);
     expect(fallbackRun).toMatchObject({
       status: "completed",

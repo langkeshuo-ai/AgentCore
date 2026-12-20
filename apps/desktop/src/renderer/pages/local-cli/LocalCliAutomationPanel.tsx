@@ -28,9 +28,9 @@ import {
 import {
   LOCAL_CLI_AGENTS,
   LOCAL_CLI_AGENT_LABELS,
-  MAGPIE_MODEL_MESSAGES,
   type LocalCliAgent,
   type LocalCliSessionView,
+  MAGPIE_MODEL_MESSAGES,
 } from "@shared/local-cli-contract";
 import { CalendarClock, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import {

@@ -5,12 +5,8 @@ import type { LocalCliAgent } from "@shared/local-cli-contract";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { CliEvent, CliTurn } from "../cli-adapters";
 import { CliSessionManager, type RunTurn } from "../cli-sessions/manager";
-import {
-  fakeMagpie,
-  permissiveMagpie,
-  testModel,
-} from "./magpieTestKit";
 import { CliWorkManager } from "../cli-work/manager";
+import { fakeMagpie, permissiveMagpie, testModel } from "./magpieTestKit";
 
 const nativeId = "33333333-3333-4333-8333-333333333333";
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -523,7 +519,6 @@ describe("本地 CLI 工作层（事项 / 助手 / 调度）", () => {
   });
 });
 
-
 describe("本地 CLI 工作层 · Magpie 模型目录校验", () => {
   let rootDir: string;
   let workspace: string;
@@ -541,7 +536,9 @@ describe("本地 CLI 工作层 · Magpie 模型目录校验", () => {
   it("助手保存与派活按 Magpie 当前目录校验，模型移除后派活明确失败且不建会话", async () => {
     const sessionRoot = join(rootDir, "cli-sessions");
     const magpie = fakeMagpie({
-      models: [testModel("test/model", { reasoningLevels: ["low", "high", "ultra"] })],
+      models: [
+        testModel("test/model", { reasoningLevels: ["low", "high", "ultra"] }),
+      ],
     });
     const calls: CliTurn[] = [];
     const run: RunTurn = (_agent, turn) =>

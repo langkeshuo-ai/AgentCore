@@ -1,14 +1,20 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  type MagpieFetch,
   MAGPIE_APPLICATION_KEY,
   MAGPIE_MESSAGES,
   MAGPIE_MODEL_MESSAGES,
   MagpieDiscovery,
   MagpieError,
+  type MagpieFetch,
   decorateModelForAgent,
   discoverPorts,
   effortOptionsFor,
@@ -56,7 +62,8 @@ function tempConfig(): string {
 }
 
 afterEach(() => {
-  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of tempDirs.splice(0))
+    rmSync(dir, { recursive: true, force: true });
 });
 
 function toResponse(reply: FixtureReply): Response {
@@ -66,15 +73,19 @@ function toResponse(reply: FixtureReply): Response {
       headers: reply.headers,
     });
   }
-  return new Response(reply.body === undefined ? null : JSON.stringify(reply.body), {
-    status: reply.status,
-    headers: { "content-type": "application/json", ...reply.headers },
-  });
+  return new Response(
+    reply.body === undefined ? null : JSON.stringify(reply.body),
+    {
+      status: reply.status,
+      headers: { "content-type": "application/json", ...reply.headers },
+    },
+  );
 }
 
-function mockFetch(
-  routes: Record<string, FixtureReply>,
-): { fetch: MagpieFetch; calls: { url: string; init?: RequestInit }[] } {
+function mockFetch(routes: Record<string, FixtureReply>): {
+  fetch: MagpieFetch;
+  calls: { url: string; init?: RequestInit }[];
+} {
   const calls: { url: string; init?: RequestInit }[] = [];
   const fetchImpl: MagpieFetch = async (input, init) => {
     calls.push({ url: input, ...(init ? { init } : {}) });
@@ -130,14 +141,20 @@ describe("Magpie 发现契约（与 magpie.py 共享 fixture）", () => {
         );
       } else if (item.settings !== null) {
         mkdirSync(join(configRoot, "magpie"), { recursive: true });
-        writeFileSync(join(configRoot, "magpie", "settings.json"), item.settings);
+        writeFileSync(
+          join(configRoot, "magpie", "settings.json"),
+          item.settings,
+        );
       }
       if (item.expected.ports) {
         expect(await discoverPorts({ configRoot }), item.name).toEqual(
           item.expected.ports,
         );
       } else {
-        await expect(discoverPorts({ configRoot }), item.name).rejects.toMatchObject({
+        await expect(
+          discoverPorts({ configRoot }),
+          item.name,
+        ).rejects.toMatchObject({
           code: item.expected.state,
         });
       }
@@ -359,7 +376,10 @@ describe("Magpie 发现契约（与 magpie.py 共享 fixture）", () => {
     const free = projectModelRow(fixture.model_projection.raw);
     expect(effortOptionsFor("claude", free)).toEqual(["low", "high", "max"]);
     expect(effortOptionsFor("codex", free)).toEqual(["low", "high", "max"]);
-    const withUltra = { ...free, reasoningLevels: ["low", "ultra", "persistent"] };
+    const withUltra = {
+      ...free,
+      reasoningLevels: ["low", "ultra", "persistent"],
+    };
     expect(effortOptionsFor("codex", withUltra)).toEqual([
       "low",
       "ultra",

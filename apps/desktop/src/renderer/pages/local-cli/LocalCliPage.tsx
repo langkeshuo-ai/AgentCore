@@ -19,17 +19,25 @@ import type { FsRoot } from "@shared/ipc-contract";
 import {
   LOCAL_CLI_AGENTS,
   LOCAL_CLI_AGENT_LABELS,
-  MAGPIE_MODEL_MESSAGES,
   type LocalCliAgent,
   type LocalCliCapabilityReport,
   type LocalCliSessionView,
+  MAGPIE_MODEL_MESSAGES,
 } from "@shared/local-cli-contract";
-import { CalendarClock, LayoutGrid, Link2, Plus, Terminal } from "lucide-react";
+import {
+  CalendarClock,
+  LayoutGrid,
+  Link2,
+  Plus,
+  Settings,
+  Terminal,
+} from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { LocalCliAutomationPanel } from "./LocalCliAutomationPanel";
 import { LocalCliInterconnectPanel } from "./LocalCliInterconnectPanel";
 import { LocalCliPane } from "./LocalCliPane";
+import { LocalCliSettingsPanel } from "./LocalCliSettingsPanel";
 import {
   MagpieModelSelect,
   MagpieStatusCard,
@@ -39,7 +47,7 @@ import {
   useMagpieCatalog,
 } from "./MagpieModelPicker";
 
-type LocalCliTab = "sessions" | "automation" | "interconnect";
+type LocalCliTab = "sessions" | "automation" | "interconnect" | "settings";
 
 const LOCAL_CLI_TABS: readonly {
   id: LocalCliTab;
@@ -49,6 +57,7 @@ const LOCAL_CLI_TABS: readonly {
   { id: "sessions", label: "会话窗格", icon: Terminal },
   { id: "automation", label: "自动化", icon: CalendarClock },
   { id: "interconnect", label: "会话互联", icon: Link2 },
+  { id: "settings", label: "设置", icon: Settings },
 ];
 
 function errorMessage(err: unknown): string {
@@ -338,6 +347,8 @@ export function LocalCliPage() {
           }}
           onSessionsChanged={() => void refreshSessions()}
         />
+      ) : tab === "settings" ? (
+        <LocalCliSettingsPanel api={api} />
       ) : (
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <aside className="flex w-72 shrink-0 flex-col overflow-y-auto border-r border-border">

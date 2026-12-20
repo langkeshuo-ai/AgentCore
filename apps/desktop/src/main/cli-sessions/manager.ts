@@ -14,6 +14,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import {
   LOCAL_CLI_AGENTS,
+  LOCAL_CLI_DEFAULT_MAX_RUNNING,
   LOCAL_CLI_FORK_NATIVE_NOTE,
   LOCAL_CLI_FORK_RECONSTRUCTED_NOTE,
   LOCAL_CLI_INTERACT_FALLBACK,
@@ -44,6 +45,7 @@ import {
   type LocalCliSnapshotRef,
   type LocalCliTurnStatus,
   type LocalCliWorktreeInfo,
+  isValidMaxRunning,
 } from "@shared/local-cli-contract";
 import { type CliEvent, type CliTurn, adapters, runCli } from "../cli-adapters";
 import {
@@ -279,7 +281,6 @@ interface SessionQueueState {
 }
 
 const SEND_MODES: readonly LocalCliSendMode[] = ["send", "steer", "jump"];
-const DEFAULT_MAX_RUNNING = 4;
 
 interface TurnOutcome {
   status: LocalCliTurnStatus;
@@ -309,7 +310,7 @@ export class CliSessionManager {
     target: string,
   ) => Promise<void> | void;
   private readonly worktreeRootDir: string;
-  private readonly maxRunning: number;
+  private maxRunning: number;
   private runningSlots = 0;
   private readonly slotWaiters: Array<() => void> = [];
   private readonly active = new Map<string, ActiveTurn>();
@@ -334,8 +335,8 @@ export class CliSessionManager {
       });
     this.worktreeRootDir =
       options.worktreeRootDir ?? join(options.rootDir, "worktrees");
-    const maxRunning = options.maxRunning ?? DEFAULT_MAX_RUNNING;
-    if (!Number.isInteger(maxRunning) || maxRunning < 1) {
+    const maxRunning = options.maxRunning ?? LOCAL_CLI_DEFAULT_MAX_RUNNING;
+    if (!isValidMaxRunning(maxRunning)) {
       throw new Error("Invalid maxRunning");
     }
     this.maxRunning = maxRunning;
@@ -347,6 +348,21 @@ export class CliSessionManager {
           ...(options.command ? { command: options.command } : {}),
           ...(options.env ? { env: options.env } : {}),
         }));
+  }
+
+  /** 当前全局运行上限。 */
+  getMaxRunning(): number {
+    return this.maxRunning;
+  }
+
+  /** 调整全局运行上限；调大后立即唤醒等待空闲槽位的排队轮次。 */
+  setMaxRunning(value: number): void {
+    if (!isValidMaxRunning(value)) {
+      throw new Error("Invalid maxRunning");
+    }
+    if (value === this.maxRunning) return;
+    this.maxRunning = value;
+    this.wakeSlotWaiters();
   }
 
   capabilities(): LocalCliCapabilityReport {

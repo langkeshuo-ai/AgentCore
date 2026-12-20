@@ -17,9 +17,6 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   CLAUDE_EFFORT_LEVELS,
-  MAGPIE_MESSAGES,
-  MAGPIE_MODEL_MESSAGES,
-  effortOptionsFor,
   type LocalCliAgent,
   type LocalCliMagpieCatalog,
   type LocalCliMagpieErrorCode,
@@ -27,6 +24,9 @@ import {
   type LocalCliMagpiePricing,
   type LocalCliMagpieState,
   type LocalCliMagpieStatus,
+  MAGPIE_MESSAGES,
+  MAGPIE_MODEL_MESSAGES,
+  effortOptionsFor,
 } from "@shared/local-cli-contract";
 
 // 文案与档位规则定义在共享契约里（renderer 也要用），这里保持原有导出面。
@@ -93,11 +93,7 @@ export function magpieErrorMessage(code: MagpieFailureCode): string {
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value)
-  );
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**
@@ -134,7 +130,13 @@ export function loopbackOrigin(value: string): string {
     throw new Error("Expected a plain loopback HTTP origin");
   }
   const host = url.hostname.toLowerCase();
-  if (host === "127.0.0.1" || host === "localhost" || host === "0.0.0.0" || host === "::" || host === "[::]") {
+  if (
+    host === "127.0.0.1" ||
+    host === "localhost" ||
+    host === "0.0.0.0" ||
+    host === "::" ||
+    host === "[::]"
+  ) {
     return `http://127.0.0.1:${url.port}`;
   }
   if (host === "::1" || host === "[::1]") {
@@ -144,9 +146,11 @@ export function loopbackOrigin(value: string): string {
 }
 
 /** 只读解析 Magpie settings.json 的端口字段；返回去重后的候选端口。 */
-export async function discoverPorts(options: {
-  configRoot?: string;
-} = {}): Promise<number[]> {
+export async function discoverPorts(
+  options: {
+    configRoot?: string;
+  } = {},
+): Promise<number[]> {
   const base =
     options.configRoot ??
     (process.env.XDG_CONFIG_HOME || join(homedir(), ".config"));
@@ -300,14 +304,13 @@ export function projectModelRow(
       ? row.display_name
       : id;
   const vendor =
-    typeof row.owned_by === "string" && row.owned_by
-      ? row.owned_by
-      : "magpie";
+    typeof row.owned_by === "string" && row.owned_by ? row.owned_by : "magpie";
   return {
     id,
     displayName,
     vendor,
-    contextLength: contextLength !== null && contextLength > 0 ? contextLength : null,
+    contextLength:
+      contextLength !== null && contextLength > 0 ? contextLength : null,
     maxOutputTokens: (() => {
       const value = numberOrNull(row.max_output_tokens);
       return value !== null && value > 0 ? value : null;
@@ -332,9 +335,7 @@ export interface ResolvedMagpieModel {
 /** 会话/助手/自动化依赖的目录端口（便于测试注入）。 */
 export interface MagpieCatalogProvider {
   getCatalog(): Promise<LocalCliMagpieCatalog>;
-  requireModel(
-    model: string | null | undefined,
-  ): Promise<ResolvedMagpieModel>;
+  requireModel(model: string | null | undefined): Promise<ResolvedMagpieModel>;
 }
 
 export type MagpieFetch = (
@@ -428,8 +429,7 @@ export class MagpieDiscovery implements MagpieCatalogProvider {
     } catch (err) {
       const error =
         err instanceof MagpieError ? err : new MagpieError("unavailable");
-      const state: LocalCliMagpieState =
-        error.state ?? "incompatible";
+      const state: LocalCliMagpieState = error.state ?? "incompatible";
       return {
         status: {
           origin: null,
@@ -536,7 +536,8 @@ export class MagpieDiscovery implements MagpieCatalogProvider {
           this.cache.expiresAt = this.now() + this.cacheOkMs;
           return;
         } catch (err) {
-          last = err instanceof MagpieError ? err : new MagpieError("unavailable");
+          last =
+            err instanceof MagpieError ? err : new MagpieError("unavailable");
           // 认证拒绝绝不通过第二个端口绕过。
           if (last.code === "auth_required") break;
         }

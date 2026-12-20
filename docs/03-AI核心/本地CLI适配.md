@@ -479,3 +479,9 @@ EVIDENCE .../tmp/local-cli-automation-desktop-evidence-run6/result.json
 ```
 
 同次 `result.json`：`passed: true`、`page_errors: []`。提示词自动化立即运行耗时 91446 ms，结果 `AUTO_PROMPT_OK`，新会话 `5f085b2d-8dae-4c64-97b0-7063c2513141`（模型为指定实测模型）；命令自动化定时触发（`trigger: "schedule"`, `exitCode: 0`, `output: "AUTO_E2E_OK\r\n"`, `durationMs: 159`）与手动运行各至少一次；会话互联任务 `fbbcbefc-...` 目标会话返回 `INTERCONNECT_OK`，来源会话收到回传轮 `3ce8d58e-...`，其 `message_start` 内容含 `【会话任务结果回传】`、来源/目标会话 ID、`状态：已完成` 与结果；`<userData>/cli-sessions/automation/schedules.json` 落盘 2 个自动化、`tasks.json` 落盘 1 条已回传任务。证据目录含 `desktop-automation-prompt-run.png`、`desktop-interconnect.png`、`desktop-automation-scheduled.png` 与 `result.json`。
+
+## 全局并发上限设置（2026-12-21）
+
+- 本地 CLI 页面新增「设置」页签（`LocalCliSettingsPanel.tsx`），暴露全局并发上限（`maxRunning`，默认 4，不小于 1 的整数）；主进程 `CliSessionManager.setMaxRunning` 即时生效，调大后立即唤醒等待空闲槽位的排队轮次，调小不打断正在运行的轮次。
+- 设置经 `localCli:getSettings` / `localCli:updateSettings` IPC 读写，持久化到 `<userData>/local-cli-settings.json`；启动时读取，文件缺失或损坏回落到默认 4。
+- 验证（exit 0）：`pnpm -C apps/desktop lint`（biome 2036 文件通过 + UI token / no-localstorage 检查）、`pnpm -C apps/desktop typecheck`、`pnpm -C apps/desktop exec vitest run --no-file-parallelism --testTimeout=60000 --hookTimeout=60000 src/main/__tests__/cliSessions.test.ts src/main/__tests__/localCliService.test.ts src/renderer/pages/local-cli/__tests__/LocalCliPage.test.tsx`（新增运行时调整上限唤醒、IPC 读写与持久化、设置页保存/非法值提示用例）。

@@ -6,6 +6,7 @@
  * 订阅，不关闭主进程持有的 CLI 轮次。
  */
 import type { Stats } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -15,8 +16,13 @@ import type {
   LocalCliQueueSnapshot,
   LocalCliRewindScope,
   LocalCliSendMode,
+  LocalCliSettings,
 } from "@shared/local-cli-contract";
-import { LOCAL_CLI_CHANNELS } from "@shared/local-cli-contract";
+import {
+  LOCAL_CLI_CHANNELS,
+  LOCAL_CLI_DEFAULT_MAX_RUNNING,
+  isValidMaxRunning,
+} from "@shared/local-cli-contract";
 import { BrowserWindow, app, ipcMain } from "electron";
 import { CliSessionManager } from "./cli-sessions/manager";
 import { ensureReady, getAllRoots } from "./fs/roots";
@@ -25,8 +31,8 @@ import {
   shutdownLocalCliAutomation,
 } from "./local-cli-automation-service";
 import {
-  MagpieDiscovery,
   type MagpieCatalogProvider,
+  MagpieDiscovery,
 } from "./magpie-discovery";
 
 function normalizedPath(value: string): string {
@@ -161,17 +167,43 @@ export interface RegisterLocalCliIpcOptions {
   magpie?: MagpieCatalogProvider;
 }
 
+function readLocalCliSettings(filePath: string): LocalCliSettings {
+  try {
+    const raw = JSON.parse(readFileSync(filePath, "utf-8")) as {
+      maxRunning?: unknown;
+    };
+    if (isValidMaxRunning(raw.maxRunning)) {
+      return { maxRunning: raw.maxRunning };
+    }
+  } catch {
+    // 首次启动或文件损坏时回落到默认设置。
+  }
+  return { maxRunning: LOCAL_CLI_DEFAULT_MAX_RUNNING };
+}
+
+function writeLocalCliSettings(
+  filePath: string,
+  settings: LocalCliSettings,
+): void {
+  writeFileSync(filePath, JSON.stringify(settings, null, 2), "utf-8");
+}
+
 /** 注册本地 CLI 会话 IPC。须在 app ready 后调用。 */
-export function registerLocalCliIpc(options: RegisterLocalCliIpcOptions = {}): void {
+export function registerLocalCliIpc(
+  options: RegisterLocalCliIpcOptions = {},
+): void {
   if (registered) return;
   registered = true;
   const rootDir = join(app.getPath("userData"), "cli-sessions");
   const worktreeRootDir = join(app.getPath("userData"), "worktrees");
+  const settingsPath = join(app.getPath("userData"), "local-cli-settings.json");
+  const savedSettings = readLocalCliSettings(settingsPath);
   const magpieDiscovery = new MagpieDiscovery();
   discovery = magpieDiscovery;
   manager = new CliSessionManager({
     rootDir,
     worktreeRootDir,
+    maxRunning: savedSettings.maxRunning,
     magpie: options.magpie ?? magpieDiscovery,
     validateWorkspace: validateAuthorizedWorkspace,
     validateWorktreePath: (target) =>
@@ -185,8 +217,9 @@ export function registerLocalCliIpc(options: RegisterLocalCliIpcOptions = {}): v
     validateWorkspace: validateAuthorizedWorkspace,
   });
 
-  ipcMain.handle(LOCAL_CLI_CHANNELS.magpieStatus, async () =>
-    (await (options.magpie ?? magpieDiscovery).getCatalog()).status,
+  ipcMain.handle(
+    LOCAL_CLI_CHANNELS.magpieStatus,
+    async () => (await (options.magpie ?? magpieDiscovery).getCatalog()).status,
   );
   ipcMain.handle(LOCAL_CLI_CHANNELS.listModels, () =>
     (options.magpie ?? magpieDiscovery).getCatalog(),
@@ -195,6 +228,23 @@ export function registerLocalCliIpc(options: RegisterLocalCliIpcOptions = {}): v
     options.magpie ? options.magpie.getCatalog() : magpieDiscovery.refresh(),
   );
   ipcMain.handle(LOCAL_CLI_CHANNELS.listSessions, () => current.list());
+  ipcMain.handle(
+    LOCAL_CLI_CHANNELS.getSettings,
+    (): LocalCliSettings => ({ maxRunning: current.getMaxRunning() }),
+  );
+  ipcMain.handle(
+    LOCAL_CLI_CHANNELS.updateSettings,
+    (_e, raw: unknown): LocalCliSettings => {
+      const args = requireObject(raw);
+      if (!isValidMaxRunning(args.maxRunning)) {
+        throw new Error("Invalid maxRunning");
+      }
+      const next: LocalCliSettings = { maxRunning: args.maxRunning };
+      writeLocalCliSettings(settingsPath, next);
+      current.setMaxRunning(next.maxRunning);
+      return { maxRunning: current.getMaxRunning() };
+    },
+  );
 
   ipcMain.handle(LOCAL_CLI_CHANNELS.createSession, (_e, raw: unknown) => {
     const args = requireObject(raw);
@@ -335,6 +385,8 @@ export function registerLocalCliIpc(options: RegisterLocalCliIpcOptions = {}): v
 export function shutdownLocalCliSessions(): void {
   shutdownLocalCliAutomation();
   manager?.shutdown();
+  manager = null;
+  registered = false;
   unsubscribeSink?.();
   unsubscribeSink = null;
   unsubscribeQueue?.();

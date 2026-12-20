@@ -16,8 +16,8 @@ import type { FsRoot } from "@shared/ipc-contract";
 import {
   LOCAL_CLI_AGENTS,
   LOCAL_CLI_AGENT_LABELS,
-  MAGPIE_MODEL_MESSAGES,
   type LocalCliAgent,
+  MAGPIE_MODEL_MESSAGES,
 } from "@shared/local-cli-contract";
 import type { LocalWorkAssistant } from "@shared/local-work-contract";
 import { Plus, Users } from "lucide-react";

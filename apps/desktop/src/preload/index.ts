@@ -385,6 +385,9 @@ const localCliApi: LocalCliApi = {
   magpieStatus: () => ipcRenderer.invoke(LOCAL_CLI_CHANNELS.magpieStatus),
   listModels: () => ipcRenderer.invoke(LOCAL_CLI_CHANNELS.listModels),
   refreshMagpie: () => ipcRenderer.invoke(LOCAL_CLI_CHANNELS.refreshMagpie),
+  getSettings: () => ipcRenderer.invoke(LOCAL_CLI_CHANNELS.getSettings),
+  updateSettings: (input) =>
+    ipcRenderer.invoke(LOCAL_CLI_CHANNELS.updateSettings, input),
   listSessions: () => ipcRenderer.invoke(LOCAL_CLI_CHANNELS.listSessions),
   createSession: (input) =>
     ipcRenderer.invoke(LOCAL_CLI_CHANNELS.createSession, input),

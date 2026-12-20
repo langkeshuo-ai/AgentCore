@@ -32,11 +32,11 @@ vi.mock("electron", () => ({
 
 import type { CliEvent } from "../cli-adapters";
 import { CliSessionManager, type RunTurn } from "../cli-sessions/manager";
-import { permissiveMagpie } from "./magpieTestKit";
 import {
   registerLocalCliAutomationIpc,
   shutdownLocalCliAutomation,
 } from "../local-cli-automation-service";
+import { permissiveMagpie } from "./magpieTestKit";
 
 let rootDir: string;
 let workspace: string;
@@ -155,8 +155,16 @@ describe("本地 CLI 自动化 IPC 服务", () => {
     );
     expect(listed.map((item) => item.id)).toEqual([created.id]);
 
-    const from = await manager.create({ agent: "claude", cwd: workspace, model: "test/model" });
-    const to = await manager.create({ agent: "codex", cwd: workspace, model: "test/model" });
+    const from = await manager.create({
+      agent: "claude",
+      cwd: workspace,
+      model: "test/model",
+    });
+    const to = await manager.create({
+      agent: "codex",
+      cwd: workspace,
+      model: "test/model",
+    });
     const task = await invoke<{ id: string; status: string }>(
       LOCAL_CLI_AUTOMATION_CHANNELS.dispatchTask,
       {

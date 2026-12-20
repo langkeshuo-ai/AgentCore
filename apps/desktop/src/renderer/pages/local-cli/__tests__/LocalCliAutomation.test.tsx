@@ -17,9 +17,9 @@ import {
   LOCAL_CLI_INTERACT_FALLBACK,
   LOCAL_CLI_REWIND_NOTE,
   LOCAL_CLI_STEER_FALLBACK,
+  type LocalCliMagpieCatalog,
   MAGPIE_MESSAGES,
   MAGPIE_MODEL_MESSAGES,
-  type LocalCliMagpieCatalog,
 } from "@shared/local-cli-contract";
 import type { LocalCliApi } from "@shared/local-cli-contract";
 // @vitest-environment jsdom
@@ -136,6 +136,8 @@ function makeCliApi(
     magpieStatus: vi.fn().mockResolvedValue(MAGPIE_READY.status),
     listModels: vi.fn().mockResolvedValue(MAGPIE_READY),
     refreshMagpie: vi.fn().mockResolvedValue(MAGPIE_READY),
+    getSettings: vi.fn().mockResolvedValue({ maxRunning: 4 }),
+    updateSettings: vi.fn((input) => Promise.resolve(input)),
     listSessions: vi.fn().mockResolvedValue(sessions),
     createSession: vi.fn(),
     getSession: vi.fn(),
@@ -502,9 +504,11 @@ describe("本地 CLI 自动化与会话互联页签", () => {
     cleanup();
 
     // 离线：状态卡片展示错误文案，提示词提交按钮禁用；命令模式不受影响。
-    const offlineCreate = vi.fn().mockResolvedValue(
-      schedule({ id: "sched-cmd-2", name: "cmd-2", kind: "command" }),
-    );
+    const offlineCreate = vi
+      .fn()
+      .mockResolvedValue(
+        schedule({ id: "sched-cmd-2", name: "cmd-2", kind: "command" }),
+      );
     const offlineApi = makeAutomationApi({ createSchedule: offlineCreate });
     vi.stubGlobal(
       "localCliApi",

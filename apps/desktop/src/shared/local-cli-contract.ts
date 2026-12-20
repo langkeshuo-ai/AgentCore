@@ -240,11 +240,26 @@ export const LOCAL_CLI_QUEUE_PAUSED_STOPPED =
 export const LOCAL_CLI_QUEUE_PAUSED_FAILED =
   "上一轮失败，队列已暂停；恢复队列后才会发送剩余消息。";
 
+/** 本地 CLI 全局设置（目前只有全局并发上限）。 */
+export interface LocalCliSettings {
+  /** 所有会话同时运行中的轮次上限；默认 4，调小不打断已运行轮次。 */
+  maxRunning: number;
+}
+
+export const LOCAL_CLI_DEFAULT_MAX_RUNNING = 4;
+
+/** 全局并发上限是否为有效值（不小于 1 的整数）。 */
+export function isValidMaxRunning(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1;
+}
+
 export const LOCAL_CLI_CHANNELS = {
   listSessions: "localCli:listSessions",
   magpieStatus: "localCli:magpieStatus",
   listModels: "localCli:listModels",
   refreshMagpie: "localCli:magpieRefresh",
+  getSettings: "localCli:getSettings",
+  updateSettings: "localCli:updateSettings",
   createSession: "localCli:createSession",
   getSession: "localCli:getSession",
   sendTurn: "localCli:sendTurn",
@@ -382,7 +397,8 @@ export const MAGPIE_MESSAGES = {
   incompatible: "本机服务不是兼容的 Magpie，或模型目录格式无效。",
   auth_required: "Magpie 拒绝了连接，请在 Magpie 中检查访问权限。",
   empty_catalog: "Magpie 中没有可用的聊天模型，请在 Magpie 中启用模型。",
-  policy_blocked: "严格本地策略无法证明所有上游及 fallback 均在本机，已在发送前阻止请求。",
+  policy_blocked:
+    "严格本地策略无法证明所有上游及 fallback 均在本机，已在发送前阻止请求。",
   ready: "Magpie 已连接；模型可能按 Magpie 的既有路由访问云端。",
 } as const;
 
@@ -423,6 +439,10 @@ export interface LocalCliApi {
   listModels(): Promise<LocalCliMagpieCatalog>;
   /** 清除发现缓存并重新读取 Magpie 目录。 */
   refreshMagpie(): Promise<LocalCliMagpieCatalog>;
+  /** 读取本地 CLI 全局设置（全局并发上限等）。 */
+  getSettings(): Promise<LocalCliSettings>;
+  /** 更新本地 CLI 全局设置；maxRunning 必须是不小于 1 的整数。 */
+  updateSettings(input: LocalCliSettings): Promise<LocalCliSettings>;
   createSession(
     input: LocalCliCreateSessionInput,
   ): Promise<LocalCliSessionView>;

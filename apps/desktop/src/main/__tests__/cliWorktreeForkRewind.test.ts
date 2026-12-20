@@ -380,7 +380,11 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
         yield { type: "done" };
       })();
     const manager = makeManager(run);
-    const created = await manager.create({ agent: "claude", cwd: workspace, model: "test/model" });
+    const created = await manager.create({
+      agent: "claude",
+      cwd: workspace,
+      model: "test/model",
+    });
     const id = created.session.id;
     await manager.send(id, "只有一问");
     await manager.idle(id);
@@ -500,7 +504,11 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
         yield { type: "done" };
       })();
     const manager = makeManager(run);
-    const created = await manager.create({ agent: "claude", cwd: workspace, model: "test/model" });
+    const created = await manager.create({
+      agent: "claude",
+      cwd: workspace,
+      model: "test/model",
+    });
     const id = created.session.id;
     for (const prompt of ["一", "二", "三"]) {
       await manager.send(id, prompt);
@@ -641,7 +649,11 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     ).toBe("version-1\n");
 
     // 安全拒绝：非 worktree 会话、缺失快照、非法 scope / turnId。
-    const plain = await manager.create({ agent: "claude", cwd: workspace, model: "test/model" });
+    const plain = await manager.create({
+      agent: "claude",
+      cwd: workspace,
+      model: "test/model",
+    });
     await manager.send(plain.session.id, "无 worktree");
     await manager.idle(plain.session.id);
     const plainTurn = must(
