@@ -121,7 +121,10 @@ export async function createWorktree(
   const top = await gitTopLevel(input.repoCwd);
   // 分支已存在时拒绝，避免覆盖或检出到未知历史。
   try {
-    await git(["-C", top, "show-ref", "--verify", "--quiet", `refs/heads/${branch}`], top);
+    await git(
+      ["-C", top, "show-ref", "--verify", "--quiet", `refs/heads/${branch}`],
+      top,
+    );
     throw new Error(`分支已存在：${branch}`);
   } catch (err) {
     if (err instanceof Error && err.message.startsWith("分支已存在")) throw err;
@@ -134,10 +137,7 @@ export async function createWorktree(
       throw err;
   }
   await mkdir(dirname(target), { recursive: true });
-  await git(
-    ["-C", top, "worktree", "add", "-b", branch, target, "HEAD"],
-    top,
-  );
+  await git(["-C", top, "worktree", "add", "-b", branch, target, "HEAD"], top);
   return {
     path: target,
     branch,
@@ -152,9 +152,14 @@ export interface ListedWorktree {
 }
 
 /** 列出某仓库（或其子目录）登记的全部 worktree。 */
-export async function listWorktrees(repoCwd: string): Promise<ListedWorktree[]> {
+export async function listWorktrees(
+  repoCwd: string,
+): Promise<ListedWorktree[]> {
   const top = await gitTopLevel(repoCwd);
-  const { stdout } = await git(["-C", top, "worktree", "list", "--porcelain"], top);
+  const { stdout } = await git(
+    ["-C", top, "worktree", "list", "--porcelain"],
+    top,
+  );
   const result: ListedWorktree[] = [];
   let current: { path?: string; branch?: string } = {};
   const flush = () => {
@@ -180,7 +185,9 @@ export async function listWorktrees(repoCwd: string): Promise<ListedWorktree[]> 
 }
 
 /** 检查 worktree 是否有未提交改动（含未跟踪文件）。 */
-export async function worktreeHasChanges(worktreePath: string): Promise<boolean> {
+export async function worktreeHasChanges(
+  worktreePath: string,
+): Promise<boolean> {
   if (!existsSync(worktreePath)) return false;
   const { stdout } = await git(
     ["-C", worktreePath, "status", "--porcelain"],

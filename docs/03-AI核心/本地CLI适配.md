@@ -343,3 +343,9 @@ pnpm conformance                 # desktop 36 vectors + admin 37 tests，exit 0
 pnpm -C apps/desktop build       # out/main 生成，exit 0
 python ~/.atomcode/hooks/dev_gate_selfcheck.py  # 末尾 DEV_GATE_SELFCHECK_PASS，exit 0
 ```
+
+2026-12-20 复验（提交后修复 Biome 格式 / lint 与窗格提示 `role="status"` → `<output>` 后重跑）：
+
+- 15 个相关文件 `biome check`：exit 0（`Checked 15 files ... No fixes applied`）；`check-ui-tokens` 与 `check-no-localstorage`：exit 0。
+- 上述 7 个测试文件串行命令：7 files / 61 tests passed，exit 0；`typecheck`、`conformance`（desktop 36 vectors + admin 37 tests）、`build`、`dev_gate_selfcheck` 均 exit 0。
+- 真实 Electron 实测脚本用修复后的构建重跑：`LOCAL_CLI_WORKTREE_DESKTOP_PASS`，exit 0，`EVIDENCE C:\Users\C\AppData\Local\Temp\agentcore-local-cli-worktree-eFh0Hj\result.json`；`passed: true`、`page_errors: []`；分支 `local-cli/4b8921ee`，原生 fork `nativeSessionId=11df063b-6e6a-4683-ab84-6d9f11c76912`，rerun 会话 `e9dc5405-7675-45f3-882b-5365487479c5`，代码回退备份 `refs/local-cli/backups/4b8921ee-0f1a-4000-b070-5c2c37993453/1797757485205-0102f5eb`，对话回退 `turnCount=1`。

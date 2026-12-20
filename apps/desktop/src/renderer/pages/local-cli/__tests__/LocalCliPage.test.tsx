@@ -621,7 +621,12 @@ describe("LocalCliPage", () => {
   }, 20000);
 
   it("新建会话可勾选在独立 worktree 中运行并提交分支选项", async () => {
-    const meta = sessionMeta({ id: "s3", title: "", turnCount: 0, lastStatus: null });
+    const meta = sessionMeta({
+      id: "s3",
+      title: "",
+      turnCount: 0,
+      lastStatus: null,
+    });
     const api = makeApi({
       listSessions: vi.fn().mockResolvedValue([]),
       createSession: vi.fn().mockResolvedValue(view(meta)),
@@ -768,9 +773,9 @@ describe("LocalCliPage", () => {
 
     renderPage("/local-cli/s1");
     expect(await screen.findByTestId("local-cli-worktree")).toBeTruthy();
-    expect(
-      screen.getByTestId("local-cli-worktree").textContent,
-    ).toContain("local-cli/s1");
+    expect(screen.getByTestId("local-cli-worktree").textContent).toContain(
+      "local-cli/s1",
+    );
     expect(screen.getByTestId("local-cli-worktree-path").textContent).toContain(
       "C:\\wt\\s1",
     );
@@ -778,15 +783,36 @@ describe("LocalCliPage", () => {
     const turns = screen.getAllByTestId("local-cli-turn");
     expect(turns).toHaveLength(2);
     const firstTurn = within(turns[0]);
-    expect((firstTurn.getByTestId("local-cli-fork-turn") as HTMLButtonElement).disabled).toBe(false);
-    expect((firstTurn.getByTestId("local-cli-rerun-turn") as HTMLButtonElement).disabled).toBe(false);
-    expect((firstTurn.getByTestId("local-cli-rewind-turn") as HTMLButtonElement).disabled).toBe(false);
+    expect(
+      (firstTurn.getByTestId("local-cli-fork-turn") as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+    expect(
+      (firstTurn.getByTestId("local-cli-rerun-turn") as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+    expect(
+      (firstTurn.getByTestId("local-cli-rewind-turn") as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
 
     // 回退：支持仅对话 / 仅代码 / 两者。
     fireEvent.click(firstTurn.getByTestId("local-cli-rewind-turn"));
-    expect((firstTurn.getByTestId("local-cli-rewind-conversation") as HTMLButtonElement).disabled).toBe(false);
-    expect((firstTurn.getByTestId("local-cli-rewind-code") as HTMLButtonElement).disabled).toBe(false);
-    expect((firstTurn.getByTestId("local-cli-rewind-both") as HTMLButtonElement).disabled).toBe(false);
+    expect(
+      (
+        firstTurn.getByTestId(
+          "local-cli-rewind-conversation",
+        ) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
+    expect(
+      (firstTurn.getByTestId("local-cli-rewind-code") as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+    expect(
+      (firstTurn.getByTestId("local-cli-rewind-both") as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
     fireEvent.click(firstTurn.getByTestId("local-cli-rewind-conversation"));
     await waitFor(() =>
       expect(rewindSession).toHaveBeenCalledWith("s1", "t1", "conversation"),
@@ -831,7 +857,9 @@ describe("LocalCliPage", () => {
     fireEvent.click(screen.getByLabelText("同时删除 worktree"));
     fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
     await waitFor(() =>
-      expect(deleteSession).toHaveBeenCalledWith("s1", { deleteWorktree: true }),
+      expect(deleteSession).toHaveBeenCalledWith("s1", {
+        deleteWorktree: true,
+      }),
     );
   }, 20000);
 

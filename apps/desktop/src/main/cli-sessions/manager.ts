@@ -139,7 +139,8 @@ function collectTurns(events: readonly LocalCliEventRecord[]): TurnSlice[] {
     turn.events.push(event);
     turn.startSeq = Math.min(turn.startSeq, event.seq);
     turn.endSeq = Math.max(turn.endSeq, event.seq);
-    if (event.type === "message_start") turn.prompt = event.payload.content ?? "";
+    if (event.type === "message_start")
+      turn.prompt = event.payload.content ?? "";
     if (event.type === "message_end") turn.hasEnd = true;
   }
   return turns;
@@ -172,7 +173,10 @@ function summarizeHistory(events: readonly LocalCliEventRecord[]): {
 function renderTranscript(events: readonly LocalCliEventRecord[]): string {
   const blocks: string[] = [];
   for (const turn of collectTurns(events)) {
-    if (!turn.prompt && turn.events.every((event) => event.type === "message_start"))
+    if (
+      !turn.prompt &&
+      turn.events.every((event) => event.type === "message_start")
+    )
       continue;
     const content = turn.events
       .flatMap((event) =>
@@ -271,7 +275,9 @@ export class CliSessionManager {
   private readonly run: RunTurn;
   private readonly now: () => Date;
   private readonly validateWorkspace: (cwd: string) => Promise<void> | void;
-  private readonly validateWorktreePath: (target: string) => Promise<void> | void;
+  private readonly validateWorktreePath: (
+    target: string,
+  ) => Promise<void> | void;
   private readonly worktreeRootDir: string;
   private readonly active = new Map<string, ActiveTurn>();
   private readonly queues = new Map<string, SessionQueueState>();
@@ -292,7 +298,8 @@ export class CliSessionManager {
       ((target) => {
         assertSafeWorktreePath(target);
       });
-    this.worktreeRootDir = options.worktreeRootDir ?? join(options.rootDir, "worktrees");
+    this.worktreeRootDir =
+      options.worktreeRootDir ?? join(options.rootDir, "worktrees");
     this.run =
       options.run ??
       ((agent, turn) =>
@@ -483,7 +490,9 @@ export class CliSessionManager {
     return this.viewOf(created);
   }
 
-  private async viewOf(meta: LocalCliSessionMeta): Promise<LocalCliSessionView> {
+  private async viewOf(
+    meta: LocalCliSessionMeta,
+  ): Promise<LocalCliSessionView> {
     return {
       session: meta,
       running: this.isRunning(meta.id),
@@ -498,9 +507,7 @@ export class CliSessionManager {
     }
   }
 
-  private async requireTurn(
-    sessionId: string,
-  ): Promise<{
+  private async requireTurn(sessionId: string): Promise<{
     session: LocalCliSessionMeta;
     events: LocalCliEventRecord[];
     turns: TurnSlice[];
@@ -674,10 +681,7 @@ export class CliSessionManager {
       backupRef = restored.backupRef;
       codeRewound = true;
     }
-    if (
-      (scope === "conversation" || scope === "both") &&
-      removedTurns > 0
-    ) {
+    if ((scope === "conversation" || scope === "both") && removedTurns > 0) {
       await this.store.replaceEvents(sessionId, kept);
       this.nextSeq.delete(sessionId);
       const keptTurnIds = new Set(kept.map((event) => event.turn_id));
@@ -729,7 +733,9 @@ export class CliSessionManager {
     };
   }
 
-  async deleteWorktree(sessionId: string): Promise<LocalCliDeleteWorktreeResult> {
+  async deleteWorktree(
+    sessionId: string,
+  ): Promise<LocalCliDeleteWorktreeResult> {
     if (!isSafeCliSessionId(sessionId)) throw new Error("Invalid sessionId");
     const session = await this.store.getSession(sessionId);
     if (!session) throw new Error("Local CLI session not found");

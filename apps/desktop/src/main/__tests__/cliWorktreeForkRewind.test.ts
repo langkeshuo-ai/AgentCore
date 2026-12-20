@@ -1,16 +1,20 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, parse } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { CliEvent, CliTurn } from "../cli-adapters";
-import {
-  CliSessionManager,
-  type RunTurn,
-} from "../cli-sessions/manager";
+import { CliSessionManager, type RunTurn } from "../cli-sessions/manager";
 
 const nativeA = "33333333-3333-4333-8333-333333333333";
 const nativeB = "44444444-4444-4444-8444-444444444444";
+
+function must<T>(value: T | undefined | null, what = "value"): T {
+  if (value === undefined || value === null) {
+    throw new Error(`Expected ${what} to be defined`);
+  }
+  return value;
+}
 
 function git(args: string[], cwd: string): string {
   return execFileSync("git", args, {
@@ -65,7 +69,10 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     return (_agent, turn) =>
       (async function* (): AsyncGenerator<CliEvent> {
         calls.push(turn);
-        yield { type: "session", sessionId: turn.sessionId ? nativeA : nativeA };
+        yield {
+          type: "session",
+          sessionId: nativeA,
+        };
         yield { type: "content_delta", delta: `回复:${turn.prompt}` };
         yield { type: "done" };
       })();
@@ -83,26 +90,24 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
       cwd: workspace,
       worktree: { enabled: true, branch: "feature/two" },
     });
-    const wt1 = first.session.worktree;
-    const wt2 = second.session.worktree;
-    expect(wt1).toBeDefined();
-    expect(wt2).toBeDefined();
-    expect(wt1!.branch).toMatch(/^local-cli\//);
-    expect(wt2!.branch).toBe("feature/two");
-    expect(first.session.cwd).toBe(wt1!.path);
-    expect(second.session.cwd).toBe(wt2!.path);
-    expect(wt1!.path).not.toBe(wt2!.path);
-    expect(wt1!.baseCwd).toBe(workspace);
-    expect(wt1!.createdAt).toBeTruthy();
+    const wt1 = must(first.session.worktree, "worktree 1");
+    const wt2 = must(second.session.worktree, "worktree 2");
+    expect(wt1.branch).toMatch(/^local-cli\//);
+    expect(wt2.branch).toBe("feature/two");
+    expect(first.session.cwd).toBe(wt1.path);
+    expect(second.session.cwd).toBe(wt2.path);
+    expect(wt1.path).not.toBe(wt2.path);
+    expect(wt1.baseCwd).toBe(workspace);
+    expect(wt1.createdAt).toBeTruthy();
     // 两个检出目录都真实存在且来自同一仓库，独立分支。
-    expect(await readFile(join(wt1!.path, "README.md"), "utf-8")).toContain(
+    expect(await readFile(join(wt1.path, "README.md"), "utf-8")).toContain(
       "hello",
     );
     const list = git(["worktree", "list", "--porcelain"], workspace);
     expect(list).toContain("feature/two");
-    expect(list).toContain(wt1!.branch);
+    expect(list).toContain(wt1.branch);
     const branches = git(["branch", "--list"], workspace);
-    expect(branches).toContain(wt2!.branch);
+    expect(branches).toContain(wt2.branch);
 
     // 列表/详情可查看 worktree、分支与路径。
     const listed = await manager.list();
@@ -211,7 +216,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
       worktree: { enabled: true },
     });
     const id = created.session.id;
-    const wt = created.session.worktree!;
+    const wt = must(created.session.worktree);
     await writeFile(join(wt.path, "dirty.txt"), "user change\n");
     await expect(manager.deleteWorktree(id)).rejects.toThrow(/未提交改动/);
     await expect(
@@ -262,7 +267,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
       cwd: workspace,
       worktree: { enabled: true },
     });
-    const wt = created.session.worktree!;
+    const wt = must(created.session.worktree);
     const result = await manager.deleteSession(created.session.id, {
       deleteWorktree: true,
     });
@@ -333,7 +338,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     nextNative = nativeB;
     await manager.send(newId, "分叉后的新问题");
     await manager.idle(newId);
-    const forkCall = calls.at(-1)!;
+    const forkCall = must(calls.at(-1));
     expect(forkCall.sessionId).toBeUndefined();
     expect(forkCall.prompt).toContain("第一问");
     expect(forkCall.prompt).toContain("答复:第一问");
@@ -363,9 +368,11 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     const id = created.session.id;
     await manager.send(id, "只有一问");
     await manager.idle(id);
-    const turn1 = (await manager.detail(id)).events.find(
-      (event) => event.type === "message_start",
-    )!.turn_id;
+    const turn1 = must(
+      (await manager.detail(id)).events.find(
+        (event) => event.type === "message_start",
+      ),
+    ).turn_id;
 
     const fork = await manager.forkSession(id, turn1);
     expect(fork.mode).toBe("native");
@@ -375,7 +382,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
 
     await manager.send(newId, "接续");
     await manager.idle(newId);
-    const forkCall = calls.at(-1)!;
+    const forkCall = must(calls.at(-1));
     expect(forkCall).toMatchObject({
       sessionId: nativeA,
       forkSession: true,
@@ -447,7 +454,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
       "第一问",
       "第二问",
     ]);
-    const rerunCall = calls.at(-1)!;
+    const rerunCall = must(calls.at(-1));
     expect(rerunCall).toMatchObject({
       cwd: workspace,
       model: "m-2",
@@ -461,12 +468,14 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     await expect(manager.rerunTurn("bad", turnIds[0])).rejects.toThrow(
       /Invalid sessionId/,
     );
-    await expect(manager.rerunTurn(id, "bad")).rejects.toThrow(/Invalid turnId/);
+    await expect(manager.rerunTurn(id, "bad")).rejects.toThrow(
+      /Invalid turnId/,
+    );
   }, 30000);
 
   it("rewind 只恢复对话：截断原会话记录、解除原生绑定并重建上下文", async () => {
     const calls: CliTurn[] = [];
-    let sequence = [nativeA, nativeA, nativeA, nativeB];
+    const sequence = [nativeA, nativeA, nativeA, nativeB];
     const run: RunTurn = (_agent, turn) =>
       (async function* (): AsyncGenerator<CliEvent> {
         calls.push(turn);
@@ -485,11 +494,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
       .filter((event) => event.type === "message_start")
       .map((event) => event.turn_id);
 
-    const rewound = await manager.rewindSession(
-      id,
-      turnIds[0],
-      "conversation",
-    );
+    const rewound = await manager.rewindSession(id, turnIds[0], "conversation");
     expect(rewound.conversationRewound).toBe(true);
     expect(rewound.codeRewound).toBe(false);
     expect(rewound.removedTurns).toBe(2);
@@ -510,7 +515,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     // 下一轮以文本上下文重建并绑定新的原生会话。
     await manager.send(id, "新问题");
     await manager.idle(id);
-    const call = calls.at(-1)!;
+    const call = must(calls.at(-1));
     expect(call.sessionId).toBeUndefined();
     expect(call.prompt).toContain("答复:一");
     expect(call.prompt).toContain("新问题");
@@ -535,7 +540,9 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     const run: RunTurn = (_agent, turn) =>
       (async function* (): AsyncGenerator<CliEvent> {
         yield { type: "session", sessionId: nativeA };
-        const content = turn.prompt.includes("二") ? "version-2\n" : "version-1\n";
+        const content = turn.prompt.includes("二")
+          ? "version-2\n"
+          : "version-1\n";
         await writeFile(join(turn.cwd, "code.txt"), content);
         yield { type: "content_delta", delta: "done" };
         yield { type: "done" };
@@ -547,7 +554,7 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
       worktree: { enabled: true },
     });
     const id = created.session.id;
-    const wt = created.session.worktree!;
+    const wt = must(created.session.worktree);
     await manager.send(id, "第一轮");
     await manager.idle(id);
     await manager.send(id, "第二轮");
@@ -558,7 +565,10 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
       .map((event) => event.turn_id);
     expect(detail.session.snapshots?.map((s) => s.turnId)).toEqual(turnIds);
     expect(
-      (await readFile(join(wt.path, "code.txt"), "utf-8")).replace(/\r\n/g, "\n"),
+      (await readFile(join(wt.path, "code.txt"), "utf-8")).replace(
+        /\r\n/g,
+        "\n",
+      ),
     ).toBe("version-2\n");
     // 用户未提交改动与未跟踪文件。
     await writeFile(join(wt.path, "code.txt"), "user-uncommitted\n");
@@ -572,18 +582,22 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     expect((await manager.detail(id)).events).toEqual(detail.events);
     // 代码恢复到第一轮快照；用户改动被备份到 ref。
     expect(
-      (await readFile(join(wt.path, "code.txt"), "utf-8")).replace(/\r\n/g, "\n"),
+      (await readFile(join(wt.path, "code.txt"), "utf-8")).replace(
+        /\r\n/g,
+        "\n",
+      ),
     ).toBe("version-1\n");
-    await expect(readFile(join(wt.path, "user-note.txt"), "utf-8")).rejects
-      .toThrow();
+    await expect(
+      readFile(join(wt.path, "user-note.txt"), "utf-8"),
+    ).rejects.toThrow();
     const backupShow = git(
       ["show", `${rewound.backupRef}:user-note.txt`],
       workspace,
     );
     expect(backupShow).toBe("keep me");
-    expect(
-      git(["show", `${rewound.backupRef}:code.txt`], workspace),
-    ).toBe("user-uncommitted");
+    expect(git(["show", `${rewound.backupRef}:code.txt`], workspace)).toBe(
+      "user-uncommitted",
+    );
 
     // 两者：回退对话到第一轮并恢复代码。
     await writeFile(join(wt.path, "code.txt"), "version-3\n");
@@ -603,16 +617,21 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
       turnIds[0],
     ]);
     expect(
-      (await readFile(join(wt.path, "code.txt"), "utf-8")).replace(/\r\n/g, "\n"),
+      (await readFile(join(wt.path, "code.txt"), "utf-8")).replace(
+        /\r\n/g,
+        "\n",
+      ),
     ).toBe("version-1\n");
 
     // 安全拒绝：非 worktree 会话、缺失快照、非法 scope / turnId。
     const plain = await manager.create({ agent: "claude", cwd: workspace });
     await manager.send(plain.session.id, "无 worktree");
     await manager.idle(plain.session.id);
-    const plainTurn = (await manager.detail(plain.session.id)).events.find(
-      (event) => event.type === "message_start",
-    )!.turn_id;
+    const plainTurn = must(
+      (await manager.detail(plain.session.id)).events.find(
+        (event) => event.type === "message_start",
+      ),
+    ).turn_id;
     await expect(
       manager.rewindSession(plain.session.id, plainTurn, "code"),
     ).rejects.toThrow(/没有受管 worktree/);
@@ -626,25 +645,25 @@ describe("本地 CLI worktree / fork / rerun / rewind", () => {
     await expect(
       manager.rewindSession(id, turnIds[0], "invalid" as never),
     ).rejects.toThrow(/Invalid rewind scope/);
-    await expect(manager.rewindSession(id, "bad-turn", "conversation")).rejects
-      .toThrow(/Invalid turnId/);
+    await expect(
+      manager.rewindSession(id, "bad-turn", "conversation"),
+    ).rejects.toThrow(/Invalid turnId/);
     await expect(
       manager.rewindSession(id, "00000000-0000-4000-8000-000000000000", "code"),
     ).rejects.toThrow(/未找到指定轮次/);
     // 运行中拒绝回退。
     let release: (() => void) | null = null;
-    const blocking = makeManager(
-      (_agent, turn) =>
-        (async function* (): AsyncGenerator<CliEvent> {
-          yield { type: "session", sessionId: nativeA };
-          await new Promise<void>((resolve) => {
-            release = resolve;
-            turn.signal?.addEventListener("abort", () => resolve(), {
-              once: true,
-            });
+    const blocking = makeManager((_agent, turn) =>
+      (async function* (): AsyncGenerator<CliEvent> {
+        yield { type: "session", sessionId: nativeA };
+        await new Promise<void>((resolve) => {
+          release = resolve;
+          turn.signal?.addEventListener("abort", () => resolve(), {
+            once: true,
           });
-          yield { type: "done" };
-        })(),
+        });
+        yield { type: "done" };
+      })(),
     );
     const running = await blocking.create({
       agent: "claude",

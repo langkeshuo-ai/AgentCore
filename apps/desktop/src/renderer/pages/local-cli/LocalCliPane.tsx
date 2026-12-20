@@ -529,13 +529,12 @@ export function LocalCliPane({
       ) : null}
 
       {notice ? (
-        <div
-          role="status"
+        <output
           data-testid="local-cli-notice"
-          className="border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground"
+          className="block border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground"
         >
           {notice}
-        </div>
+        </output>
       ) : null}
 
       {currentSession ? (

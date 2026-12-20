@@ -39,8 +39,8 @@ vi.mock("../fs/roots", () => ({
 import {
   registerLocalCliIpc,
   shutdownLocalCliSessions,
-  validateAuthorizedWorktreePath,
   validateAuthorizedWorkspace,
+  validateAuthorizedWorktreePath,
 } from "../local-cli-service";
 
 let rootDir: string;
@@ -100,7 +100,10 @@ describe("validateAuthorizedWorktreePath", () => {
   it("允许默认 worktree 根目录与已授权工作区，拒绝根目录、主目录与未授权路径", async () => {
     const worktreeRoot = join(rootDir, "worktrees");
     await expect(
-      validateAuthorizedWorktreePath(join(worktreeRoot, "session-1"), worktreeRoot),
+      validateAuthorizedWorktreePath(
+        join(worktreeRoot, "session-1"),
+        worktreeRoot,
+      ),
     ).resolves.toBeUndefined();
     await expect(
       validateAuthorizedWorktreePath(join(workspace, "wt-1"), worktreeRoot),
@@ -115,7 +118,10 @@ describe("validateAuthorizedWorktreePath", () => {
       validateAuthorizedWorktreePath(homedir(), worktreeRoot),
     ).rejects.toThrow(/用户主目录/);
     await expect(
-      validateAuthorizedWorktreePath(join(rootDir, "elsewhere", "wt"), worktreeRoot),
+      validateAuthorizedWorktreePath(
+        join(rootDir, "elsewhere", "wt"),
+        worktreeRoot,
+      ),
     ).rejects.toThrow(/尚未在桌面端授权/);
   });
 });
@@ -195,7 +201,10 @@ describe("registerLocalCliIpc", () => {
       invoke(LOCAL_CLI_CHANNELS.forkSession, "not-an-object"),
     ).rejects.toThrow(/Invalid local CLI request/);
     await expect(
-      invoke(LOCAL_CLI_CHANNELS.rerunTurn, { sessionId: created.session.id, turnId: "" }),
+      invoke(LOCAL_CLI_CHANNELS.rerunTurn, {
+        sessionId: created.session.id,
+        turnId: "",
+      }),
     ).rejects.toThrow(/Invalid turnId/);
     await expect(
       invoke(LOCAL_CLI_CHANNELS.rewindSession, {

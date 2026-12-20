@@ -12,7 +12,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -37,7 +36,8 @@ const runRoot = mkdtempSync(join(evidence, "profile-"));
 const appData = join(runRoot, "appData");
 const userData = join(runRoot, "userData");
 const workspace = join(runRoot, "workspace");
-for (const dir of [appData, userData, workspace]) mkdirSync(dir, { recursive: true });
+for (const dir of [appData, userData, workspace])
+  mkdirSync(dir, { recursive: true });
 execFileSync("git", ["init", "--quiet", workspace]);
 execFileSync("git", ["config", "user.name", "Local QA"], { cwd: workspace });
 execFileSync("git", ["config", "user.email", "qa@local"], { cwd: workspace });
@@ -164,9 +164,7 @@ async function waitTurnDone(sessionId, expectedCount, timeout = 600_000) {
   const scope = pane(sessionId);
   const turn = scope.getByTestId("local-cli-turn").nth(expectedCount - 1);
   const statusEl = turn.getByTestId("local-cli-turn-status");
-  await statusEl
-    .filter({ hasText: /已完成|失败|已停止/ })
-    .waitFor({ timeout });
+  await statusEl.filter({ hasText: /已完成|失败|已停止/ }).waitFor({ timeout });
   const status = ((await statusEl.textContent()) ?? "").trim();
   const content = (
     (await turn
@@ -182,7 +180,7 @@ async function createWorktreeSession() {
   await page.getByLabel("CLI 类型").selectOption("claude");
   await page.waitForFunction(() => {
     const el = document.querySelector('select[aria-label="工作区"]');
-    return el && el.value && el.value.length > 0;
+    return Boolean(el?.value);
   });
   await page.getByLabel("模型（可选）").fill(model);
   await page.getByLabel("在独立 worktree 中运行").check();
@@ -195,7 +193,8 @@ async function createWorktreeSession() {
 }
 
 async function selectInPane(id) {
-  const selector = '[data-testid="local-cli-pane"] select[aria-label="切换会话"]';
+  const selector =
+    '[data-testid="local-cli-pane"] select[aria-label="切换会话"]';
   await page.waitForFunction(
     (sel) => Boolean(document.querySelector(sel)),
     selector,
@@ -214,9 +213,7 @@ async function selectInPane(id) {
 }
 
 async function clickTurnAction(sessionId, turnIndex, actionTestId) {
-  const turn = pane(sessionId)
-    .getByTestId("local-cli-turn")
-    .nth(turnIndex);
+  const turn = pane(sessionId).getByTestId("local-cli-turn").nth(turnIndex);
   await turn.getByTestId(actionTestId).click();
 }
 
@@ -226,8 +223,8 @@ try {
     NODE_ENV: "production",
     AGENTCORE_SIDECAR_RELOAD: "0",
   };
-  delete env.ELECTRON_RENDERER_URL;
-  delete env.ELECTRON_RUN_AS_NODE;
+  Reflect.deleteProperty(env, "ELECTRON_RENDERER_URL");
+  Reflect.deleteProperty(env, "ELECTRON_RUN_AS_NODE");
   app = await _electron.launch({
     args: [bootstrap],
     cwd: desktop,
@@ -272,7 +269,10 @@ try {
     cwd: workspace,
     encoding: "utf-8",
   });
-  assert(worktreeList.includes(worktree.branch), "git worktree list missing branch");
+  assert(
+    worktreeList.includes(worktree.branch),
+    "git worktree list missing branch",
+  );
   await page.screenshot({
     path: join(evidence, "desktop-worktree.png"),
     animations: "disabled",
@@ -335,7 +335,11 @@ try {
   await pane(forkId).getByLabel("消息").fill(promptFork);
   await pane(forkId).getByRole("button", { name: "发送" }).click();
   const forkTurn = await waitTurnDone(forkId, 2);
-  assert.equal(forkTurn.status, "已完成", `fork turn status ${forkTurn.status}`);
+  assert.equal(
+    forkTurn.status,
+    "已完成",
+    `fork turn status ${forkTurn.status}`,
+  );
   const forkDetail1 = await getSession(forkId);
   assert(forkDetail1.session.nativeSessionId);
   assert.notEqual(forkDetail1.session.nativeSessionId, originalNative);
@@ -409,10 +413,10 @@ try {
     .locator('[data-testid="local-cli-notice"]')
     .filter({ hasText: "受管 worktree" })
     .waitFor({ timeout: 60_000 });
-  const noticeCode = await page
-    .getByTestId("local-cli-notice")
-    .textContent();
-  const backupMatch = noticeCode?.match(/refs\/local-cli\/backups\/[^\s，。；]+/);
+  const noticeCode = await page.getByTestId("local-cli-notice").textContent();
+  const backupMatch = noticeCode?.match(
+    /refs\/local-cli\/backups\/[^\s，。；]+/,
+  );
   assert(backupMatch, `backup ref missing in notice: ${noticeCode}`);
   const backupRef = backupMatch[0];
   const restoredReadme = readFileSync(
@@ -421,10 +425,14 @@ try {
   ).replace(/\r\n/g, "\n");
   assert.equal(restoredReadme, "hello\n");
   assert.equal(existsSync(join(worktree.path, "user-note.txt")), false);
-  const backupNote = execFileSync("git", ["show", `${backupRef}:user-note.txt`], {
-    cwd: workspace,
-    encoding: "utf-8",
-  }).trim();
+  const backupNote = execFileSync(
+    "git",
+    ["show", `${backupRef}:user-note.txt`],
+    {
+      cwd: workspace,
+      encoding: "utf-8",
+    },
+  ).trim();
   assert.equal(backupNote, "keep me");
   const codeRewindDetail = await getSession(originalId);
   assert.equal(codeRewindDetail.session.turnCount, 2);
@@ -453,7 +461,9 @@ try {
   await page.waitForFunction(
     (selector) => {
       const el = document.querySelector(selector);
-      return el && el.querySelectorAll('[data-testid="local-cli-turn"]').length === 1;
+      return (
+        el && el.querySelectorAll('[data-testid="local-cli-turn"]').length === 1
+      );
     },
     paneSelector(originalId),
     { timeout: 30_000 },
@@ -507,7 +517,7 @@ try {
   console.log("LOCAL_CLI_WORKTREE_DESKTOP_PASS");
 } catch (error) {
   result.error =
-    error instanceof Error ? error.stack ?? error.message : String(error);
+    error instanceof Error ? (error.stack ?? error.message) : String(error);
   console.error(result.error);
   if (page && !page.isClosed()) {
     await page
