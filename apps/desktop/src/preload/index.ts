@@ -24,6 +24,12 @@ import {
   type StagedAttachment,
 } from "@shared/ipc-contract";
 import {
+  LOCAL_CLI_AUTOMATION_CHANNELS,
+  type LocalCliAutomationApi,
+  type LocalCliSchedule,
+  type LocalCliTask,
+} from "@shared/local-cli-automation-contract";
+import {
   LOCAL_CLI_CHANNELS,
   type LocalCliApi,
   type LocalCliEventRecord,
@@ -429,6 +435,55 @@ const localCliApi: LocalCliApi = {
   },
 };
 
+const localCliAutomationApi: LocalCliAutomationApi = {
+  listSchedules: () =>
+    ipcRenderer.invoke(LOCAL_CLI_AUTOMATION_CHANNELS.listSchedules),
+  createSchedule: (input) =>
+    ipcRenderer.invoke(LOCAL_CLI_AUTOMATION_CHANNELS.createSchedule, input),
+  updateSchedule: (id, patch) =>
+    ipcRenderer.invoke(LOCAL_CLI_AUTOMATION_CHANNELS.updateSchedule, {
+      id,
+      patch,
+    }),
+  deleteSchedule: (id) =>
+    ipcRenderer.invoke(LOCAL_CLI_AUTOMATION_CHANNELS.deleteSchedule, { id }),
+  setScheduleState: (id, patch) =>
+    ipcRenderer.invoke(LOCAL_CLI_AUTOMATION_CHANNELS.setScheduleState, {
+      id,
+      patch,
+    }),
+  runScheduleNow: (id, note) =>
+    ipcRenderer.invoke(LOCAL_CLI_AUTOMATION_CHANNELS.runScheduleNow, {
+      id,
+      ...(note ? { note } : {}),
+    }),
+  dispatchTask: (input) =>
+    ipcRenderer.invoke(LOCAL_CLI_AUTOMATION_CHANNELS.dispatchTask, input),
+  listTasks: (sessionId) =>
+    ipcRenderer.invoke(
+      LOCAL_CLI_AUTOMATION_CHANNELS.listTasks,
+      sessionId ? { sessionId } : {},
+    ),
+  onSchedule: (cb) => {
+    const listener = (_e: unknown, payload: LocalCliSchedule[]) => cb(payload);
+    ipcRenderer.on(LOCAL_CLI_AUTOMATION_CHANNELS.scheduleChanged, listener);
+    return () =>
+      ipcRenderer.removeListener(
+        LOCAL_CLI_AUTOMATION_CHANNELS.scheduleChanged,
+        listener,
+      );
+  },
+  onTask: (cb) => {
+    const listener = (_e: unknown, payload: LocalCliTask) => cb(payload);
+    ipcRenderer.on(LOCAL_CLI_AUTOMATION_CHANNELS.taskChanged, listener);
+    return () =>
+      ipcRenderer.removeListener(
+        LOCAL_CLI_AUTOMATION_CHANNELS.taskChanged,
+        listener,
+      );
+  },
+};
+
 const localWorkApi: LocalWorkApi = {
   listItems: () => ipcRenderer.invoke(LOCAL_WORK_CHANNELS.listItems),
   createItem: (input) =>
@@ -602,6 +657,10 @@ try {
   contextBridge.exposeInMainWorld("terminalApi", terminalApi);
   contextBridge.exposeInMainWorld("localCliApi", localCliApi);
   contextBridge.exposeInMainWorld("localWorkApi", localWorkApi);
+  contextBridge.exposeInMainWorld(
+    "localCliAutomationApi",
+    localCliAutomationApi,
+  );
   contextBridge.exposeInMainWorld("processApi", processApi);
   contextBridge.exposeInMainWorld("ptyApi", ptyApi);
   contextBridge.exposeInMainWorld("notificationApi", notificationApi);

@@ -371,3 +371,111 @@ python ~/.atomcode/hooks/dev_gate_selfcheck.py  # 末尾 DEV_GATE_SELFCHECK_PASS
 - 15 个相关文件 `biome check`：exit 0（`Checked 15 files ... No fixes applied`）；`check-ui-tokens` 与 `check-no-localstorage`：exit 0。
 - 上述 7 个测试文件串行命令：7 files / 61 tests passed，exit 0；`typecheck`、`conformance`（desktop 36 vectors + admin 37 tests）、`build`、`dev_gate_selfcheck` 均 exit 0。
 - 真实 Electron 实测脚本用修复后的构建重跑：`LOCAL_CLI_WORKTREE_DESKTOP_PASS`，exit 0，`EVIDENCE C:\Users\C\AppData\Local\Temp\agentcore-local-cli-worktree-eFh0Hj\result.json`；`passed: true`、`page_errors: []`；分支 `local-cli/4b8921ee`，原生 fork `nativeSessionId=11df063b-6e6a-4683-ab84-6d9f11c76912`，rerun 会话 `e9dc5405-7675-45f3-882b-5365487479c5`，代码回退备份 `refs/local-cli/backups/4b8921ee-0f1a-4000-b070-5c2c37993453/1797757485205-0102f5eb`，对话回退 `turnCount=1`。
+
+## 自动化与会话互联（2026-12-20）
+
+以本机 Mira 的 schedules（cron 定时、运行记录、结果回会话）与会话互联口径为蓝本，在桌面端本地 CLI 上落地定时自动化与跨会话任务派发。
+
+### 边界与文件
+
+- 共享契约：`apps/desktop/src/shared/local-cli-automation-contract.ts`（`LocalCliSchedule`、`LocalCliScheduleRun`、`LocalCliTask`、IPC 通道 `localCliAutomation:*`、`LocalCliAutomationApi`）。独立于 `local-cli-contract.ts`，避免与并行任务冲突。
+- 纯函数 cron：`apps/desktop/src/main/cli-sessions/cron.ts` —— 自实现 5 段 cron（分 时 日 月 周），支持 `*`、列表、范围、步长、月/周英文缩写、`7→0`（周日），日/周同时受限时按 Vixie 语义取并集；`nextOccurrenceMs` 在 8 年内无触发时返回 `cron-never`。
+- 持久化：`apps/desktop/src/main/cli-sessions/automation-store.ts` —— `<userData>/cli-sessions/automation/schedules.json` 与 `tasks.json`（`{version: 1, schedules|tasks}`），临时文件 + rename 原子写，串行锁；损坏文件直接抛错不静默吞掉。
+- 调度与任务服务：`apps/desktop/src/main/cli-sessions/automation.ts` —— `LocalCliAutomationService`，持有 `CliSessionManager`，注入 `now` / `runCommand` / `commandTimeoutMs` / `tickIntervalMs` 便于确定性测试；默认 15s tick，命令超时 10 分钟；运行记录最多 30 条/自动化、任务最多 200 条。
+- 主进程 IPC：`apps/desktop/src/main/local-cli-automation-service.ts` —— 在 `local-cli-service.ts` 注册 `CliSessionManager` 时一并注册 8 个 handler（list/create/update/delete/state/runNow schedules、dispatch/list tasks），入参逐字段严格校验（类型、布尔、fallback 字符串数组），变更通过 `scheduleChanged`（整表）与 `taskChanged`（单条）广播所有窗口；`shutdownLocalCliSessions` 先停调度器与运行中命令并退订。
+- preload：`apps/desktop/src/preload/index.ts` 暴露 `window.localCliAutomationApi`（含 `onSchedule` / `onTask` 订阅）；渲染层声明在 `apps/desktop/src/renderer/local-cli-automation-env.d.ts`。
+- 界面：`LocalCliPage.tsx` 增加三个页签（会话窗格 / 自动化 / 会话互联，`data-testid="local-cli-tab-*"`）；`LocalCliAutomationPanel.tsx`（自动化列表、新建/编辑表单、立即运行、启停、归档/取消归档、删除两段确认、运行记录展开）；`LocalCliInterconnectPanel.tsx`（派发表单、会话清单与引用复制、任务记录）；标签/格式化辅助在 `renderer/lib/localCliAutomationView.ts`。渲染层不写 localStorage（使用既有 `uiStorage` / 无存储），并通过 UI token 检查。
+
+### 自动化语义
+
+- **定义**：`name` 唯一（大小写不敏感）；`kind` 为 `prompt`（本地 CLI 会话）或 `command`（shell 命令，省略 `kind` 时按是否提供 `command` 推断）；5 段 `cron`；`title` 可选（默认同 `name`）；`once`（触发后停用并清空 `nextRunAt`）；`enabled` / `archived`。
+- **提示词任务**：需要已授权 `cwd`、`prompt`（≤32000 字符）；`agent` 默认 `claude`，可选 `model` / `effort` / `fallback`（`agent[:model][@effort]`，主任务失败按序尝试并记录实际生效的 agent/model/effort）。会话策略：`fresh`（每次新建会话）、`shared`（首次创建后复用同一会话，记录 `sharedSessionId`）、`pinned`（固定发到 `sessionKey` 指定会话，校验存在且 CLI 类型一致）。新建会话标题由既有会话内核取首条 prompt 前缀。
+- **命令任务**：需要 `command`（≤4000 字符），`cwd` 可选（有则校验已授权工作区）；通过 `spawn(command, { cwd, shell: true, windowsHide: true, stdio: ["ignore","pipe","pipe"], ...treeSpawnOptions() })` 执行，超时用 AbortController 终止并回收进程树；输出保留尾部 8000 字符；退出码 0 为 `completed`，非 0/超时/启动失败为 `failed` 并写明原因；`shutdown` 时运行中的命令记为 `stopped`。
+- **触发与记录**：定时器仅触发 `enabled && !archived && nextRunAt <= now` 且未在运行的自动化（手动运行与定时运行不重入）；到期后先按 cron 计算下一次 `nextRunAt`（`once` 则停用），再执行；每次运行产生 `LocalCliScheduleRun`（`trigger: "schedule" | "manual"`、`note`、`status`、`startedAt/finishedAt/durationMs`、`sessionId/turnId` 或 `exitCode/output`、`result/error`），最多保留 30 条；结果通过运行记录 UI 可见，提示词任务可直接「打开会话」回到对应本地 CLI 会话；应用退出期间不补跑，重载时过期 `nextRunAt` 按当前时间重算。
+- **状态**：归档 = `archived: true` 且 `enabled: false`、`nextRunAt: null`，归档项折叠在「已归档」区且禁止立即运行/启用；取消归档恢复为停用状态，需手动启用；运行中的自动化拒绝删除与立即运行；启停/编辑 cron 或 `enabled` 变化会重算 `nextRunAt`。
+
+### 会话互联语义
+
+- **派发**：`dispatchTask({ fromSessionId, toSessionId, prompt, deliverResult? })` —— 校验两个会话 ID 为安全 UUID、不能自派发、`prompt` 非空（≤32000）、两会话均存在；默认 `deliverResult: true`。通过既有 `manager.send` 在目标会话排队/执行并生成 `LocalCliTask`（`queued/running/completed/failed/stopped`），状态在目标轮次 `message_start` / `message_end` 时更新并落盘广播。
+- **结果回传**：任务完成后拼接 `【会话任务结果回传】` 消息（任务 ID、来源会话、目标会话、状态、结果/错误）发回来源会话的新一轮；`completeTask` 等待回传轮 `message_end` 后才置 `delivered: true` 并写入 `deliveryTurnId`，发送或等待失败写入 `deliveryError`；`deliverResult: false` 时只记录任务结果不回传。`waitForTask` 在 `finishedAt` 且回传落定（或无需/失败）后返回。
+- **会话清单与引用**：互联页列出本地 CLI 会话，引用格式 `local-cli://session/<id>`（`formatLocalCliSessionReference`），支持复制；任务记录可按会话过滤（`listTasks(sessionId?)`），提供打开来源/目标会话跳回会话窗格。
+- **测试辅助**：`LocalCliAutomationService` 提供 `waitForTask` / `waitForScheduleRun` / `subscribeSchedules` / `subscribeTasks`，供单测、IPC 测试与真实桌面实测使用。
+
+### 开源检索证据与选型
+
+- npm registry 检索（cron 解析库）：`cron-parser@5.10.7`（github.com/harrisiirak/cron-parser，约 2.5k stars）、`croner@11.2.0`（github.com/Hexagon/croner，约 1.8k stars）、`node-cron@4.6.0`（github.com/node-cron/node-cron，约 3.4k stars）。
+- 结论：本里程碑只需要「5 段 cron 解析 + 下次触发时间」纯函数，不引入新依赖以保持桌面端主进程零新增包并完全离线可测；按 Mira 本地 `server-main.cjs` 的 `parseCron` / `nextAtOf` 行为自实现等价语义（日/周并集、步长、区间、月/周名称、`7→0`），避免引入整库调度器的额外状态与格式兼容面。若后续需要 6 段（秒）或时区/DST 复杂表达式，再评估替换为 `cron-parser`。
+
+### 验证
+
+单测（新增 5 文件共 30 例）：
+
+- `src/main/__tests__/cliCron.test.ts`（5）：基本解析、列表/区间/步长、月/周名称与 `7→0`、日周并集、非法与永不触发。
+- `src/main/__tests__/cliSchedules.test.ts`（8）：校验与 CRUD、fresh 运行与运行记录、shared/pinned、定时与 once/停用、fallback 实际尝试、命令失败/超时、默认 shell 执行器真实执行、启停/归档/编辑/删除与持久化重载（过期不补跑）。
+- `src/main/__tests__/cliInterconnect.test.ts`（5）：派发+默认回传、`deliverResult: false`、目标失败回传失败状态、非法入参拒绝、列表/过滤/持久化重载。
+- `src/main/__tests__/localCliAutomationService.test.ts`（2）：8 通道注册与入参校验、创建/更新/运行/归档/列表/派发/广播、shutdown 后重注册。
+- `src/renderer/pages/local-cli/__tests__/LocalCliAutomation.test.tsx`（5）：页签切换、命令自动化创建+立即运行+运行记录+归档、提示词自动化（工作区+fallback+pinned 会话引用）、会话互联派发/回传通知/打开来源会话、缺少 API 时的降级提示。
+
+2026-12-20 验证命令与真实结果：
+
+```sh
+pnpm -C apps/desktop exec vitest run --no-file-parallelism \
+  --testTimeout=60000 --hookTimeout=60000 \
+  src/main/__tests__/cliAdapters.test.ts \
+  src/main/__tests__/cliSessions.test.ts \
+  src/main/__tests__/localCliService.test.ts \
+  src/main/__tests__/cliWorktreeForkRewind.test.ts \
+  src/main/__tests__/cliCron.test.ts \
+  src/main/__tests__/cliSchedules.test.ts \
+  src/main/__tests__/cliInterconnect.test.ts \
+  src/main/__tests__/localCliAutomationService.test.ts \
+  src/renderer/lib/__tests__/localCliPanes.test.ts \
+  src/renderer/lib/__tests__/localCliView.test.ts \
+  src/renderer/pages/local-cli/__tests__/LocalCliPage.test.tsx \
+  src/renderer/pages/local-cli/__tests__/LocalCliAutomation.test.tsx
+# 12 files / 91 tests passed，exit 0
+pnpm -C apps/desktop typecheck   # exit 0
+pnpm -C apps/desktop exec biome check <本次 15 个新增/修改文件>  # Checked 15 files，No fixes applied，exit 0
+node scripts/check-ui-tokens.mjs --src apps/desktop/src/renderer  # OK，exit 0
+node scripts/check-no-localstorage.mjs --src apps/desktop/src/renderer  # OK，exit 0
+pnpm conformance                 # desktop 36 vectors + admin 37 tests，exit 0
+pnpm -C apps/desktop build       # electron-vite build，exit 0
+python ~/.atomcode/hooks/dev_gate_selfcheck.py  # 末尾 DEV_GATE_SELFCHECK_PASS，exit 0
+```
+
+真实 Electron 桌面实测（真实模型 `691/deepseek/deepseek-v4.1-flash-1214-free`，Playwright 启动构建产物，一次性 profile 离线壳；若 shell 导出 `ELECTRON_RUN_AS_NODE=1` 需先 `unset`）：
+
+```sh
+pnpm -C apps/desktop build
+node apps/desktop/scripts/verify-local-cli-automation-desktop.mjs \
+  --model=691/deepseek/deepseek-v4.1-flash-1214-free \
+  --evidence=.../tmp/local-cli-automation-desktop-evidence-run6
+```
+
+实测输出（exit 0）：
+
+```text
+STEP desktop shell ready
+STEP create two local CLI sessions
+PASS sessions source=2ce604e5-ae28-45fa-b4c6-cad7a4bd89b2 target=4e55c156-b60a-4ba0-bab9-05151b982a78
+STEP create command automation (cron every minute)
+PASS command schedule id=f6fd2689-590f-41e6-89e7-044edddaedd7 next=2026-12-20T11:16:00.000Z
+STEP create prompt automation and run now with live model
+PASS prompt schedule run id=a637750b-6654-406a-a1ae-130542a21d62 session=5f085b2d-8dae-4c64-97b0-7063c2513141
+STEP open prompt run session from run record
+PASS opened prompt run session
+STEP archive and unarchive prompt schedule
+PASS archive/unarchive
+STEP interconnect: dispatch task A -> B and wait delivery back to A
+PASS interconnect task=fbbcbefc-c868-4b3f-863b-b1183d256102 deliveryTurn=3ce8d58e-cab8-44fc-a5a9-d943cef4eba6
+STEP wait scheduled command run at next minute
+PASS scheduled command run id=5b7663f4-91d9-493a-bb99-70400c731eb1
+STEP manual run command automation again
+PASS manual command run id=aa14922a-616f-4dae-b975-fb32786e275e
+STEP verify persisted automation files
+PASS persisted files
+LOCAL_CLI_AUTOMATION_DESKTOP_PASS
+EVIDENCE .../tmp/local-cli-automation-desktop-evidence-run6/result.json
+```
+
+同次 `result.json`：`passed: true`、`page_errors: []`。提示词自动化立即运行耗时 91446 ms，结果 `AUTO_PROMPT_OK`，新会话 `5f085b2d-8dae-4c64-97b0-7063c2513141`（模型为指定实测模型）；命令自动化定时触发（`trigger: "schedule"`, `exitCode: 0`, `output: "AUTO_E2E_OK\r\n"`, `durationMs: 159`）与手动运行各至少一次；会话互联任务 `fbbcbefc-...` 目标会话返回 `INTERCONNECT_OK`，来源会话收到回传轮 `3ce8d58e-...`，其 `message_start` 内容含 `【会话任务结果回传】`、来源/目标会话 ID、`状态：已完成` 与结果；`<userData>/cli-sessions/automation/schedules.json` 落盘 2 个自动化、`tasks.json` 落盘 1 条已回传任务。证据目录含 `desktop-automation-prompt-run.png`、`desktop-interconnect.png`、`desktop-automation-scheduled.png` 与 `result.json`。

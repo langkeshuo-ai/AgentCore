@@ -23,10 +23,24 @@ import {
   type LocalCliCapabilityReport,
   type LocalCliSessionView,
 } from "@shared/local-cli-contract";
-import { LayoutGrid, Plus, Terminal } from "lucide-react";
+import { CalendarClock, LayoutGrid, Link2, Plus, Terminal } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { LocalCliAutomationPanel } from "./LocalCliAutomationPanel";
+import { LocalCliInterconnectPanel } from "./LocalCliInterconnectPanel";
 import { LocalCliPane } from "./LocalCliPane";
+
+type LocalCliTab = "sessions" | "automation" | "interconnect";
+
+const LOCAL_CLI_TABS: readonly {
+  id: LocalCliTab;
+  label: string;
+  icon: typeof Terminal;
+}[] = [
+  { id: "sessions", label: "会话窗格", icon: Terminal },
+  { id: "automation", label: "自动化", icon: CalendarClock },
+  { id: "interconnect", label: "会话互联", icon: Link2 },
+];
 
 function errorMessage(err: unknown): string {
   if (err instanceof Error && err.message) return err.message;
@@ -38,7 +52,10 @@ export function LocalCliPage() {
   const navigate = useNavigate();
   const api = typeof window !== "undefined" ? window.localCliApi : undefined;
   const fsApi = typeof window !== "undefined" ? window.fsApi : undefined;
+  const automationApi =
+    typeof window !== "undefined" ? window.localCliAutomationApi : undefined;
 
+  const [tab, setTab] = useState<LocalCliTab>("sessions");
   const [sessions, setSessions] = useState<LocalCliSessionView[]>([]);
   const [capabilityReport, setCapabilityReport] =
     useState<LocalCliCapabilityReport | null>(null);
@@ -214,34 +231,65 @@ export function LocalCliPage() {
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
-      <header className="flex items-center gap-3 border-b border-border px-4 py-3">
+      <header className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3">
         <div className="min-w-0">
           <h1 className="text-lg font-semibold">本地 CLI 会话</h1>
           <p className="text-xs text-muted-foreground">
             直接驱动本机 Claude Code / Codex；多窗格并行、运行中消息进入队列。
           </p>
         </div>
-        <div className="ml-auto flex shrink-0 items-center gap-2">
-          <Button
-            variant="outline"
-            icon={<LayoutGrid size={14} />}
-            onClick={handleAddPane}
-            disabled={layout.panes.length >= LOCAL_CLI_MAX_PANES}
-            title={
-              layout.panes.length >= LOCAL_CLI_MAX_PANES
-                ? `最多 ${LOCAL_CLI_MAX_PANES} 个窗格`
-                : "添加并行窗格"
-            }
-          >
-            添加窗格
-          </Button>
-          <Button
-            icon={<Plus size={14} />}
-            onClick={() => setShowCreate((value) => !value)}
-          >
-            新建会话
-          </Button>
+        <div
+          role="tablist"
+          aria-label="本地 CLI 视图"
+          className="flex items-center gap-1 rounded-lg border border-border bg-muted/40 p-0.5"
+        >
+          {LOCAL_CLI_TABS.map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`local-cli-tab-${item.id}`}
+                onClick={() => setTab(item.id)}
+                className={cn(
+                  "flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors",
+                  active
+                    ? "bg-background text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <Icon size={13} />
+                {item.label}
+              </button>
+            );
+          })}
         </div>
+        {tab === "sessions" ? (
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <Button
+              variant="outline"
+              icon={<LayoutGrid size={14} />}
+              onClick={handleAddPane}
+              disabled={layout.panes.length >= LOCAL_CLI_MAX_PANES}
+              title={
+                layout.panes.length >= LOCAL_CLI_MAX_PANES
+                  ? `最多 ${LOCAL_CLI_MAX_PANES} 个窗格`
+                  : "添加并行窗格"
+              }
+            >
+              添加窗格
+            </Button>
+            <Button
+              icon={<Plus size={14} />}
+              onClick={() => setShowCreate((value) => !value)}
+            >
+              新建会话
+            </Button>
+          </div>
+        ) : null}
       </header>
 
       {error ? (
@@ -253,181 +301,209 @@ export function LocalCliPage() {
         </div>
       ) : null}
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <aside className="flex w-72 shrink-0 flex-col overflow-y-auto border-r border-border">
-          {showCreate ? (
-            <form
-              onSubmit={handleCreate}
-              className="space-y-2 border-b border-border p-3"
-            >
-              <div className="block space-y-1">
-                <span className="text-xs text-muted-foreground">CLI 类型</span>
-                <Select
-                  aria-label="CLI 类型"
-                  value={agent}
-                  onChange={(event) =>
-                    setAgent(event.target.value as LocalCliAgent)
-                  }
-                >
-                  {LOCAL_CLI_AGENTS.map((value) => (
-                    <option key={value} value={value}>
-                      {LOCAL_CLI_AGENT_LABELS[value]}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-              <div className="block space-y-1">
-                <span className="text-xs text-muted-foreground">工作区</span>
-                <Select
-                  aria-label="工作区"
-                  value={cwd}
-                  onChange={(event) => setCwd(event.target.value)}
-                >
-                  {roots.length === 0 ? (
-                    <option value="">（暂无已授权工作区）</option>
-                  ) : null}
-                  {roots.map((root) => (
-                    <option key={root.id} value={root.absPath ?? ""}>
-                      {root.name} — {root.absPath}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-              {fsApi?.addRoot ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void handlePickFolder()}
-                >
-                  选择文件夹…
-                </Button>
-              ) : null}
-              <div className="block space-y-1">
-                <span className="text-xs text-muted-foreground">
-                  模型（可选）
-                </span>
-                <Input
-                  aria-label="模型（可选）"
-                  value={model}
-                  onChange={(event) => setModel(event.target.value)}
-                  placeholder="留空使用原生配置"
-                />
-              </div>
-              <label className="flex items-center gap-2 text-xs">
-                <input
-                  type="checkbox"
-                  aria-label="在独立 worktree 中运行"
-                  checked={worktreeEnabled}
-                  onChange={(event) => setWorktreeEnabled(event.target.checked)}
-                />
-                <span>在独立 worktree 中运行（git 工作区）</span>
-              </label>
-              {worktreeEnabled ? (
+      {tab === "automation" ? (
+        <LocalCliAutomationPanel
+          api={automationApi}
+          roots={roots}
+          sessions={sessions}
+          onOpenSession={(id) => {
+            setTab("sessions");
+            openSession(id);
+          }}
+        />
+      ) : tab === "interconnect" ? (
+        <LocalCliInterconnectPanel
+          api={automationApi}
+          sessions={sessions}
+          onOpenSession={(id) => {
+            setTab("sessions");
+            openSession(id);
+          }}
+          onSessionsChanged={() => void refreshSessions()}
+        />
+      ) : (
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <aside className="flex w-72 shrink-0 flex-col overflow-y-auto border-r border-border">
+            {showCreate ? (
+              <form
+                onSubmit={handleCreate}
+                className="space-y-2 border-b border-border p-3"
+              >
                 <div className="block space-y-1">
                   <span className="text-xs text-muted-foreground">
-                    worktree 分支（可选）
+                    CLI 类型
+                  </span>
+                  <Select
+                    aria-label="CLI 类型"
+                    value={agent}
+                    onChange={(event) =>
+                      setAgent(event.target.value as LocalCliAgent)
+                    }
+                  >
+                    {LOCAL_CLI_AGENTS.map((value) => (
+                      <option key={value} value={value}>
+                        {LOCAL_CLI_AGENT_LABELS[value]}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+                <div className="block space-y-1">
+                  <span className="text-xs text-muted-foreground">工作区</span>
+                  <Select
+                    aria-label="工作区"
+                    value={cwd}
+                    onChange={(event) => setCwd(event.target.value)}
+                  >
+                    {roots.length === 0 ? (
+                      <option value="">（暂无已授权工作区）</option>
+                    ) : null}
+                    {roots.map((root) => (
+                      <option key={root.id} value={root.absPath ?? ""}>
+                        {root.name} — {root.absPath}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+                {fsApi?.addRoot ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handlePickFolder()}
+                  >
+                    选择文件夹…
+                  </Button>
+                ) : null}
+                <div className="block space-y-1">
+                  <span className="text-xs text-muted-foreground">
+                    模型（可选）
                   </span>
                   <Input
-                    aria-label="worktree 分支（可选）"
-                    value={worktreeBranch}
-                    onChange={(event) => setWorktreeBranch(event.target.value)}
-                    placeholder="留空自动生成 local-cli/…"
+                    aria-label="模型（可选）"
+                    value={model}
+                    onChange={(event) => setModel(event.target.value)}
+                    placeholder="留空使用原生配置"
                   />
                 </div>
-              ) : null}
-              <Button type="submit" disabled={creating || !cwd}>
-                {creating ? "创建中…" : "创建会话"}
-              </Button>
-            </form>
-          ) : null}
+                <label className="flex items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    aria-label="在独立 worktree 中运行"
+                    checked={worktreeEnabled}
+                    onChange={(event) =>
+                      setWorktreeEnabled(event.target.checked)
+                    }
+                  />
+                  <span>在独立 worktree 中运行（git 工作区）</span>
+                </label>
+                {worktreeEnabled ? (
+                  <div className="block space-y-1">
+                    <span className="text-xs text-muted-foreground">
+                      worktree 分支（可选）
+                    </span>
+                    <Input
+                      aria-label="worktree 分支（可选）"
+                      value={worktreeBranch}
+                      onChange={(event) =>
+                        setWorktreeBranch(event.target.value)
+                      }
+                      placeholder="留空自动生成 local-cli/…"
+                    />
+                  </div>
+                ) : null}
+                <Button type="submit" disabled={creating || !cwd}>
+                  {creating ? "创建中…" : "创建会话"}
+                </Button>
+              </form>
+            ) : null}
 
-          <div className="space-y-1 p-2">
-            {sessions.length === 0 ? (
-              <p className="px-2 py-4 text-xs text-muted-foreground">
-                还没有本地 CLI 会话，点击「新建会话」开始。
-              </p>
-            ) : (
-              sessions.map(({ session, running, queuedCount }) => {
-                const active = session.id === sessionId;
-                const inPane = layout.panes.some(
-                  (pane) => pane.sessionId === session.id,
-                );
-                return (
-                  <button
-                    key={session.id}
-                    type="button"
-                    onClick={() => openSession(session.id)}
-                    aria-current={active ? "page" : undefined}
-                    className={cn(
-                      "w-full rounded-lg border px-2.5 py-2 text-left transition-colors",
-                      active
-                        ? "border-primary/40 bg-accent"
-                        : inPane
-                          ? "border-border bg-card/60 hover:bg-accent/60"
-                          : "border-transparent hover:bg-accent/60",
-                    )}
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <span className="min-w-0 flex-1 truncate text-sm font-medium">
-                        {session.title || "新会话"}
-                      </span>
-                      {queuedCount > 0 ? (
-                        <Badge tone="primary">排队 {queuedCount}</Badge>
-                      ) : null}
-                      <Badge tone={running ? "primary" : "muted"}>
-                        {running
-                          ? "运行中"
-                          : LOCAL_CLI_AGENT_LABELS[session.agent]}
-                      </Badge>
-                    </div>
-                    <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <span className="min-w-0 flex-1 truncate">
-                        {localCliWorkspaceName(session.cwd)}
-                      </span>
-                      <span>{session.turnCount} 轮</span>
-                      {session.lastStatus ? (
-                        <span>
-                          {session.lastStatus === "completed"
-                            ? "已完成"
-                            : session.lastStatus === "stopped"
-                              ? "已停止"
-                              : "失败"}
+            <div className="space-y-1 p-2">
+              {sessions.length === 0 ? (
+                <p className="px-2 py-4 text-xs text-muted-foreground">
+                  还没有本地 CLI 会话，点击「新建会话」开始。
+                </p>
+              ) : (
+                sessions.map(({ session, running, queuedCount }) => {
+                  const active = session.id === sessionId;
+                  const inPane = layout.panes.some(
+                    (pane) => pane.sessionId === session.id,
+                  );
+                  return (
+                    <button
+                      key={session.id}
+                      type="button"
+                      onClick={() => openSession(session.id)}
+                      aria-current={active ? "page" : undefined}
+                      className={cn(
+                        "w-full rounded-lg border px-2.5 py-2 text-left transition-colors",
+                        active
+                          ? "border-primary/40 bg-accent"
+                          : inPane
+                            ? "border-border bg-card/60 hover:bg-accent/60"
+                            : "border-transparent hover:bg-accent/60",
+                      )}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                          {session.title || "新会话"}
                         </span>
-                      ) : null}
-                    </div>
-                  </button>
-                );
-              })
-            )}
-          </div>
-        </aside>
+                        {queuedCount > 0 ? (
+                          <Badge tone="primary">排队 {queuedCount}</Badge>
+                        ) : null}
+                        <Badge tone={running ? "primary" : "muted"}>
+                          {running
+                            ? "运行中"
+                            : LOCAL_CLI_AGENT_LABELS[session.agent]}
+                        </Badge>
+                      </div>
+                      <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+                        <span className="min-w-0 flex-1 truncate">
+                          {localCliWorkspaceName(session.cwd)}
+                        </span>
+                        <span>{session.turnCount} 轮</span>
+                        {session.lastStatus ? (
+                          <span>
+                            {session.lastStatus === "completed"
+                              ? "已完成"
+                              : session.lastStatus === "stopped"
+                                ? "已停止"
+                                : "失败"}
+                          </span>
+                        ) : null}
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </aside>
 
-        <div
-          data-testid="local-cli-pane-grid"
-          data-pane-count={layout.panes.length}
-          className={cn(
-            "grid min-h-0 min-w-0 flex-1 overflow-hidden",
-            columns === 1 ? "grid-cols-1" : "grid-cols-2",
-            rows === 1 ? "grid-rows-1" : "grid-rows-2",
-          )}
-        >
-          {layout.panes.map((pane) => (
-            <LocalCliPane
-              key={pane.id}
-              api={api}
-              paneId={pane.id}
-              sessionId={pane.sessionId}
-              focused={pane.id === layout.focusedPaneId}
-              sessions={sessions}
-              capabilityReport={capabilityReport}
-              onFocus={() => focusPaneById(pane.id)}
-              onClose={() => closePaneById(pane.id)}
-              onSelectSession={(id) => selectSessionInPane(pane.id, id)}
-              onSessionsChanged={refreshSessions}
-            />
-          ))}
+          <div
+            data-testid="local-cli-pane-grid"
+            data-pane-count={layout.panes.length}
+            className={cn(
+              "grid min-h-0 min-w-0 flex-1 overflow-hidden",
+              columns === 1 ? "grid-cols-1" : "grid-cols-2",
+              rows === 1 ? "grid-rows-1" : "grid-rows-2",
+            )}
+          >
+            {layout.panes.map((pane) => (
+              <LocalCliPane
+                key={pane.id}
+                api={api}
+                paneId={pane.id}
+                sessionId={pane.sessionId}
+                focused={pane.id === layout.focusedPaneId}
+                sessions={sessions}
+                capabilityReport={capabilityReport}
+                onFocus={() => focusPaneById(pane.id)}
+                onClose={() => closePaneById(pane.id)}
+                onSelectSession={(id) => selectSessionInPane(pane.id, id)}
+                onSessionsChanged={refreshSessions}
+              />
+            ))}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

@@ -20,6 +20,10 @@ import { LOCAL_CLI_CHANNELS } from "@shared/local-cli-contract";
 import { BrowserWindow, app, ipcMain } from "electron";
 import { CliSessionManager } from "./cli-sessions/manager";
 import { ensureReady, getAllRoots } from "./fs/roots";
+import {
+  registerLocalCliAutomationIpc,
+  shutdownLocalCliAutomation,
+} from "./local-cli-automation-service";
 
 function normalizedPath(value: string): string {
   const resolved = resolve(value);
@@ -158,6 +162,10 @@ export function registerLocalCliIpc(): void {
   unsubscribeSink = manager.sink.subscribe(broadcast);
   unsubscribeQueue = manager.subscribeQueue(broadcastQueue);
   const current = manager;
+  registerLocalCliAutomationIpc(current, {
+    rootDir: join(rootDir, "automation"),
+    validateWorkspace: validateAuthorizedWorkspace,
+  });
 
   ipcMain.handle(LOCAL_CLI_CHANNELS.listSessions, () => current.list());
 
@@ -298,6 +306,7 @@ export function registerLocalCliIpc(): void {
 
 /** 退出前中止运行中的本地 CLI 轮次并移除广播订阅。 */
 export function shutdownLocalCliSessions(): void {
+  shutdownLocalCliAutomation();
   manager?.shutdown();
   unsubscribeSink?.();
   unsubscribeSink = null;
