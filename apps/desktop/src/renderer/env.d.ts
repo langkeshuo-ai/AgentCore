@@ -6,6 +6,7 @@ import type { FloatWindowApi } from "@shared/float-window-contract";
 import type { HostApi } from "@shared/host-contract";
 import type { FsApi } from "@shared/ipc-contract";
 import type { LocalCliApi } from "@shared/local-cli-contract";
+import type { LocalWorkApi } from "@shared/local-work-contract";
 import type { LocalStoreApi } from "@shared/local-store-contract";
 import type { LogApi } from "@shared/log-contract";
 import type { McpApi } from "@shared/mcp-contract";
@@ -45,6 +46,8 @@ declare global {
     terminalApi?: TerminalApi;
     /** 本机 Claude Code / Codex CLI 会话；仅桌面外壳。 */
     localCliApi?: LocalCliApi;
+    /** 本地 CLI 工作层：事项、助手角色与调度；仅桌面外壳。 */
+    localWorkApi?: LocalWorkApi;
     /** 后台进程（终端 tab）；纯浏览器 / 单测环境可能缺失。 */
     processApi?: ProcessApi;
     /** 用户交互 shell（终端 tab · M3）；纯浏览器 / 单测环境可能缺失。 */

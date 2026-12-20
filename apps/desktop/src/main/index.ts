@@ -41,6 +41,10 @@ import {
   shutdownLocalCliSessions,
 } from "./local-cli-service";
 import {
+  registerLocalWorkIpc,
+  shutdownLocalWork,
+} from "./local-work-service";
+import {
   registerLocalStoreIpc,
   sweepOrphanLocalStoreFiles,
 } from "./local-store";
@@ -372,6 +376,7 @@ app.whenReady().then(async () => {
   installAuthCookieFlushOnQuit();
   registerLocalStoreIpc();
   registerLocalCliIpc();
+  registerLocalWorkIpc();
   registerTerminalIpc();
   registerProcessIpc();
   registerPtyIpc();
@@ -422,6 +427,7 @@ app.whenReady().then(async () => {
 
 app.on("before-quit", () => {
   destroyAllFloatWindows();
+  shutdownLocalWork();
   shutdownLocalCliSessions();
   void shutdownAllMcpSessions();
 });

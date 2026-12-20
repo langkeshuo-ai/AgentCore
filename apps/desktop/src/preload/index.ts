@@ -35,6 +35,11 @@ import {
   type LocalStoreConversationPayload,
   type LocalStorePutShellMeta,
 } from "@shared/local-store-contract";
+import {
+  LOCAL_WORK_CHANNELS,
+  type LocalWorkApi,
+  type LocalWorkChange,
+} from "@shared/local-work-contract";
 import { LOG_CHANNELS, type LogApi } from "@shared/log-contract";
 import { MCP_CHANNELS, type McpApi } from "@shared/mcp-contract";
 import {
@@ -424,6 +429,41 @@ const localCliApi: LocalCliApi = {
   },
 };
 
+const localWorkApi: LocalWorkApi = {
+  listItems: () => ipcRenderer.invoke(LOCAL_WORK_CHANNELS.listItems),
+  createItem: (input) =>
+    ipcRenderer.invoke(LOCAL_WORK_CHANNELS.createItem, input),
+  getItem: (itemId) =>
+    ipcRenderer.invoke(LOCAL_WORK_CHANNELS.getItem, { itemId }),
+  updateItem: (itemId, patch) =>
+    ipcRenderer.invoke(LOCAL_WORK_CHANNELS.updateItem, { itemId, patch }),
+  archiveItem: (itemId, reason, note) =>
+    ipcRenderer.invoke(LOCAL_WORK_CHANNELS.archiveItem, {
+      itemId,
+      reason,
+      ...(note === undefined ? {} : { note }),
+    }),
+  reopenItem: (itemId) =>
+    ipcRenderer.invoke(LOCAL_WORK_CHANNELS.reopenItem, { itemId }),
+  listAssistants: () => ipcRenderer.invoke(LOCAL_WORK_CHANNELS.listAssistants),
+  saveAssistant: (input) =>
+    ipcRenderer.invoke(LOCAL_WORK_CHANNELS.saveAssistant, input),
+  removeAssistant: (assistantId) =>
+    ipcRenderer.invoke(LOCAL_WORK_CHANNELS.removeAssistant, { assistantId }),
+  listTasks: (itemId) =>
+    ipcRenderer.invoke(
+      LOCAL_WORK_CHANNELS.listTasks,
+      itemId === undefined ? {} : { itemId },
+    ),
+  dispatch: (input) => ipcRenderer.invoke(LOCAL_WORK_CHANNELS.dispatch, input),
+  onChanged: (cb) => {
+    const listener = (_e: unknown, payload: LocalWorkChange) => cb(payload);
+    ipcRenderer.on(LOCAL_WORK_CHANNELS.changed, listener);
+    return () =>
+      ipcRenderer.removeListener(LOCAL_WORK_CHANNELS.changed, listener);
+  },
+};
+
 const processApi: ProcessApi = {
   list: (req) => ipcRenderer.invoke(PROCESS_CHANNELS.list, req),
   stop: (req) => ipcRenderer.invoke(PROCESS_CHANNELS.stop, req),
@@ -561,6 +601,7 @@ try {
   contextBridge.exposeInMainWorld("logApi", logApi);
   contextBridge.exposeInMainWorld("terminalApi", terminalApi);
   contextBridge.exposeInMainWorld("localCliApi", localCliApi);
+  contextBridge.exposeInMainWorld("localWorkApi", localWorkApi);
   contextBridge.exposeInMainWorld("processApi", processApi);
   contextBridge.exposeInMainWorld("ptyApi", ptyApi);
   contextBridge.exposeInMainWorld("notificationApi", notificationApi);

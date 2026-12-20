@@ -13,6 +13,8 @@ import { OnboardingPreviewPage } from "@/pages/OnboardingPreviewPage";
 import { PreviewPage } from "@/pages/PreviewPage";
 import { TurnDetailPage } from "@/pages/TurnDetailPage";
 import { LegalSettingsPage } from "@/pages/legal/LegalSettingsPage";
+import { LocalCliAssistantsPage } from "@/pages/local-cli/LocalCliAssistantsPage";
+import { LocalCliItemsPage } from "@/pages/local-cli/LocalCliItemsPage";
 import { LocalCliPage } from "@/pages/local-cli/LocalCliPage";
 import { AboutSettings } from "@/pages/more/AboutSettings";
 import { AccountSettings } from "@/pages/more/AccountSettings";
@@ -76,6 +78,8 @@ export const router = createHashRouter([
       },
       { path: "files", element: <FilesPage /> },
       { path: "local-cli", element: <LocalCliPage /> },
+      { path: "local-cli/items", element: <LocalCliItemsPage /> },
+      { path: "local-cli/assistants", element: <LocalCliAssistantsPage /> },
       { path: "local-cli/:sessionId", element: <LocalCliPage /> },
       {
         path: "whiteboard",

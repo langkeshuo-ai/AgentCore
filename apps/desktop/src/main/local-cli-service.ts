@@ -104,6 +104,11 @@ let unsubscribeSink: (() => void) | null = null;
 let unsubscribeQueue: (() => void) | null = null;
 let registered = false;
 
+/** 供工作层（事项 / 助手 / 调度）复用同一会话内核；未注册时返回 null。 */
+export function getLocalCliSessionManager(): CliSessionManager | null {
+  return manager;
+}
+
 function broadcastToWindows(channel: string, payload: unknown): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (win.isDestroyed()) continue;

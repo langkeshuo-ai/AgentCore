@@ -15,11 +15,13 @@ import { SIDEBAR_COLLAPSED_WIDTH, useSidebarStore } from "@/stores/sidebar";
 import { useUIStore } from "@/stores/ui";
 import {
   Files,
+  ListTodo,
   Mail,
   MessageSquare,
   PanelLeft,
   PanelLeftClose,
   Terminal,
+  Users,
   Wrench,
   X,
 } from "lucide-react";
@@ -37,6 +39,8 @@ const NAV_ITEMS = [
   { icon: MessageSquare, label: "新对话", route: "/" },
   { icon: Files, label: "文件", route: "/files" },
   { icon: Terminal, label: "本地 CLI", route: "/local-cli" },
+  { icon: ListTodo, label: "事项", route: "/local-cli/items" },
+  { icon: Users, label: "助手", route: "/local-cli/assistants" },
   { icon: Mail, label: "消息", route: "/messages" },
   { icon: Wrench, label: "工具箱", route: "/toolbox" },
 ] as const;
@@ -82,7 +86,8 @@ export function Sidebar({
   const navItems = NAV_ITEMS.filter(
     (item) =>
       (!overlay || item.route !== "/toolbox") &&
-      (item.route !== "/local-cli" || hasLocalCliSessions?.() === true),
+      (!item.route.startsWith("/local-cli") ||
+        hasLocalCliSessions?.() === true),
   );
 
   // 顶栏区段跟路由；对话行选中态也跟路由（`conversationLocationId`），避免非对话页
