@@ -21,17 +21,24 @@ const capabilities = {
   steer: false,
   interact: false,
   resume: true,
-  fork: false,
+  fork: true,
   rewind: false,
   importHistory: false,
   contextBreakdown: false,
 } as const;
 
+export interface CliArgOptions {
+  /** 原生 fork：Claude 传 `--fork-session`（配合 `--resume`），Codex 用 `exec fork`。 */
+  fork?: boolean;
+  /** 可选推理强度。 */
+  effort?: string;
+}
+
 type Frame = Record<string, unknown>;
 type Decode = (frame: Frame) => CliEvent[];
 export interface CliAdapter {
   capabilities: Readonly<Record<keyof typeof capabilities, boolean>>;
-  args(sessionId?: string, model?: string): string[];
+  args(sessionId?: string, model?: string, options?: CliArgOptions): string[];
   decoder(): Decode;
 }
 
@@ -76,14 +83,16 @@ function toolEnd(id: unknown, name: string, ok: boolean): CliEvent {
 
 const claude: CliAdapter = {
   capabilities,
-  args: (id, model) => [
+  args: (id, model, options) => [
     "-p",
     "--verbose",
     "--output-format",
     "stream-json",
     "--include-partial-messages",
     ...(model ? ["--model", model] : []),
+    ...(options?.effort ? ["--effort", options.effort] : []),
     ...(id ? ["--resume", id] : []),
+    ...(id && options?.fork ? ["--fork-session"] : []),
   ],
   decoder() {
     let streamed = false;
@@ -133,16 +142,34 @@ const claude: CliAdapter = {
 
 const codex: CliAdapter = {
   capabilities,
-  args: (id, model) => [
-    "exec",
-    "--json",
-    "--sandbox",
-    "read-only",
-    ...(id ? ["resume"] : []),
-    ...(model ? ["-m", model] : []),
-    ...(id ? [id] : []),
-    "-",
-  ],
+  args: (id, model, options) => {
+    const effortArgs = options?.effort
+      ? ["-c", `model_reasoning_effort=${options.effort}`]
+      : [];
+    if (id && options?.fork) {
+      // `codex exec fork` 不接受 `--sandbox`；在其子命令参数里显式指定模型与强度。
+      return [
+        "exec",
+        "fork",
+        "--json",
+        ...(model ? ["-m", model] : []),
+        ...effortArgs,
+        id,
+        "-",
+      ];
+    }
+    return [
+      "exec",
+      "--json",
+      "--sandbox",
+      "read-only",
+      ...(id ? ["resume"] : []),
+      ...(model ? ["-m", model] : []),
+      ...effortArgs,
+      ...(id ? [id] : []),
+      "-",
+    ];
+  },
   decoder: () => (frame) => {
     switch (frame.type) {
       case "thread.started":

@@ -13,7 +13,9 @@ import type {
 } from "@shared/local-cli-contract";
 import type { LocalCliApi } from "@shared/local-cli-contract";
 import {
+  LOCAL_CLI_FORK_RECONSTRUCTED_NOTE,
   LOCAL_CLI_INTERACT_FALLBACK,
+  LOCAL_CLI_REWIND_NOTE,
   LOCAL_CLI_STEER_FALLBACK,
 } from "@shared/local-cli-contract";
 // @vitest-environment jsdom
@@ -44,6 +46,16 @@ const REPORT: LocalCliCapabilityReport = {
   agents: { claude: CAPS, codex: CAPS },
   interaction: { interact: false, fallback: LOCAL_CLI_INTERACT_FALLBACK },
   steering: { supported: false, fallback: LOCAL_CLI_STEER_FALLBACK },
+  forking: {
+    supported: true,
+    nativeByAgent: { claude: true, codex: true },
+    fallback: LOCAL_CLI_FORK_RECONSTRUCTED_NOTE,
+  },
+  rewinding: {
+    conversation: true,
+    code: true,
+    note: LOCAL_CLI_REWIND_NOTE,
+  },
 };
 
 const ROOTS: FsRoot[] = [
@@ -101,6 +113,11 @@ function makeApi(overrides: Partial<LocalCliApi> = {}): LocalCliApi {
     }),
     stopTurn: vi.fn().mockResolvedValue(true),
     cancelQueued: vi.fn().mockResolvedValue(null),
+    forkSession: vi.fn(),
+    rerunTurn: vi.fn(),
+    rewindSession: vi.fn(),
+    deleteSession: vi.fn(),
+    deleteWorktree: vi.fn(),
     capabilities: vi.fn().mockResolvedValue(REPORT),
     onEvent: vi.fn(() => () => {}),
     onQueue: vi.fn(() => () => {}),
@@ -600,6 +617,221 @@ describe("LocalCliPage", () => {
     await waitFor(() => expect(entries[2].dataset.status).toBe("cancelled"));
     expect((screen.getByLabelText("消息") as HTMLTextAreaElement).value).toBe(
       "被召回",
+    );
+  }, 20000);
+
+  it("新建会话可勾选在独立 worktree 中运行并提交分支选项", async () => {
+    const meta = sessionMeta({ id: "s3", title: "", turnCount: 0, lastStatus: null });
+    const api = makeApi({
+      listSessions: vi.fn().mockResolvedValue([]),
+      createSession: vi.fn().mockResolvedValue(view(meta)),
+      getSession: vi.fn().mockResolvedValue({
+        session: meta,
+        running: false,
+        capabilities: CAPS,
+        events: [],
+        queue: [],
+      } satisfies LocalCliSessionDetail),
+    });
+    vi.stubGlobal("localCliApi", api);
+    vi.stubGlobal("fsApi", { listRoots: vi.fn().mockResolvedValue(ROOTS) });
+
+    renderPage("/local-cli");
+    await screen.findByText("还没有本地 CLI 会话，点击「新建会话」开始。");
+    fireEvent.click(screen.getByRole("button", { name: "新建会话" }));
+    await waitFor(() => {
+      expect((screen.getByLabelText("工作区") as HTMLSelectElement).value).toBe(
+        ROOTS[0].absPath,
+      );
+    });
+    fireEvent.click(screen.getByLabelText("在独立 worktree 中运行"));
+    fireEvent.change(screen.getByLabelText("worktree 分支（可选）"), {
+      target: { value: "wt-branch" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "创建会话" }));
+    await waitFor(() => {
+      expect(api.createSession).toHaveBeenCalledWith({
+        agent: "claude",
+        cwd: "C:\\work\\demo",
+        worktree: { enabled: true, branch: "wt-branch" },
+      });
+    });
+  }, 20000);
+
+  it("轮次提供分叉/重跑/回退，worktree 可查看并删除，删除会话可选同时删 worktree", async () => {
+    const wtMeta = sessionMeta({
+      id: "s1",
+      title: "带 worktree",
+      nativeSessionId: "22222222-2222-4222-8222-222222222222",
+      worktree: {
+        path: "C:\\wt\\s1",
+        branch: "local-cli/s1",
+        baseCwd: "C:\\work\\demo",
+        createdAt: "2026-12-20T00:00:00.000Z",
+      },
+      snapshots: [
+        { turnId: "t1", commit: "aaaa", createdAt: "2026-12-20T00:00:01.000Z" },
+        { turnId: "t2", commit: "bbbb", createdAt: "2026-12-20T00:00:02.000Z" },
+      ],
+    });
+    const events: LocalCliEventRecord[] = [
+      event(1, "s1", "t1", "message_start", {
+        message_id: "t1",
+        conversation_id: "s1",
+        content: "第一问",
+      }),
+      event(2, "s1", "t1", "content_delta", { delta: "第一答" }),
+      event(3, "s1", "t1", "message_end", {
+        finish_reason: "end_turn",
+        outcome: "ok",
+      }),
+      event(4, "s1", "t2", "message_start", {
+        message_id: "t2",
+        conversation_id: "s1",
+        content: "第二问",
+      }),
+      event(5, "s1", "t2", "content_delta", { delta: "第二答" }),
+      event(6, "s1", "t2", "message_end", {
+        finish_reason: "end_turn",
+        outcome: "ok",
+      }),
+    ];
+    const forkMeta = sessionMeta({
+      id: "s2",
+      title: "带 worktree",
+      parentSessionId: "s1",
+      forkedFromTurnId: "t1",
+      forkMode: "reconstructed",
+    });
+    const rerunMeta = sessionMeta({
+      id: "s3",
+      title: "带 worktree",
+      rerunOfTurnId: "t1",
+    });
+    const detailFor = (meta: LocalCliSessionMeta): LocalCliSessionDetail => ({
+      session: meta,
+      running: false,
+      capabilities: CAPS,
+      events: meta.id === "s1" ? events : [],
+      queue: [],
+    });
+    const detailMap: Record<string, LocalCliSessionDetail> = {
+      s1: detailFor(wtMeta),
+      s2: detailFor(forkMeta),
+      s3: detailFor(rerunMeta),
+    };
+    const forkSession = vi.fn().mockResolvedValue({
+      session: view(forkMeta),
+      mode: "reconstructed",
+      note: "降级",
+    });
+    const rerunTurn = vi.fn().mockResolvedValue({
+      session: view(rerunMeta),
+      turnId: "t9",
+      queueId: "q9",
+      queued: false,
+      sourceTurnId: "t1",
+      note: "已重跑",
+    });
+    const rewindSession = vi.fn().mockResolvedValue({
+      session: view(wtMeta),
+      scope: "conversation",
+      conversationRewound: true,
+      codeRewound: false,
+      removedTurns: 1,
+      note: "已截断原会话本地记录",
+    });
+    const deleteWorktree = vi.fn().mockResolvedValue({
+      sessionId: "s1",
+      removedPath: "C:\\wt\\s1",
+      branch: "local-cli/s1",
+      cwd: "C:\\work\\demo",
+      note: "已删除 worktree",
+    });
+    const deleteSession = vi.fn().mockResolvedValue({
+      sessionId: "s1",
+      worktreeRemoved: true,
+      worktreePath: "C:\\wt\\s1",
+      note: "已删除",
+    });
+    const api = makeApi({
+      listSessions: vi.fn().mockResolvedValue([view(wtMeta)]),
+      getSession: vi.fn((id: string) => Promise.resolve(detailMap[id])),
+      forkSession,
+      rerunTurn,
+      rewindSession,
+      deleteWorktree,
+      deleteSession,
+    });
+    vi.stubGlobal("localCliApi", api);
+    vi.stubGlobal("fsApi", { listRoots: vi.fn().mockResolvedValue(ROOTS) });
+
+    renderPage("/local-cli/s1");
+    expect(await screen.findByTestId("local-cli-worktree")).toBeTruthy();
+    expect(
+      screen.getByTestId("local-cli-worktree").textContent,
+    ).toContain("local-cli/s1");
+    expect(screen.getByTestId("local-cli-worktree-path").textContent).toContain(
+      "C:\\wt\\s1",
+    );
+
+    const turns = screen.getAllByTestId("local-cli-turn");
+    expect(turns).toHaveLength(2);
+    const firstTurn = within(turns[0]);
+    expect((firstTurn.getByTestId("local-cli-fork-turn") as HTMLButtonElement).disabled).toBe(false);
+    expect((firstTurn.getByTestId("local-cli-rerun-turn") as HTMLButtonElement).disabled).toBe(false);
+    expect((firstTurn.getByTestId("local-cli-rewind-turn") as HTMLButtonElement).disabled).toBe(false);
+
+    // 回退：支持仅对话 / 仅代码 / 两者。
+    fireEvent.click(firstTurn.getByTestId("local-cli-rewind-turn"));
+    expect((firstTurn.getByTestId("local-cli-rewind-conversation") as HTMLButtonElement).disabled).toBe(false);
+    expect((firstTurn.getByTestId("local-cli-rewind-code") as HTMLButtonElement).disabled).toBe(false);
+    expect((firstTurn.getByTestId("local-cli-rewind-both") as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(firstTurn.getByTestId("local-cli-rewind-conversation"));
+    await waitFor(() =>
+      expect(rewindSession).toHaveBeenCalledWith("s1", "t1", "conversation"),
+    );
+    expect(
+      (await screen.findByTestId("local-cli-notice")).textContent,
+    ).toContain("已截断原会话本地记录");
+
+    // 分叉切到新会话。
+    fireEvent.click(firstTurn.getByTestId("local-cli-fork-turn"));
+    await waitFor(() => expect(forkSession).toHaveBeenCalledWith("s1", "t1"));
+    await waitFor(() =>
+      expect(screen.getByTestId("local-cli-pane").dataset.sessionId).toBe("s2"),
+    );
+
+    // 回到 s1 重跑。
+    fireEvent.change(screen.getByLabelText("切换会话"), {
+      target: { value: "s1" },
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("local-cli-pane").dataset.sessionId).toBe("s1"),
+    );
+    await screen.findAllByTestId("local-cli-turn");
+    const firstTurnAgain = within(screen.getAllByTestId("local-cli-turn")[0]);
+    fireEvent.click(firstTurnAgain.getByTestId("local-cli-rerun-turn"));
+    await waitFor(() => expect(rerunTurn).toHaveBeenCalledWith("s1", "t1"));
+    await waitFor(() =>
+      expect(screen.getByTestId("local-cli-pane").dataset.sessionId).toBe("s3"),
+    );
+
+    // 回到 s1 删除 worktree 与删除会话。
+    fireEvent.change(screen.getByLabelText("切换会话"), {
+      target: { value: "s1" },
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("local-cli-pane").dataset.sessionId).toBe("s1"),
+    );
+    await screen.findByTestId("local-cli-worktree");
+    fireEvent.click(screen.getByRole("button", { name: "删除 worktree" }));
+    await waitFor(() => expect(deleteWorktree).toHaveBeenCalledWith("s1"));
+    fireEvent.click(screen.getByRole("button", { name: "删除会话" }));
+    fireEvent.click(screen.getByLabelText("同时删除 worktree"));
+    fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
+    await waitFor(() =>
+      expect(deleteSession).toHaveBeenCalledWith("s1", { deleteWorktree: true }),
     );
   }, 20000);
 

@@ -68,7 +68,7 @@ live codex exec --json --sandbox read-only resume -m 691/deepseek/deepseek-v4.1-
 
 ## 能力矩阵
 
-表中支持指本次单轮接口可用。首轮、停止与恢复用真实 CLI 加回环服务验证，首轮与续聊另经真实模型验证。其余能力按当前接口和 `claude --help`、`codex exec --help`、`codex exec resume --help`、`codex exec fork --help` 核对，未对未开放能力做端到端试验。
+表中支持指本次单轮接口可用。首轮、停止与恢复用真实 CLI 加回环服务验证，首轮与续聊另经真实模型验证；fork 于 2026-12-20 用真实 CLI 加回环模型服务实测两家原生 fork（均返回新的独立会话 ID），rewind 由宿主层实现并如实标注原生不支持。其余能力按当前接口和 `claude --help`、`codex exec --help`、`codex exec resume --help`、`codex exec fork --help` 核对。
 
 | 能力 | Claude Code | Codex | 使用边界或替代方法 |
 |---|---|---|---|
@@ -77,8 +77,8 @@ live codex exec --json --sandbox read-only resume -m 691/deepseek/deepseek-v4.1-
 | resume | 支持，`--resume UUID` | 支持，`exec … resume UUID -` | 拒绝 `--last`、非 UUID 和返回 ID 不一致的会话；续聊可同时传 `model` 保持一致 |
 | steer | 未开放（2026-12-20 实测见下） | 未开放（2026-12-20 实测见下） | 轮次运行中追加的消息进入该会话待发队列，上一轮结束后按顺序发出；界面显示 steer 降级提示 |
 | interact | 未开放 | 未开放 | 当前输入只写一次。需要审批时回原生客户端处理，不自动放行 |
-| fork | 未开放，CLI 有 `--fork-session` | 未开放，CLI 有 `exec fork` | 尚未验证指定回复处分叉。可在原生 CLI 操作，或开新会话并附摘要 |
-| rewind | 未开放 | 未开放 | 在末尾重新提问，代码恢复另行处理 |
+| fork | 原生 fork 支持（2026-12-20 实测：`--resume <id> --fork-session` 返回新会话 UUID）；任意历史轮次不支持 | 原生 fork 支持（2026-12-20 实测：`codex exec fork --json <id> -` 返回新 thread ID）；任意历史轮次不支持 | 最后一轮回复处分叉走原生 fork 并在下一轮生成独立原生会话；任意更早轮次由本地事件记录重建新会话并标注降级（下一轮把已有对话作为文本上下文注入） |
+| rewind | 原生不支持 | 原生不支持 | 宿主替代：对话回退截断原会话本地记录并解除原生绑定（下一轮以文本上下文重建）；代码回退仅作用于受管 worktree 的轮次快照，恢复前把当前未提交改动与未跟踪文件备份到 git ref；无受管 worktree 时拒绝 |
 | importHistory | 未开放 | 未开放 | 可按已知 ID 续聊，未实现历史扫描、导入或复制 |
 | contextBreakdown | 未开放 | 未开放 | 仅显示原生 usage 的输入和输出计数，不推算组成 |
 
@@ -266,3 +266,80 @@ EVIDENCE C:\Users\C\AppData\Local\Temp\agentcore-local-cli-panes-OWvpDD\result.j
 ```
 
 同次 `result.json`：`passed: true`、`page_errors: []`、`concurrent_observed: true`；两个会话首轮时间区间重叠 94603ms 且 `overlap: true`；Claude 会话 3 个 `message_start` 依次为并发首轮、排队第一问、排队第二问，后两轮均在前一轮 `message_end` 之后开始，队列状态为 `completed,completed,completed,cancelled`（第四条为召回条目）；Codex 会话停止状态为「已停止」；刷新后窗格数量、会话顺序与聚焦窗格一致。证据目录含 `desktop-concurrent.png`、`desktop-queue.png`、`desktop-panes.png` 与 `result.json`。
+
+
+## worktree / fork / rerun / rewind（2026-12-20）
+
+### 边界与文件
+
+- 共享契约：`apps/desktop/src/shared/local-cli-contract.ts` 扩展会话元数据（`worktree`、`parentSessionId`、`forkedFromTurnId`、`rerunOfTurnId`、`forkMode`、`nativeForkFrom`、`rebuildContext`、`snapshots`、`effort`）、新建入参 `worktree` / `effort`、结果类型，以及通道 `localCli:forkSession`、`localCli:rerunTurn`、`localCli:rewindSession`、`localCli:deleteSession`、`localCli:deleteWorktree`；能力报告新增 `forking` / `rewinding` 说明。
+- 主进程内核：新增 `apps/desktop/src/main/cli-sessions/worktree.ts`（git worktree 创建/列出/未提交改动检查/删除、轮次代码快照与安全恢复）；`manager.ts` 增加会话级 worktree 创建、fork、rerun、rewind、删除会话 / 删除 worktree，并在受管 worktree 会话每轮结束后记录代码快照；`store.ts` 增加事件整体替换与删除会话。
+- 主进程 IPC：`local-cli-service.ts` 注册新通道并校验入参；worktree 默认根目录 `<userData>/worktrees`，自定义检出路径沿用工作区授权校验（只允许默认 worktree 根目录或已授权本地根目录内，拒绝相对路径、磁盘根与用户主目录）。
+- CLI 适配层：`protocol.ts` 增加 `--effort` / Codex `-c model_reasoning_effort=<level>`；Claude 原生 fork 为 `--resume <id> --fork-session`，Codex 为 `exec fork --json [-m model] [effort] <id> -`；`runCli` 在 `forkSession: true` 时要求返回的新原生会话 ID 必须与源不同。`agents.*.fork` 置为 `true`（原生能力），`agents.*.rewind` 仍为 `false`（原生不支持）。
+- preload / 渲染层：`window.localCliApi` 新增 `forkSession`、`rerunTurn`、`rewindSession`、`deleteSession`、`deleteWorktree`；新建会话表单提供「在独立 worktree 中运行」与可选分支；窗格头部显示当前 worktree 分支 / 路径并提供「删除 worktree」「删除会话」（可选同时删除 worktree）；每条轮次提供「分叉」「重跑」「回退」（回退展开「仅对话 / 仅代码 / 两者」），不可用项禁用并说明原因。
+
+### 语义定义
+
+- **worktree**：新建会话时勾选后，主进程用 `git worktree add -b <branch> <path> HEAD` 在默认目录或指定已授权路径创建独立检出与独立分支（默认 `local-cli/<会话 ID 前 8 位>`），会话 `cwd` 绑定为该 worktree 路径；一个仓库的多个会话可各自拥有不同 worktree。非 git 工作区创建时直接报错。删除 worktree 前用 `git status --porcelain` 检查未提交改动，有改动或会话运行中拒绝；删除后保留分支，会话 `cwd` 回退到仓库根目录。删除会话时由调用方决定是否同时删除 worktree（有改动或运行中同样拒绝）。
+- **fork**：从指定已完成回复处分叉出新会话（新 UUID），新会话继承到该回复为止的本地事件（`session_id` 改写为新会话、`seq` 从 1 重新编号），原会话不受影响。若目标回复是会话最后一轮且原会话已绑定原生会话 ID，则标记为原生 fork：下一轮发送时由 CLI 复制原生历史并返回新的独立 `nativeSessionId`。更早轮次 CLI 无法截断原生历史，降级为由本地事件重建，`forkMode: "reconstructed"`，下一轮把此前对话作为文本上下文注入并在首次返回新原生 ID 后绑定。两种情况新会话都可独立续聊。
+- **rerun**：从指定轮次重跑 —— 新建会话继承该轮**之前**的历史（`rerunOfTurnId` 记录来源轮次），沿用原会话的 agent / model / effort，把该轮原始 prompt 作为新会话首轮自动发送；原会话不受影响。历史非空时首轮以文本上下文注入（降级），空历史时等价于新会话首发。
+- **rewind**：回退到指定已完成回复，三种范围：
+  - `conversation`（只恢复对话）：**原会话就地截断** —— 删除该回复之后的本地事件记录，`turnCount` / `lastStatus` 与界面一致；解除 `nativeSessionId` 绑定并置 `rebuildContext`，下一轮把保留的对话作为文本上下文注入并绑定新的原生会话（CLI 原生历史无法截断，如实降级）。若目标已是末尾则不截断。
+  - `code`（只恢复代码）：仅支持拥有受管 worktree 且该轮存在代码快照的会话；每轮结束后快照保存为 `refs/local-cli/snapshots/<sessionId>/<turnId>`。恢复前先把当前工作区（含未提交改动与未跟踪文件）备份到 `refs/local-cli/backups/<sessionId>/<stamp>`，再 `git clean -fd` + `git read-tree --reset -u <snapshot>` 恢复，不移动用户分支或 HEAD；无 worktree、无快照、运行中或 worktree 缺失时拒绝，非 worktree 会话不会触碰磁盘。
+  - `both`：在同一事务顺序里先恢复代码（失败则不截断对话），再截断对话；快照列表同步裁剪到保留轮次。
+  - 分叉 / 重跑 / 回退 / 删除均要求会话当前不运行；`turnId`、`scope`、`sessionId` 非法直接拒绝。
+
+### 验证
+
+单测（新增 `src/main/__tests__/cliWorktreeForkRewind.test.ts` 10 例，覆盖 worktree 创建/多 worktree/路径与分支校验/非 git 拒绝/删除保护、fork 继承与原生 fork、rerun、rewind 三种范围与安全拒绝、非法入参）。
+
+真实 Electron 桌面实测脚本（真实模型，Playwright 启动构建产物，一次性 profile 离线壳；若 shell 导出 `ELECTRON_RUN_AS_NODE=1` 需先在子 shell `unset`）：
+
+```sh
+pnpm -C apps/desktop build
+node apps/desktop/scripts/verify-local-cli-worktree-desktop.mjs \
+  --model=691/deepseek/deepseek-v4.1-flash-1214-free
+```
+
+2026-12-20 实测输出（退出码 0，运行时间较长因本机模型网关与外部分负载慢，单轮约 1–2 分钟）：
+
+```text
+STEP desktop shell ready
+STEP create claude session in managed worktree
+PASS worktree branch=local-cli/3b43d60f
+STEP first live turn in worktree
+PASS first turn native=09ab9961-6864-4675-90c0-38e6a2690df8
+STEP fork from last reply (native fork) and continue
+PASS fork nativeSessionId=398cd7d6-c80b-4b74-b76c-b125fae1591b
+STEP rerun first turn in new session
+PASS rerun session=9f5a5942-9c26-467d-9b51-61ac486edc03
+STEP second turn on original, then rewind code to first reply
+PASS rewind code backup=refs/local-cli/backups/3b43d60f-7551-4674-bff2-2db4c1eb3d83/1797747381834-02b7f4cf
+STEP rewind conversation to first reply
+PASS rewind conversation turnCount=1
+STEP delete managed worktree from pane
+PASS worktree deleted
+LOCAL_CLI_WORKTREE_DESKTOP_PASS
+EVIDENCE C:\Users\C\AppData\Local\Temp\agentcore-local-cli-worktree-BvMUF0\result.json
+```
+
+同次 `result.json`：`passed: true`、`page_errors: []`；原会话 worktree 位于 `<userData>/worktrees/<sessionId>`，分支 `local-cli/3b43d60f`，`baseCwd` 指向仓库根；原生 fork 新会话得到独立 `nativeSessionId=398cd7d6-c80b-4b74-b76c-b125fae1591b`（`forkMode: "native"`）；rerun 新会话 `9f5a5942-...` 沿用原模型；代码回退恢复 `README.md` 为 `hello\n`，被移除的未跟踪 `user-note.txt` 内容 `keep me` 保存在 backup ref；对话回退后 `turnCount=1`、`nativeSessionId=null`、`rebuildContext=true`；删除 worktree 后目录移除、会话 `cwd` 回到仓库根、分支保留。证据目录含 `desktop-worktree.png`、`desktop-fork.png`、`desktop-rerun.png`、`desktop-rewind.png`、`desktop-worktree-deleted.png` 与 `result.json`。
+
+同次验证命令与退出码：
+
+```sh
+pnpm -C apps/desktop exec vitest run --no-file-parallelism \
+  --testTimeout=60000 --hookTimeout=60000 \
+  src/main/__tests__/cliAdapters.test.ts \
+  src/main/__tests__/cliSessions.test.ts \
+  src/main/__tests__/localCliService.test.ts \
+  src/main/__tests__/cliWorktreeForkRewind.test.ts \
+  src/renderer/lib/__tests__/localCliView.test.ts \
+  src/renderer/lib/__tests__/localCliPanes.test.ts \
+  src/renderer/pages/local-cli/__tests__/LocalCliPage.test.tsx
+# 7 files / 61 tests passed，exit 0（本机外部进程占满 CPU 时默认 5s/10s 超时会让子进程用例超时，故串行并放宽超时）
+pnpm -C apps/desktop typecheck   # exit 0
+pnpm conformance                 # desktop 36 vectors + admin 37 tests，exit 0
+pnpm -C apps/desktop build       # out/main 生成，exit 0
+python ~/.atomcode/hooks/dev_gate_selfcheck.py  # 末尾 DEV_GATE_SELFCHECK_PASS，exit 0
+```

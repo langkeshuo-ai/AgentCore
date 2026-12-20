@@ -11,26 +11,47 @@
 import { randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import {
   LOCAL_CLI_AGENTS,
+  LOCAL_CLI_FORK_NATIVE_NOTE,
+  LOCAL_CLI_FORK_RECONSTRUCTED_NOTE,
   LOCAL_CLI_INTERACT_FALLBACK,
+  LOCAL_CLI_REWIND_NOTE,
   LOCAL_CLI_STEER_FALLBACK,
   type LocalCliAgent,
   type LocalCliCapabilities,
   type LocalCliCapabilityReport,
   type LocalCliCreateSessionInput,
+  type LocalCliDeleteSessionOptions,
+  type LocalCliDeleteSessionResult,
+  type LocalCliDeleteWorktreeResult,
   type LocalCliEventRecord,
+  type LocalCliForkResult,
   type LocalCliQueueEntry,
   type LocalCliQueueSnapshot,
+  type LocalCliRerunResult,
+  type LocalCliRewindResult,
+  type LocalCliRewindScope,
   type LocalCliSendTurnResult,
   type LocalCliSessionDetail,
   type LocalCliSessionMeta,
   type LocalCliSessionView,
+  type LocalCliSnapshotRef,
   type LocalCliTurnStatus,
+  type LocalCliWorktreeInfo,
 } from "@shared/local-cli-contract";
 import { type CliEvent, type CliTurn, adapters, runCli } from "../cli-adapters";
 import { LocalCliSessionStore, isSafeCliSessionId } from "./store";
+import {
+  assertSafeWorktreePath,
+  assertValidBranchName,
+  captureWorktreeSnapshot,
+  createWorktree,
+  defaultWorktreeBranch,
+  removeWorktree,
+  restoreWorktreeSnapshot,
+} from "./worktree";
 
 export type RunTurn = (
   agent: LocalCliAgent,
@@ -40,11 +61,15 @@ export type RunTurn = (
 export interface CliSessionManagerOptions {
   /** `<userData>/cli-sessions` 之类的根目录。 */
   rootDir: string;
+  /** 受管 worktree 的默认根目录；默认 `<rootDir>/worktrees`。 */
+  worktreeRootDir?: string;
   /** 测试 / 脚本可注入；默认走真实 `runCli`。 */
   run?: RunTurn;
   now?: () => Date;
   /** 宿主校验工作区路径（默认检查绝对路径、目录存在、非根目录/家目录）。 */
   validateWorkspace?: (cwd: string) => Promise<void> | void;
+  /** 宿主校验 worktree 检出目标路径（默认同工作区：绝对路径、非根、非家目录）。 */
+  validateWorktreePath?: (target: string) => Promise<void> | void;
   /** 仅限可信宿主（测试 / 打包），不从 renderer 透传。 */
   command?: readonly [string, ...string[]];
   env?: NodeJS.ProcessEnv;
@@ -76,6 +101,107 @@ export class LocalCliEventSink {
 const MAX_PROMPT_CHARS = 32_000;
 const MAX_QUEUE_ENTRIES = 50;
 const modelPattern = /^[\x21-\x7e]{1,200}$/;
+const effortPattern = /^(minimal|low|medium|high|xhigh|max)$/;
+const REWIND_SCOPES: readonly LocalCliRewindScope[] = [
+  "conversation",
+  "code",
+  "both",
+];
+const MAX_CONTEXT_CHARS = 12_000;
+
+interface TurnSlice {
+  turnId: string;
+  events: LocalCliEventRecord[];
+  startSeq: number;
+  endSeq: number;
+  hasEnd: boolean;
+  prompt: string;
+}
+
+function collectTurns(events: readonly LocalCliEventRecord[]): TurnSlice[] {
+  const sorted = [...events].sort((a, b) => a.seq - b.seq);
+  const byId = new Map<string, TurnSlice>();
+  const turns: TurnSlice[] = [];
+  for (const event of sorted) {
+    let turn = byId.get(event.turn_id);
+    if (!turn) {
+      turn = {
+        turnId: event.turn_id,
+        events: [],
+        startSeq: event.seq,
+        endSeq: event.seq,
+        hasEnd: false,
+        prompt: "",
+      };
+      byId.set(event.turn_id, turn);
+      turns.push(turn);
+    }
+    turn.events.push(event);
+    turn.startSeq = Math.min(turn.startSeq, event.seq);
+    turn.endSeq = Math.max(turn.endSeq, event.seq);
+    if (event.type === "message_start") turn.prompt = event.payload.content ?? "";
+    if (event.type === "message_end") turn.hasEnd = true;
+  }
+  return turns;
+}
+
+function turnStatusOf(turn: TurnSlice): LocalCliTurnStatus | null {
+  const end = [...turn.events]
+    .reverse()
+    .find((event) => event.type === "message_end");
+  if (!end || end.type !== "message_end") return null;
+  const reason = end.payload.finish_reason;
+  return reason === "end_turn"
+    ? "completed"
+    : reason === "cancelled"
+      ? "stopped"
+      : "failed";
+}
+
+function summarizeHistory(events: readonly LocalCliEventRecord[]): {
+  turnCount: number;
+  lastStatus: LocalCliTurnStatus | null;
+} {
+  const turns = collectTurns(events).filter((turn) => turn.hasEnd);
+  return {
+    turnCount: turns.length,
+    lastStatus: turns.length > 0 ? turnStatusOf(turns[turns.length - 1]) : null,
+  };
+}
+
+function renderTranscript(events: readonly LocalCliEventRecord[]): string {
+  const blocks: string[] = [];
+  for (const turn of collectTurns(events)) {
+    if (!turn.prompt && turn.events.every((event) => event.type === "message_start"))
+      continue;
+    const content = turn.events
+      .flatMap((event) =>
+        event.type === "content_delta" ? [event.payload.delta] : [],
+      )
+      .join("");
+    if (!turn.prompt && !content) continue;
+    blocks.push(`用户：${turn.prompt}\n助手：${content || "（无文本回复）"}`);
+  }
+  const text = blocks.join("\n\n");
+  if (text.length <= MAX_CONTEXT_CHARS) return text;
+  return `…${text.slice(text.length - MAX_CONTEXT_CHARS)}`;
+}
+
+function buildContextPrompt(
+  events: readonly LocalCliEventRecord[],
+  prompt: string,
+): string {
+  const transcript = renderTranscript(events);
+  if (!transcript) return prompt;
+  return [
+    "以下是该会话此前的对话记录（由本地记录重建，作为上下文提供）：",
+    transcript,
+    "",
+    "请基于以上上下文继续处理下面的新消息。",
+    "",
+    prompt,
+  ].join("\n");
+}
 
 function defaultCapabilities(agent: LocalCliAgent): LocalCliCapabilities {
   return { ...adapters[agent].capabilities };
@@ -145,6 +271,8 @@ export class CliSessionManager {
   private readonly run: RunTurn;
   private readonly now: () => Date;
   private readonly validateWorkspace: (cwd: string) => Promise<void> | void;
+  private readonly validateWorktreePath: (target: string) => Promise<void> | void;
+  private readonly worktreeRootDir: string;
   private readonly active = new Map<string, ActiveTurn>();
   private readonly queues = new Map<string, SessionQueueState>();
   private readonly queueListeners = new Set<
@@ -159,6 +287,12 @@ export class CliSessionManager {
     this.now = options.now ?? (() => new Date());
     this.validateWorkspace =
       options.validateWorkspace ?? defaultValidateWorkspace;
+    this.validateWorktreePath =
+      options.validateWorktreePath ??
+      ((target) => {
+        assertSafeWorktreePath(target);
+      });
+    this.worktreeRootDir = options.worktreeRootDir ?? join(options.rootDir, "worktrees");
     this.run =
       options.run ??
       ((agent, turn) =>
@@ -183,6 +317,19 @@ export class CliSessionManager {
       steering: {
         supported: agents.claude.steer || agents.codex.steer,
         fallback: LOCAL_CLI_STEER_FALLBACK,
+      },
+      forking: {
+        supported: true,
+        nativeByAgent: {
+          claude: agents.claude.fork,
+          codex: agents.codex.fork,
+        },
+        fallback: LOCAL_CLI_FORK_RECONSTRUCTED_NOTE,
+      },
+      rewinding: {
+        conversation: true,
+        code: true,
+        note: LOCAL_CLI_REWIND_NOTE,
       },
     };
   }
@@ -262,7 +409,7 @@ export class CliSessionManager {
     if (!input || typeof input !== "object") {
       throw new Error("Invalid session input");
     }
-    const { agent, cwd, model } = input;
+    const { agent, cwd, model, effort, worktree } = input;
     if (!LOCAL_CLI_AGENTS.includes(agent)) {
       throw new Error("Unsupported CLI agent");
     }
@@ -271,14 +418,61 @@ export class CliSessionManager {
         throw new Error("Invalid model");
       }
     }
+    if (effort !== undefined) {
+      if (typeof effort !== "string" || !effortPattern.test(effort)) {
+        throw new Error("Invalid effort");
+      }
+    }
+    if (
+      worktree !== undefined &&
+      (typeof worktree !== "object" ||
+        worktree === null ||
+        typeof worktree.enabled !== "boolean")
+    ) {
+      throw new Error("Invalid worktree option");
+    }
+    if (worktree?.branch !== undefined) {
+      if (typeof worktree.branch !== "string") {
+        throw new Error("Invalid worktree branch");
+      }
+      assertValidBranchName(worktree.branch);
+    }
+    if (worktree?.path !== undefined) {
+      if (typeof worktree.path !== "string") {
+        throw new Error("Invalid worktree path");
+      }
+    }
     await this.validateWorkspace(cwd);
     const resolvedCwd = resolve(cwd);
+    const id = randomUUID();
     const timestamp = this.now().toISOString();
+    let sessionCwd = resolvedCwd;
+    let worktreeInfo: LocalCliWorktreeInfo | undefined;
+    if (worktree?.enabled) {
+      const target =
+        worktree.path !== undefined
+          ? assertSafeWorktreePath(worktree.path)
+          : join(this.worktreeRootDir, id);
+      await this.validateWorktreePath(target);
+      const branch =
+        worktree.branch !== undefined
+          ? assertValidBranchName(worktree.branch)
+          : defaultWorktreeBranch(id);
+      worktreeInfo = await createWorktree({
+        repoCwd: resolvedCwd,
+        worktreePath: target,
+        branch,
+      });
+      worktreeInfo = { ...worktreeInfo, createdAt: timestamp };
+      sessionCwd = worktreeInfo.path;
+    }
     const meta: LocalCliSessionMeta = {
-      id: randomUUID(),
+      id,
       agent,
-      cwd: resolvedCwd,
+      cwd: sessionCwd,
       ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
+      ...(worktreeInfo ? { worktree: worktreeInfo } : {}),
       title: "",
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -286,11 +480,309 @@ export class CliSessionManager {
       lastStatus: null,
     };
     const created = await this.store.createSession(meta);
+    return this.viewOf(created);
+  }
+
+  private async viewOf(meta: LocalCliSessionMeta): Promise<LocalCliSessionView> {
     return {
-      session: created,
-      running: false,
-      queuedCount: 0,
-      capabilities: defaultCapabilities(agent),
+      session: meta,
+      running: this.isRunning(meta.id),
+      queuedCount: this.queueCount(meta.id),
+      capabilities: defaultCapabilities(meta.agent),
+    };
+  }
+
+  private assertNotRunning(sessionId: string): void {
+    if (this.isRunning(sessionId)) {
+      throw new Error("会话正在运行，请先停止当前轮次再进行该操作");
+    }
+  }
+
+  private async requireTurn(
+    sessionId: string,
+  ): Promise<{
+    session: LocalCliSessionMeta;
+    events: LocalCliEventRecord[];
+    turns: TurnSlice[];
+  }> {
+    if (!isSafeCliSessionId(sessionId)) throw new Error("Invalid sessionId");
+    const session = await this.store.getSession(sessionId);
+    if (!session) throw new Error("Local CLI session not found");
+    const events = await this.store.readEvents(sessionId);
+    return { session, events, turns: collectTurns(events) };
+  }
+
+  private resolveTurn(turns: readonly TurnSlice[], turnId: unknown): TurnSlice {
+    if (typeof turnId !== "string" || !isSafeCliSessionId(turnId)) {
+      throw new Error("Invalid turnId");
+    }
+    const target = turns.find((turn) => turn.turnId === turnId);
+    if (!target) throw new Error("未找到指定轮次");
+    return target;
+  }
+
+  async forkSession(
+    sessionId: string,
+    turnId: string,
+  ): Promise<LocalCliForkResult> {
+    const { session, events, turns } = await this.requireTurn(sessionId);
+    this.assertNotRunning(sessionId);
+    const target = this.resolveTurn(turns, turnId);
+    if (!target.hasEnd) throw new Error("只能从已完成的回复处分叉");
+    const kept = events.filter((event) => event.seq <= target.endSeq);
+    const isLastTurn = events.every((event) => event.seq <= target.endSeq);
+    const nativeEligible =
+      isLastTurn &&
+      Boolean(session.nativeSessionId) &&
+      defaultCapabilities(session.agent).fork;
+    const mode: "native" | "reconstructed" = nativeEligible
+      ? "native"
+      : "reconstructed";
+    const newId = randomUUID();
+    const timestamp = this.now().toISOString();
+    const summary = summarizeHistory(kept);
+    const meta: LocalCliSessionMeta = {
+      id: newId,
+      agent: session.agent,
+      cwd: session.cwd,
+      ...(session.model ? { model: session.model } : {}),
+      ...(session.effort ? { effort: session.effort } : {}),
+      title: session.title,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      turnCount: summary.turnCount,
+      lastStatus: summary.lastStatus,
+      parentSessionId: sessionId,
+      forkedFromTurnId: turnId,
+      forkMode: mode,
+      ...(mode === "native" && session.nativeSessionId
+        ? { nativeForkFrom: session.nativeSessionId }
+        : {}),
+      ...(mode === "reconstructed" && kept.length > 0
+        ? { rebuildContext: true }
+        : {}),
+    };
+    await this.store.createSession(meta);
+    await this.store.replaceEvents(
+      newId,
+      kept.map((record, index) => ({
+        ...record,
+        seq: index + 1,
+        session_id: newId,
+      })),
+    );
+    return {
+      session: await this.viewOf(meta),
+      mode,
+      note:
+        mode === "native"
+          ? LOCAL_CLI_FORK_NATIVE_NOTE
+          : LOCAL_CLI_FORK_RECONSTRUCTED_NOTE,
+    };
+  }
+
+  async rerunTurn(
+    sessionId: string,
+    turnId: string,
+  ): Promise<LocalCliRerunResult> {
+    const { session, events, turns } = await this.requireTurn(sessionId);
+    this.assertNotRunning(sessionId);
+    const target = this.resolveTurn(turns, turnId);
+    if (!target.prompt.trim()) throw new Error("该轮次没有可重跑的提示词");
+    const prior = events.filter((event) => event.seq < target.startSeq);
+    const newId = randomUUID();
+    const timestamp = this.now().toISOString();
+    const summary = summarizeHistory(prior);
+    const meta: LocalCliSessionMeta = {
+      id: newId,
+      agent: session.agent,
+      cwd: session.cwd,
+      ...(session.model ? { model: session.model } : {}),
+      ...(session.effort ? { effort: session.effort } : {}),
+      title: session.title,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      turnCount: summary.turnCount,
+      lastStatus: summary.lastStatus,
+      parentSessionId: sessionId,
+      forkedFromTurnId: turnId,
+      rerunOfTurnId: turnId,
+      forkMode: "reconstructed",
+      ...(prior.length > 0 ? { rebuildContext: true } : {}),
+    };
+    await this.store.createSession(meta);
+    await this.store.replaceEvents(
+      newId,
+      prior.map((record, index) => ({
+        ...record,
+        seq: index + 1,
+        session_id: newId,
+      })),
+    );
+    const sent = await this.send(newId, target.prompt);
+    const created = (await this.store.getSession(newId)) ?? meta;
+    return {
+      session: await this.viewOf(created),
+      turnId: sent.turnId,
+      queueId: sent.queueId,
+      queued: sent.queued,
+      sourceTurnId: turnId,
+      note: "已在新会话中按原 agent / model / effort 重跑该轮提示词，原会话不受影响。",
+    };
+  }
+
+  async rewindSession(
+    sessionId: string,
+    turnId: string,
+    scope: LocalCliRewindScope,
+  ): Promise<LocalCliRewindResult> {
+    if (typeof scope !== "string" || !REWIND_SCOPES.includes(scope)) {
+      throw new Error("Invalid rewind scope");
+    }
+    let { session, events, turns } = await this.requireTurn(sessionId);
+    this.assertNotRunning(sessionId);
+    const target = this.resolveTurn(turns, turnId);
+    if (!target.hasEnd) throw new Error("只能回退到已完成的回复");
+    const kept = events.filter((event) => event.seq <= target.endSeq);
+    const removedTurns = turns.filter(
+      (turn) => turn.startSeq > target.endSeq,
+    ).length;
+    let snapshot: LocalCliSnapshotRef | undefined;
+    if (scope === "code" || scope === "both") {
+      if (!session.worktree) {
+        throw new Error(
+          "当前会话没有受管 worktree，不能只恢复代码；请改用只恢复对话",
+        );
+      }
+      snapshot = session.snapshots?.find((item) => item.turnId === turnId);
+      if (!snapshot) {
+        throw new Error(
+          "该轮次没有可用的代码快照；代码回退仅支持受管 worktree 会话的轮次",
+        );
+      }
+    }
+    let backupRef: string | undefined;
+    let codeRewound = false;
+    let conversationRewound = false;
+    // 先恢复代码：失败时不会先截断对话记录。
+    if (snapshot && session.worktree) {
+      const restored = await restoreWorktreeSnapshot({
+        worktreePath: session.worktree.path,
+        sessionId,
+        commit: snapshot.commit,
+      });
+      backupRef = restored.backupRef;
+      codeRewound = true;
+    }
+    if (
+      (scope === "conversation" || scope === "both") &&
+      removedTurns > 0
+    ) {
+      await this.store.replaceEvents(sessionId, kept);
+      this.nextSeq.delete(sessionId);
+      const keptTurnIds = new Set(kept.map((event) => event.turn_id));
+      const summary = summarizeHistory(kept);
+      session = await this.store.updateSession(sessionId, {
+        turnCount: summary.turnCount,
+        lastStatus: summary.lastStatus,
+        nativeSessionId: undefined,
+        nativeForkFrom: undefined,
+        rebuildContext: kept.length > 0,
+        snapshots: session.snapshots?.filter((item) =>
+          keptTurnIds.has(item.turnId),
+        ),
+        updatedAt: this.now().toISOString(),
+      });
+      const queueState = this.queues.get(sessionId);
+      if (queueState) {
+        const before = queueState.entries.length;
+        queueState.entries = queueState.entries.filter((entry) =>
+          keptTurnIds.has(entry.turnId),
+        );
+        if (queueState.entries.length !== before) {
+          this.emitQueue(sessionId, queueState);
+        }
+      }
+      conversationRewound = true;
+    }
+    const parts: string[] = [];
+    if (scope === "conversation" || scope === "both") {
+      parts.push(
+        conversationRewound
+          ? `已截断原会话本地记录到指定回复（移除 ${removedTurns} 轮），后续以文本上下文重建原生会话`
+          : "指定回复已是会话末尾，对话记录无需截断",
+      );
+    }
+    if (scope === "code" || scope === "both") {
+      parts.push(
+        `已把受管 worktree 恢复到该轮快照${backupRef ? `，改动备份在 ${backupRef}` : ""}`,
+      );
+    }
+    return {
+      session: await this.viewOf(session),
+      scope,
+      conversationRewound,
+      codeRewound,
+      removedTurns: conversationRewound ? removedTurns : 0,
+      ...(backupRef ? { backupRef } : {}),
+      note: `${parts.join("；")}。${LOCAL_CLI_REWIND_NOTE}`,
+    };
+  }
+
+  async deleteWorktree(sessionId: string): Promise<LocalCliDeleteWorktreeResult> {
+    if (!isSafeCliSessionId(sessionId)) throw new Error("Invalid sessionId");
+    const session = await this.store.getSession(sessionId);
+    if (!session) throw new Error("Local CLI session not found");
+    this.assertNotRunning(sessionId);
+    if (!session.worktree) throw new Error("当前会话没有受管 worktree");
+    const info = session.worktree;
+    await removeWorktree({ baseCwd: info.baseCwd, worktreePath: info.path });
+    await this.store.updateSession(sessionId, {
+      cwd: info.baseCwd,
+      worktree: undefined,
+      snapshots: undefined,
+      updatedAt: this.now().toISOString(),
+    });
+    return {
+      sessionId,
+      removedPath: info.path,
+      branch: info.branch,
+      cwd: info.baseCwd,
+      note: `已删除 worktree，分支 ${info.branch} 保留；会话工作目录回退到仓库根目录。`,
+    };
+  }
+
+  async deleteSession(
+    sessionId: string,
+    options?: LocalCliDeleteSessionOptions,
+  ): Promise<LocalCliDeleteSessionResult> {
+    if (!isSafeCliSessionId(sessionId)) throw new Error("Invalid sessionId");
+    const session = await this.store.getSession(sessionId);
+    if (!session) throw new Error("Local CLI session not found");
+    this.assertNotRunning(sessionId);
+    const deleteWorktree = options?.deleteWorktree === true;
+    let worktreeRemoved = false;
+    let worktreePath: string | undefined;
+    if (deleteWorktree && session.worktree) {
+      await removeWorktree({
+        baseCwd: session.worktree.baseCwd,
+        worktreePath: session.worktree.path,
+      });
+      worktreeRemoved = true;
+      worktreePath = session.worktree.path;
+    }
+    await this.store.deleteSession(sessionId);
+    this.nextSeq.delete(sessionId);
+    this.queues.delete(sessionId);
+    return {
+      sessionId,
+      worktreeRemoved,
+      ...(worktreePath ? { worktreePath } : {}),
+      note: worktreeRemoved
+        ? "会话已删除，其受管 worktree 已一并删除（分支保留）。"
+        : session.worktree && !deleteWorktree
+          ? "会话已删除，受管 worktree 保留在磁盘上。"
+          : "会话已删除。",
     };
   }
 
@@ -517,6 +1009,36 @@ export class CliSessionManager {
         turnCount: current.turnCount + 1,
         updatedAt: this.now().toISOString(),
       });
+      await this.captureSnapshotBestEffort(sessionId, turnId);
+    }
+  }
+
+  /** 受管 worktree 会话每轮结束后记录代码快照；失败不使本轮失败。 */
+  private async captureSnapshotBestEffort(
+    sessionId: string,
+    turnId: string,
+  ): Promise<void> {
+    const session = await this.store.getSession(sessionId);
+    if (!session?.worktree) return;
+    try {
+      const snapshot = await captureWorktreeSnapshot(
+        session.worktree.path,
+        sessionId,
+        turnId,
+      );
+      const latest = await this.store.getSession(sessionId);
+      if (!latest?.worktree) return;
+      const snapshots = [
+        ...(latest.snapshots ?? []).filter((item) => item.turnId !== turnId),
+        {
+          turnId,
+          commit: snapshot.commit,
+          createdAt: this.now().toISOString(),
+        },
+      ];
+      await this.store.updateSession(sessionId, { snapshots });
+    } catch (err) {
+      console.error("[local-cli] failed to capture worktree snapshot", err);
     }
   }
 
@@ -548,6 +1070,18 @@ export class CliSessionManager {
         user_message_id: `${turnId}:user`,
         content: prompt,
       });
+      const cliPrompt = session.rebuildContext
+        ? buildContextPrompt(
+            (await this.store.readEvents(sessionId)).filter(
+              (record) => record.turn_id !== turnId,
+            ),
+            prompt,
+          )
+        : prompt;
+      const forkFrom =
+        !session.nativeSessionId && session.nativeForkFrom
+          ? session.nativeForkFrom
+          : undefined;
 
       const finish = async (
         nextStatus: LocalCliTurnStatus,
@@ -568,18 +1102,23 @@ export class CliSessionManager {
 
       for await (const event of this.run(session.agent, {
         cwd: session.cwd,
-        prompt,
-        ...(session.nativeSessionId
-          ? { sessionId: session.nativeSessionId }
-          : {}),
+        prompt: cliPrompt,
+        ...(forkFrom
+          ? { sessionId: forkFrom, forkSession: true }
+          : session.nativeSessionId
+            ? { sessionId: session.nativeSessionId }
+            : {}),
         ...(session.model ? { model: session.model } : {}),
+        ...(session.effort ? { effort: session.effort } : {}),
         signal: controller.signal,
       })) {
         switch (event.type) {
           case "session": {
-            if (!session.nativeSessionId) {
+            if (!session.nativeSessionId || forkFrom) {
               session = await this.store.updateSession(sessionId, {
                 nativeSessionId: event.sessionId,
+                ...(session.rebuildContext ? { rebuildContext: false } : {}),
+                ...(forkFrom ? { nativeForkFrom: undefined } : {}),
                 updatedAt: this.now().toISOString(),
               });
             }

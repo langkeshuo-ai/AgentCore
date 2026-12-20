@@ -13,6 +13,7 @@ import type {
   LocalCliCreateSessionInput,
   LocalCliEventRecord,
   LocalCliQueueSnapshot,
+  LocalCliRewindScope,
 } from "@shared/local-cli-contract";
 import { LOCAL_CLI_CHANNELS } from "@shared/local-cli-contract";
 import { BrowserWindow, app, ipcMain } from "electron";
@@ -61,6 +62,42 @@ export async function validateAuthorizedWorkspace(cwd: unknown): Promise<void> {
   }
 }
 
+/**
+ * worktree 检出目标路径校验：沿用工作区授权思路，只允许放在宿主默认 worktree 根目录
+ * 或已授权本地根目录内，并拒绝磁盘根与用户主目录。
+ */
+export async function validateAuthorizedWorktreePath(
+  target: unknown,
+  worktreeRootDir: string,
+): Promise<void> {
+  if (typeof target !== "string" || !isAbsolute(target)) {
+    throw new Error("worktree 路径必须是绝对路径");
+  }
+  const resolved = resolve(target);
+  if (dirname(resolved) === resolved) {
+    throw new Error("worktree 路径不能是磁盘根目录");
+  }
+  if (resolved === resolve(homedir())) {
+    throw new Error("worktree 路径不能是用户主目录");
+  }
+  await ensureReady();
+  const normalized = normalizedPath(resolved);
+  const inside = (basePath: string) => {
+    const base = normalizedPath(basePath);
+    const rel = relative(base, normalized);
+    return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  };
+  if (
+    inside(worktreeRootDir) ||
+    getAllRoots().some((root) => inside(root.absPath))
+  ) {
+    return;
+  }
+  throw new Error(
+    "worktree 路径尚未在桌面端授权，请放在已授权工作区或默认工作树目录内",
+  );
+}
+
 let manager: CliSessionManager | null = null;
 let unsubscribeSink: (() => void) | null = null;
 let unsubscribeQueue: (() => void) | null = null;
@@ -104,9 +141,13 @@ export function registerLocalCliIpc(): void {
   if (registered) return;
   registered = true;
   const rootDir = join(app.getPath("userData"), "cli-sessions");
+  const worktreeRootDir = join(app.getPath("userData"), "worktrees");
   manager = new CliSessionManager({
     rootDir,
+    worktreeRootDir,
     validateWorkspace: validateAuthorizedWorkspace,
+    validateWorktreePath: (target) =>
+      validateAuthorizedWorktreePath(target, worktreeRootDir),
   });
   unsubscribeSink = manager.sink.subscribe(broadcast);
   unsubscribeQueue = manager.subscribeQueue(broadcastQueue);
@@ -116,6 +157,30 @@ export function registerLocalCliIpc(): void {
 
   ipcMain.handle(LOCAL_CLI_CHANNELS.createSession, (_e, raw: unknown) => {
     const args = requireObject(raw);
+    let worktree: LocalCliCreateSessionInput["worktree"];
+    if (args.worktree !== undefined) {
+      const rawWorktree = args.worktree;
+      if (
+        !rawWorktree ||
+        typeof rawWorktree !== "object" ||
+        Array.isArray(rawWorktree)
+      ) {
+        throw new Error("Invalid worktree");
+      }
+      const w = rawWorktree as Record<string, unknown>;
+      if (typeof w.enabled !== "boolean") {
+        throw new Error("Invalid worktree.enabled");
+      }
+      worktree = {
+        enabled: w.enabled,
+        ...(w.branch === undefined || w.branch === ""
+          ? {}
+          : { branch: requireString(w.branch, "worktree.branch") }),
+        ...(w.path === undefined || w.path === ""
+          ? {}
+          : { path: requireString(w.path, "worktree.path") }),
+      };
+    }
     const input: LocalCliCreateSessionInput = {
       agent: requireString(
         args.agent,
@@ -125,6 +190,10 @@ export function registerLocalCliIpc(): void {
       ...(args.model === undefined || args.model === ""
         ? {}
         : { model: requireString(args.model, "model") }),
+      ...(args.effort === undefined || args.effort === ""
+        ? {}
+        : { effort: requireString(args.effort, "effort") }),
+      ...(worktree ? { worktree } : {}),
     };
     return current.create(input);
   });
@@ -153,6 +222,53 @@ export function registerLocalCliIpc(): void {
       requireString(args.sessionId, "sessionId"),
       requireString(args.queueId, "queueId"),
     );
+  });
+
+  ipcMain.handle(LOCAL_CLI_CHANNELS.forkSession, (_e, raw: unknown) => {
+    const args = requireObject(raw);
+    return current.forkSession(
+      requireString(args.sessionId, "sessionId"),
+      requireString(args.turnId, "turnId"),
+    );
+  });
+
+  ipcMain.handle(LOCAL_CLI_CHANNELS.rerunTurn, (_e, raw: unknown) => {
+    const args = requireObject(raw);
+    return current.rerunTurn(
+      requireString(args.sessionId, "sessionId"),
+      requireString(args.turnId, "turnId"),
+    );
+  });
+
+  ipcMain.handle(LOCAL_CLI_CHANNELS.rewindSession, (_e, raw: unknown) => {
+    const args = requireObject(raw);
+    const scope = requireString(args.scope, "scope");
+    if (scope !== "conversation" && scope !== "code" && scope !== "both") {
+      throw new Error("Invalid scope");
+    }
+    return current.rewindSession(
+      requireString(args.sessionId, "sessionId"),
+      requireString(args.turnId, "turnId"),
+      scope as LocalCliRewindScope,
+    );
+  });
+
+  ipcMain.handle(LOCAL_CLI_CHANNELS.deleteSession, (_e, raw: unknown) => {
+    const args = requireObject(raw);
+    if (
+      args.deleteWorktree !== undefined &&
+      typeof args.deleteWorktree !== "boolean"
+    ) {
+      throw new Error("Invalid deleteWorktree");
+    }
+    return current.deleteSession(requireString(args.sessionId, "sessionId"), {
+      ...(args.deleteWorktree === true ? { deleteWorktree: true } : {}),
+    });
+  });
+
+  ipcMain.handle(LOCAL_CLI_CHANNELS.deleteWorktree, (_e, raw: unknown) => {
+    const args = requireObject(raw);
+    return current.deleteWorktree(requireString(args.sessionId, "sessionId"));
   });
 
   ipcMain.handle(LOCAL_CLI_CHANNELS.capabilities, () => current.capabilities());

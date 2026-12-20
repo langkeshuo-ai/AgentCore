@@ -39,6 +39,7 @@ vi.mock("../fs/roots", () => ({
 import {
   registerLocalCliIpc,
   shutdownLocalCliSessions,
+  validateAuthorizedWorktreePath,
   validateAuthorizedWorkspace,
 } from "../local-cli-service";
 
@@ -92,6 +93,30 @@ describe("validateAuthorizedWorkspace", () => {
     await expect(
       validateAuthorizedWorkspace(join(rootDir, "missing")),
     ).rejects.toThrow(/不存在/);
+  });
+});
+
+describe("validateAuthorizedWorktreePath", () => {
+  it("允许默认 worktree 根目录与已授权工作区，拒绝根目录、主目录与未授权路径", async () => {
+    const worktreeRoot = join(rootDir, "worktrees");
+    await expect(
+      validateAuthorizedWorktreePath(join(worktreeRoot, "session-1"), worktreeRoot),
+    ).resolves.toBeUndefined();
+    await expect(
+      validateAuthorizedWorktreePath(join(workspace, "wt-1"), worktreeRoot),
+    ).resolves.toBeUndefined();
+    await expect(
+      validateAuthorizedWorktreePath("relative/wt", worktreeRoot),
+    ).rejects.toThrow(/绝对路径/);
+    await expect(
+      validateAuthorizedWorktreePath(parse(workspace).root, worktreeRoot),
+    ).rejects.toThrow(/磁盘根目录/);
+    await expect(
+      validateAuthorizedWorktreePath(homedir(), worktreeRoot),
+    ).rejects.toThrow(/用户主目录/);
+    await expect(
+      validateAuthorizedWorktreePath(join(rootDir, "elsewhere", "wt"), worktreeRoot),
+    ).rejects.toThrow(/尚未在桌面端授权/);
   });
 });
 
@@ -158,6 +183,54 @@ describe("registerLocalCliIpc", () => {
     };
     expect(caps.interaction.interact).toBe(false);
     expect(caps.steering.supported).toBe(false);
+    expect(
+      (caps as { forking?: { supported: boolean } }).forking?.supported,
+    ).toBe(true);
+
+    // 新增通道的入参校验。
+    await expect(
+      invoke(LOCAL_CLI_CHANNELS.forkSession, { sessionId: created.session.id }),
+    ).rejects.toThrow(/Invalid turnId/);
+    await expect(
+      invoke(LOCAL_CLI_CHANNELS.forkSession, "not-an-object"),
+    ).rejects.toThrow(/Invalid local CLI request/);
+    await expect(
+      invoke(LOCAL_CLI_CHANNELS.rerunTurn, { sessionId: created.session.id, turnId: "" }),
+    ).rejects.toThrow(/Invalid turnId/);
+    await expect(
+      invoke(LOCAL_CLI_CHANNELS.rewindSession, {
+        sessionId: created.session.id,
+        turnId: "11111111-1111-4111-8111-111111111111",
+        scope: "everything",
+      }),
+    ).rejects.toThrow(/Invalid scope/);
+    await expect(
+      invoke(LOCAL_CLI_CHANNELS.rewindSession, {
+        sessionId: created.session.id,
+        turnId: "11111111-1111-4111-8111-111111111111",
+      }),
+    ).rejects.toThrow(/Invalid scope/);
+    await expect(
+      invoke(LOCAL_CLI_CHANNELS.deleteSession, {
+        sessionId: created.session.id,
+        deleteWorktree: "yes",
+      }),
+    ).rejects.toThrow(/Invalid deleteWorktree/);
+    await expect(
+      invoke(LOCAL_CLI_CHANNELS.deleteWorktree, { sessionId: "bad" }),
+    ).rejects.toThrow(/Invalid sessionId/);
+    await expect(
+      invoke(LOCAL_CLI_CHANNELS.createSession, {
+        agent: "claude",
+        cwd: workspace,
+        worktree: { enabled: "yes" },
+      }),
+    ).rejects.toThrow(/Invalid worktree.enabled/);
+    // 删除会话（无 worktree）。
+    const removed = (await invoke(LOCAL_CLI_CHANNELS.deleteSession, {
+      sessionId: created.session.id,
+    })) as { worktreeRemoved: boolean };
+    expect(removed.worktreeRemoved).toBe(false);
 
     shutdownLocalCliSessions();
   });

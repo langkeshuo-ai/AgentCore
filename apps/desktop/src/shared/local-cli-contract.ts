@@ -66,6 +66,34 @@ export interface LocalCliQueueSnapshot {
   entries: LocalCliQueueEntry[];
 }
 
+/** 会话级受管 worktree 信息（会话 cwd 即此检出目录）。 */
+export interface LocalCliWorktreeInfo {
+  path: string;
+  branch: string;
+  /** 来源 git 仓库根目录。 */
+  baseCwd: string;
+  createdAt: string;
+}
+
+/** 受管 worktree 每轮结束后的代码快照（git 对象 + ref，不移动用户分支）。 */
+export interface LocalCliSnapshotRef {
+  turnId: string;
+  commit: string;
+  createdAt: string;
+}
+
+/** 新建会话时可选：在独立 git worktree 中运行。 */
+export interface LocalCliWorktreeOption {
+  enabled: boolean;
+  /** 可选分支名；留空由宿主生成。 */
+  branch?: string;
+  /** 可选检出目录（绝对路径）；留空放在宿主默认 worktree 根目录下。 */
+  path?: string;
+}
+
+/** rewind 范围：只恢复对话 / 只恢复代码 / 两者。 */
+export type LocalCliRewindScope = "conversation" | "code" | "both";
+
 /** 一个本地会话的持久元数据。`nativeSessionId` 为首轮 CLI 报告的原生会话 UUID。 */
 export interface LocalCliSessionMeta {
   id: string;
@@ -73,12 +101,28 @@ export interface LocalCliSessionMeta {
   cwd: string;
   /** 可选；显式传给 CLI，覆盖原生配置里的默认模型。 */
   model?: string;
+  /** 可选推理强度（Claude `--effort`，Codex `model_reasoning_effort`）。 */
+  effort?: string;
   nativeSessionId?: string;
   title: string;
   createdAt: string;
   updatedAt: string;
   turnCount: number;
   lastStatus: LocalCliTurnStatus | null;
+  /** 受管 worktree（仅新建时选择 worktree 的会话拥有）。 */
+  worktree?: LocalCliWorktreeInfo;
+  /** 分叉来源会话与轮次。 */
+  parentSessionId?: string;
+  forkedFromTurnId?: string;
+  rerunOfTurnId?: string;
+  /** 分叉方式：native 走 CLI 原生 fork；reconstructed 由本地事件记录重建（降级）。 */
+  forkMode?: "native" | "reconstructed";
+  /** 待首轮发送时执行的原生 fork 源会话 UUID。 */
+  nativeForkFrom?: string;
+  /** 下一轮发送需要把已有本地记录作为文本上下文注入（重建分叉 / 对话回退后）。 */
+  rebuildContext?: boolean;
+  /** 受管 worktree 的轮次代码快照。 */
+  snapshots?: LocalCliSnapshotRef[];
 }
 
 /** 列表 / 新建返回的会话视图：持久元数据 + 主进程运行态 + 能力位。 */
@@ -122,6 +166,8 @@ export interface LocalCliCreateSessionInput {
   /** 已授权工作区根的绝对路径（可信宿主校验）。 */
   cwd: string;
   model?: string;
+  effort?: string;
+  worktree?: LocalCliWorktreeOption;
 }
 
 export interface LocalCliSessionDetail {
@@ -145,7 +191,28 @@ export interface LocalCliCapabilityReport {
     supported: boolean;
     fallback: string;
   };
+  /** fork：优先用 CLI 原生 fork（最后一轮），任意轮次用事件记录重建并标注降级。 */
+  forking: {
+    supported: boolean;
+    nativeByAgent: Record<LocalCliAgent, boolean>;
+    fallback: string;
+  };
+  /** rewind：对话回退由宿主截断本地记录实现；代码回退仅作用于受管 worktree 快照。 */
+  rewinding: {
+    conversation: boolean;
+    code: boolean;
+    note: string;
+  };
 }
+
+export const LOCAL_CLI_FORK_RECONSTRUCTED_NOTE =
+  "该轮次不是会话的最后一轮，CLI 原生 fork 无法截断到任意回复；已由本地事件记录重建新会话（降级），下一轮会把已有对话作为文本上下文注入。";
+
+export const LOCAL_CLI_FORK_NATIVE_NOTE =
+  "已标记为 CLI 原生 fork（下一轮发送时由 CLI 复制原生历史并生成独立会话 ID）。";
+
+export const LOCAL_CLI_REWIND_NOTE =
+  "对话回退直接截断原会话的本地记录并解除原生会话绑定（下一轮以文本上下文重建，CLI 原生历史无法截断）；代码回退仅作用于本会话受管 worktree 的快照，执行前会把当前工作区改动备份到 git ref。";
 
 export const LOCAL_CLI_INTERACT_FALLBACK =
   "当前本地 CLI 适配层未开放交互式提问/审批（interact 不可用）。需要审批或交互时，请在原生 Claude Code / Codex 客户端处理；工作台不会自动放行工具调用。";
@@ -160,6 +227,11 @@ export const LOCAL_CLI_CHANNELS = {
   sendTurn: "localCli:sendTurn",
   stopTurn: "localCli:stopTurn",
   cancelQueued: "localCli:cancelQueued",
+  forkSession: "localCli:forkSession",
+  rerunTurn: "localCli:rerunTurn",
+  rewindSession: "localCli:rewindSession",
+  deleteSession: "localCli:deleteSession",
+  deleteWorktree: "localCli:deleteWorktree",
   capabilities: "localCli:capabilities",
   event: "localCli:event",
   queue: "localCli:queue",
@@ -170,6 +242,52 @@ export interface LocalCliSendTurnResult {
   queueId: string;
   /** true 表示会话正忙，本条已进入待发队列而非立即启动。 */
   queued: boolean;
+}
+
+export interface LocalCliForkResult {
+  session: LocalCliSessionView;
+  mode: "native" | "reconstructed";
+  note: string;
+}
+
+export interface LocalCliRerunResult {
+  session: LocalCliSessionView;
+  turnId: string;
+  queueId: string;
+  queued: boolean;
+  sourceTurnId: string;
+  note: string;
+}
+
+export interface LocalCliRewindResult {
+  session: LocalCliSessionView;
+  scope: LocalCliRewindScope;
+  conversationRewound: boolean;
+  codeRewound: boolean;
+  removedTurns: number;
+  /** 代码恢复前备份当前工作区（含未跟踪文件）的 git ref。 */
+  backupRef?: string;
+  note: string;
+}
+
+export interface LocalCliDeleteSessionOptions {
+  deleteWorktree?: boolean;
+}
+
+export interface LocalCliDeleteSessionResult {
+  sessionId: string;
+  worktreeRemoved: boolean;
+  worktreePath?: string;
+  note: string;
+}
+
+export interface LocalCliDeleteWorktreeResult {
+  sessionId: string;
+  removedPath: string;
+  branch: string;
+  /** 删除 worktree 后会话 cwd 回退到的仓库根目录。 */
+  cwd: string;
+  note: string;
 }
 
 /** 暴露在 `window.localCliApi` 上的 renderer 端 API 面。 */
@@ -187,6 +305,23 @@ export interface LocalCliApi {
     sessionId: string,
     queueId: string,
   ): Promise<LocalCliQueueEntry | null>;
+  /** 从指定轮次分叉出新会话（继承到该轮为止的历史，原会话不受影响）。 */
+  forkSession(sessionId: string, turnId: string): Promise<LocalCliForkResult>;
+  /** 从指定轮次按原 agent / model / effort 在新会话中重跑该轮 prompt。 */
+  rerunTurn(sessionId: string, turnId: string): Promise<LocalCliRerunResult>;
+  /** 回退到指定回复：只恢复对话 / 只恢复代码 / 两者。 */
+  rewindSession(
+    sessionId: string,
+    turnId: string,
+    scope: LocalCliRewindScope,
+  ): Promise<LocalCliRewindResult>;
+  /** 删除会话；可选择同时删除其受管 worktree。 */
+  deleteSession(
+    sessionId: string,
+    options?: LocalCliDeleteSessionOptions,
+  ): Promise<LocalCliDeleteSessionResult>;
+  /** 删除会话的受管 worktree（需无未提交改动且会话未运行）。 */
+  deleteWorktree(sessionId: string): Promise<LocalCliDeleteWorktreeResult>;
   capabilities(): Promise<LocalCliCapabilityReport>;
   /** 订阅主进程推送的事件记录；返回取消订阅函数。 */
   onEvent(cb: (record: LocalCliEventRecord) => void): () => void;

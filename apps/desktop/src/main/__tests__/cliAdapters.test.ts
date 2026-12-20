@@ -120,6 +120,58 @@ describe("本地 CLI 单轮", () => {
     },
   );
 
+  it("fork / effort 参数映射到两家 CLI，原生 fork 必须返回新会话 ID", async () => {
+    const model = "691/deepseek/deepseek-v4.1-flash-1214-free";
+    expect(adapters.claude.capabilities.fork).toBe(true);
+    expect(adapters.codex.capabilities.fork).toBe(true);
+    const claudeArgs = adapters.claude.args(id, model, {
+      fork: true,
+      effort: "high",
+    });
+    expect(claudeArgs.slice(claudeArgs.indexOf("--resume"))).toEqual([
+      "--resume",
+      id,
+      "--fork-session",
+    ]);
+    expect(claudeArgs[claudeArgs.indexOf("--effort") + 1]).toBe("high");
+    const codexArgs = adapters.codex.args(id, model, {
+      fork: true,
+      effort: "medium",
+    });
+    expect(codexArgs.slice(0, 3)).toEqual(["exec", "fork", "--json"]);
+    expect(codexArgs).toContain(id);
+    expect(codexArgs).not.toContain("resume");
+    expect(codexArgs).not.toContain("--sandbox");
+    expect(codexArgs).toContain("model_reasoning_effort=medium");
+    expect(codexArgs.at(-1)).toBe("-");
+
+    const forkId = "55555555-5555-4555-8555-555555555555";
+    const source = `console.log('${JSON.stringify({ type: "thread.started", thread_id: forkId })}'); console.log('${JSON.stringify(done)}')`;
+    const events = await collect(
+      runCli("codex", {
+        cwd: process.cwd(),
+        prompt: "hi",
+        sessionId: id,
+        forkSession: true,
+        command: [process.execPath, "-e", source, "--"],
+      }),
+    );
+    expect(events[0]).toEqual({ type: "session", sessionId: forkId });
+    expect(events.at(-1)).toEqual({ type: "done" });
+
+    const sameSource = `console.log('${JSON.stringify(init)}'); console.log('${JSON.stringify(done)}')`;
+    const same = await collect(
+      runCli("codex", {
+        cwd: process.cwd(),
+        prompt: "hi",
+        sessionId: id,
+        forkSession: true,
+        command: [process.execPath, "-e", sameSource, "--"],
+      }),
+    );
+    expect(same.at(-1)).toEqual({ type: "error", code: "protocol" });
+  });
+
   it("拒绝异常的模型名", async () => {
     await expect(
       collect(
@@ -131,6 +183,16 @@ describe("本地 CLI 单轮", () => {
         }),
       ),
     ).rejects.toThrow(/model/i);
+    await expect(
+      collect(
+        runCli("codex", {
+          cwd: process.cwd(),
+          prompt: "hi",
+          effort: "extreme",
+          command: [process.execPath, "-e", "", "--"],
+        }),
+      ),
+    ).rejects.toThrow(/effort/i);
   });
 
   it.each([

@@ -191,6 +191,49 @@ export class LocalCliSessionStore {
     });
   }
 
+  /** 整体替换某会话的事件日志（对话回退截断、分叉重置序号时使用）。 */
+  async replaceEvents(
+    id: string,
+    records: readonly LocalCliEventRecord[],
+  ): Promise<void> {
+    const path = this.eventPath(id);
+    for (const record of records) {
+      if (record.session_id !== id || !isSafeCliSessionId(record.session_id)) {
+        throw new Error("Invalid local CLI event record");
+      }
+    }
+    await this.withLock(async () => {
+      if (!this.eventsDirReady) {
+        await mkdir(this.eventsDir(), { recursive: true });
+        this.eventsDirReady = true;
+      }
+      const data = records
+        .map((record) => `${JSON.stringify(record)}\n`)
+        .join("");
+      await writeFileAtomic(path, data);
+    });
+  }
+
+  /** 删除会话元数据与事件日志。 */
+  async deleteSession(id: string): Promise<boolean> {
+    if (!isSafeCliSessionId(id)) {
+      throw new Error("Invalid local CLI session id");
+    }
+    const path = this.eventPath(id);
+    return this.withLock(async () => {
+      const sessions = await this.loadIndexLocked();
+      const next = sessions.filter((s) => s.id !== id);
+      if (next.length === sessions.length) return false;
+      await this.saveIndexLocked(next);
+      try {
+        await unlink(path);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+      }
+      return true;
+    });
+  }
+
   async readEvents(id: string): Promise<LocalCliEventRecord[]> {
     const path = this.eventPath(id);
     let raw: string;

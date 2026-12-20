@@ -52,6 +52,8 @@ export function LocalCliPage() {
   const [agent, setAgent] = useState<LocalCliAgent>("claude");
   const [cwd, setCwd] = useState("");
   const [model, setModel] = useState("");
+  const [worktreeEnabled, setWorktreeEnabled] = useState(false);
+  const [worktreeBranch, setWorktreeBranch] = useState("");
   const [creating, setCreating] = useState(false);
 
   const refreshSessions = useCallback(async () => {
@@ -133,14 +135,25 @@ export function LocalCliPage() {
     setCreating(true);
     setError(null);
     const trimmedModel = model.trim();
+    const trimmedBranch = worktreeBranch.trim();
     try {
       const created = await api.createSession({
         agent,
         cwd,
         ...(trimmedModel ? { model: trimmedModel } : {}),
+        ...(worktreeEnabled
+          ? {
+              worktree: {
+                enabled: true,
+                ...(trimmedBranch ? { branch: trimmedBranch } : {}),
+              },
+            }
+          : {}),
       });
       setShowCreate(false);
       setModel("");
+      setWorktreeEnabled(false);
+      setWorktreeBranch("");
       await refreshSessions();
       navigate(`/local-cli/${created.session.id}`);
     } catch (err) {
@@ -300,6 +313,28 @@ export function LocalCliPage() {
                   placeholder="留空使用原生配置"
                 />
               </div>
+              <label className="flex items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  aria-label="在独立 worktree 中运行"
+                  checked={worktreeEnabled}
+                  onChange={(event) => setWorktreeEnabled(event.target.checked)}
+                />
+                <span>在独立 worktree 中运行（git 工作区）</span>
+              </label>
+              {worktreeEnabled ? (
+                <div className="block space-y-1">
+                  <span className="text-xs text-muted-foreground">
+                    worktree 分支（可选）
+                  </span>
+                  <Input
+                    aria-label="worktree 分支（可选）"
+                    value={worktreeBranch}
+                    onChange={(event) => setWorktreeBranch(event.target.value)}
+                    placeholder="留空自动生成 local-cli/…"
+                  />
+                </div>
+              ) : null}
               <Button type="submit" disabled={creating || !cwd}>
                 {creating ? "创建中…" : "创建会话"}
               </Button>

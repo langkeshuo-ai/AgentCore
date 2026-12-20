@@ -14,6 +14,7 @@ import {
   type LocalCliCapabilityReport,
   type LocalCliEventRecord,
   type LocalCliQueueEntry,
+  type LocalCliRewindScope,
   type LocalCliSessionDetail,
   type LocalCliSessionView,
 } from "@shared/local-cli-contract";
@@ -88,6 +89,11 @@ export function LocalCliPane({
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [rewindTurnId, setRewindTurnId] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteWorktreeToo, setDeleteWorktreeToo] = useState(false);
 
   useEffect(() => {
     if (!sessionId) {
@@ -101,6 +107,11 @@ export function LocalCliPane({
     }
     let cancelled = false;
     setError(null);
+    setNotice(null);
+    setBusyAction(null);
+    setRewindTurnId(null);
+    setConfirmDelete(false);
+    setDeleteWorktreeToo(false);
     setDetail(null);
     setEvents([]);
     setRunning(false);
@@ -228,6 +239,99 @@ export function LocalCliPane({
     }
   }
 
+  async function refreshDetail(): Promise<void> {
+    if (!sessionId) return;
+    const loaded = await api.getSession(sessionId);
+    setDetail(loaded);
+    setEvents(loaded.events);
+    setRunning(loaded.running);
+    setQueue(loaded.queue ?? []);
+  }
+
+  async function handleFork(turnId: string) {
+    if (!sessionId) return;
+    setBusyAction(`fork:${turnId}`);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await api.forkSession(sessionId, turnId);
+      onSessionsChanged();
+      onSelectSession(result.session.session.id);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleRerun(turnId: string) {
+    if (!sessionId) return;
+    setBusyAction(`rerun:${turnId}`);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await api.rerunTurn(sessionId, turnId);
+      onSessionsChanged();
+      onSelectSession(result.session.session.id);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleRewind(turnId: string, scope: LocalCliRewindScope) {
+    if (!sessionId) return;
+    setBusyAction(`rewind:${turnId}:${scope}`);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await api.rewindSession(sessionId, turnId, scope);
+      setRewindTurnId(null);
+      setNotice(result.note);
+      await refreshDetail();
+      onSessionsChanged();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleDeleteWorktree() {
+    if (!sessionId) return;
+    setBusyAction("delete-worktree");
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await api.deleteWorktree(sessionId);
+      setNotice(result.note);
+      await refreshDetail();
+      onSessionsChanged();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleDeleteSession() {
+    if (!sessionId) return;
+    setBusyAction("delete-session");
+    setError(null);
+    try {
+      await api.deleteSession(sessionId, {
+        ...(deleteWorktreeToo ? { deleteWorktree: true } : {}),
+      });
+      onSessionsChanged();
+      onClose();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
   function onDraftKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (
       event.key === "Enter" &&
@@ -282,6 +386,36 @@ export function LocalCliPane({
             {currentSession.model ? (
               <Badge tone="muted">模型 {currentSession.model}</Badge>
             ) : null}
+            {currentSession.worktree ? (
+              <span
+                className="flex items-center gap-1"
+                data-testid="local-cli-worktree"
+                title={`${currentSession.worktree.branch} @ ${currentSession.worktree.path}`}
+              >
+                <Badge tone="muted">
+                  worktree {currentSession.worktree.branch}
+                </Badge>
+                <span
+                  className="max-w-[14rem] truncate text-xs text-muted-foreground"
+                  data-testid="local-cli-worktree-path"
+                >
+                  {currentSession.worktree.path}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={running || busyAction === "delete-worktree"}
+                  title={
+                    running
+                      ? "会话运行中，请先停止再删除 worktree"
+                      : "删除该受管 worktree（有未提交改动时会拒绝）"
+                  }
+                  onClick={() => void handleDeleteWorktree()}
+                >
+                  删除 worktree
+                </Button>
+              </span>
+            ) : null}
             {running ? <Badge tone="primary">运行中</Badge> : null}
             {focused ? <Badge tone="primary">聚焦</Badge> : null}
           </>
@@ -324,6 +458,21 @@ export function LocalCliPane({
               聚焦
             </Button>
           ) : null}
+          {sessionId ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={running || busyAction === "delete-session"}
+              title={
+                running
+                  ? "会话运行中，请先停止再删除会话"
+                  : "删除会话（可选同时删除受管 worktree）"
+              }
+              onClick={() => setConfirmDelete((value) => !value)}
+            >
+              删除会话
+            </Button>
+          ) : null}
           <Button
             variant="ghost"
             size="sm"
@@ -335,12 +484,57 @@ export function LocalCliPane({
         </div>
       </div>
 
+      {confirmDelete && sessionId ? (
+        <div
+          data-testid="local-cli-delete-confirm"
+          className="flex flex-wrap items-center gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs"
+        >
+          <span>确认删除该会话？</span>
+          {currentSession?.worktree ? (
+            <label className="flex items-center gap-1">
+              <input
+                type="checkbox"
+                aria-label="同时删除 worktree"
+                checked={deleteWorktreeToo}
+                onChange={(event) => setDeleteWorktreeToo(event.target.checked)}
+              />
+              <span>同时删除 worktree</span>
+            </label>
+          ) : null}
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busyAction === "delete-session"}
+            onClick={() => void handleDeleteSession()}
+          >
+            确认删除
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setConfirmDelete(false)}
+          >
+            取消删除
+          </Button>
+        </div>
+      ) : null}
+
       {error ? (
         <div
           role="alert"
           className="border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive"
         >
           {error}
+        </div>
+      ) : null}
+
+      {notice ? (
+        <div
+          role="status"
+          data-testid="local-cli-notice"
+          className="border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground"
+        >
+          {notice}
         </div>
       ) : null}
 
@@ -440,6 +634,146 @@ export function LocalCliPane({
                         </span>
                       ) : null}
                     </div>
+                  </div>
+                  <div
+                    className="flex flex-wrap items-center gap-1"
+                    data-testid="local-cli-turn-actions"
+                  >
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      data-testid="local-cli-fork-turn"
+                      disabled={
+                        running ||
+                        busyAction !== null ||
+                        turn.finishReason === null
+                      }
+                      title={
+                        running
+                          ? "会话运行中，请先停止后再分叉"
+                          : turn.finishReason === null
+                            ? "只能从已完成的回复处分叉"
+                            : "从该回复分叉出新会话（继承到此为止的历史）"
+                      }
+                      onClick={() => void handleFork(turn.turnId)}
+                    >
+                      分叉
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      data-testid="local-cli-rerun-turn"
+                      disabled={
+                        running || busyAction !== null || !turn.prompt.trim()
+                      }
+                      title={
+                        running
+                          ? "会话运行中，请先停止后再重跑"
+                          : !turn.prompt.trim()
+                            ? "该轮次没有可重跑的提示词"
+                            : "按原 agent / model / effort 在新会话中重跑该轮"
+                      }
+                      onClick={() => void handleRerun(turn.turnId)}
+                    >
+                      重跑
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      data-testid="local-cli-rewind-turn"
+                      disabled={
+                        running ||
+                        busyAction !== null ||
+                        turn.finishReason === null
+                      }
+                      title={
+                        running
+                          ? "会话运行中，请先停止后再回退"
+                          : turn.finishReason === null
+                            ? "只能回退到已完成的回复"
+                            : "回退到该回复：可选择只恢复对话 / 只恢复代码 / 两者"
+                      }
+                      onClick={() =>
+                        setRewindTurnId((current) =>
+                          current === turn.turnId ? null : turn.turnId,
+                        )
+                      }
+                    >
+                      回退
+                    </Button>
+                    {rewindTurnId === turn.turnId ? (
+                      <span
+                        className="flex flex-wrap items-center gap-1"
+                        data-testid="local-cli-rewind-menu"
+                      >
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          data-testid="local-cli-rewind-conversation"
+                          disabled={busyAction !== null}
+                          onClick={() =>
+                            void handleRewind(turn.turnId, "conversation")
+                          }
+                        >
+                          仅对话
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          data-testid="local-cli-rewind-code"
+                          disabled={
+                            busyAction !== null ||
+                            !currentSession?.worktree ||
+                            !currentSession?.snapshots?.some(
+                              (item) => item.turnId === turn.turnId,
+                            )
+                          }
+                          title={
+                            !currentSession?.worktree
+                              ? "当前会话没有受管 worktree，无法只恢复代码"
+                              : !currentSession?.snapshots?.some(
+                                    (item) => item.turnId === turn.turnId,
+                                  )
+                                ? "该轮次没有代码快照，无法只恢复代码"
+                                : "恢复受管 worktree 到该轮次后的代码快照（先备份当前改动）"
+                          }
+                          onClick={() => void handleRewind(turn.turnId, "code")}
+                        >
+                          仅代码
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          data-testid="local-cli-rewind-both"
+                          disabled={
+                            busyAction !== null ||
+                            !currentSession?.worktree ||
+                            !currentSession?.snapshots?.some(
+                              (item) => item.turnId === turn.turnId,
+                            )
+                          }
+                          title={
+                            !currentSession?.worktree
+                              ? "当前会话没有受管 worktree，无法恢复代码"
+                              : !currentSession?.snapshots?.some(
+                                    (item) => item.turnId === turn.turnId,
+                                  )
+                                ? "该轮次没有代码快照，无法恢复代码"
+                                : "同时截断对话记录并恢复该轮次代码快照"
+                          }
+                          onClick={() => void handleRewind(turn.turnId, "both")}
+                        >
+                          两者
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setRewindTurnId(null)}
+                        >
+                          取消
+                        </Button>
+                      </span>
+                    ) : null}
                   </div>
                 </article>
               ))

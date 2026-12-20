@@ -13,6 +13,10 @@ export interface CliTurn {
   sessionId?: string;
   /** 可选。显式传给 CLI，覆盖原生配置里的默认模型。 */
   model?: string;
+  /** 可选推理强度：Claude `--effort`，Codex `model_reasoning_effort`。 */
+  effort?: string;
+  /** 配合 `sessionId`：请求 CLI 原生 fork 出新会话（返回的新会话 ID 必须与源不同）。 */
+  forkSession?: boolean;
   signal?: AbortSignal;
   /** 仅限主进程受信配置，禁止从 IPC 原样透传。 */
   command?: readonly [string, ...string[]];
@@ -89,8 +93,13 @@ export async function* runCli(
   const { sessionId, signal, cwd } = turn;
   if (sessionId !== undefined && !uuid.test(sessionId))
     throw new Error("Invalid session ID");
+  if (turn.forkSession && !sessionId)
+    throw new Error("Fork requires a source session ID");
   if (turn.model !== undefined && !/^[\x21-\x7e]{1,200}$/.test(turn.model))
     throw new Error("Invalid model");
+  const effortPattern = /^(minimal|low|medium|high|xhigh|max)$/;
+  if (turn.effort !== undefined && !effortPattern.test(turn.effort))
+    throw new Error("Invalid effort");
   if (!isAbsolute(cwd) || !turn.prompt.trim())
     throw new Error("Expected absolute cwd and prompt");
   if (signal?.aborted) return yield { type: "stopped" };
@@ -100,7 +109,13 @@ export async function* runCli(
   const decode = adapter.decoder();
   const child = spawn(
     bin,
-    [...prefix, ...adapter.args(sessionId, turn.model)],
+    [
+      ...prefix,
+      ...adapter.args(sessionId, turn.model, {
+        ...(turn.forkSession ? { fork: true } : {}),
+        ...(turn.effort ? { effort: turn.effort } : {}),
+      }),
+    ],
     {
       cwd,
       windowsHide: true,
@@ -148,7 +163,8 @@ export async function* runCli(
           if (
             started ||
             !uuid.test(event.sessionId) ||
-            (sessionId && sessionId !== event.sessionId)
+            (sessionId && !turn.forkSession && sessionId !== event.sessionId) ||
+            (turn.forkSession && sessionId && sessionId === event.sessionId)
           )
             throw new Error("Session mismatch");
           started = true;

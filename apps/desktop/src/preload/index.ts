@@ -385,6 +385,23 @@ const localCliApi: LocalCliApi = {
       sessionId,
       queueId,
     }),
+  forkSession: (sessionId, turnId) =>
+    ipcRenderer.invoke(LOCAL_CLI_CHANNELS.forkSession, { sessionId, turnId }),
+  rerunTurn: (sessionId, turnId) =>
+    ipcRenderer.invoke(LOCAL_CLI_CHANNELS.rerunTurn, { sessionId, turnId }),
+  rewindSession: (sessionId, turnId, scope) =>
+    ipcRenderer.invoke(LOCAL_CLI_CHANNELS.rewindSession, {
+      sessionId,
+      turnId,
+      scope,
+    }),
+  deleteSession: (sessionId, options) =>
+    ipcRenderer.invoke(LOCAL_CLI_CHANNELS.deleteSession, {
+      sessionId,
+      ...(options?.deleteWorktree ? { deleteWorktree: true } : {}),
+    }),
+  deleteWorktree: (sessionId) =>
+    ipcRenderer.invoke(LOCAL_CLI_CHANNELS.deleteWorktree, { sessionId }),
   capabilities: () => ipcRenderer.invoke(LOCAL_CLI_CHANNELS.capabilities),
   onEvent: (cb) => {
     const listener = (_e: unknown, payload: LocalCliEventRecord) => cb(payload);
