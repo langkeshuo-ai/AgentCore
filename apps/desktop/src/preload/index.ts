@@ -376,8 +376,12 @@ const localCliApi: LocalCliApi = {
     ipcRenderer.invoke(LOCAL_CLI_CHANNELS.createSession, input),
   getSession: (sessionId) =>
     ipcRenderer.invoke(LOCAL_CLI_CHANNELS.getSession, { sessionId }),
-  sendTurn: (sessionId, prompt) =>
-    ipcRenderer.invoke(LOCAL_CLI_CHANNELS.sendTurn, { sessionId, prompt }),
+  sendTurn: (sessionId, prompt, mode) =>
+    ipcRenderer.invoke(LOCAL_CLI_CHANNELS.sendTurn, {
+      sessionId,
+      prompt,
+      ...(mode ? { mode } : {}),
+    }),
   stopTurn: (sessionId) =>
     ipcRenderer.invoke(LOCAL_CLI_CHANNELS.stopTurn, { sessionId }),
   cancelQueued: (sessionId, queueId) =>
@@ -385,6 +389,10 @@ const localCliApi: LocalCliApi = {
       sessionId,
       queueId,
     }),
+  pauseQueue: (sessionId) =>
+    ipcRenderer.invoke(LOCAL_CLI_CHANNELS.pauseQueue, { sessionId }),
+  resumeQueue: (sessionId) =>
+    ipcRenderer.invoke(LOCAL_CLI_CHANNELS.resumeQueue, { sessionId }),
   forkSession: (sessionId, turnId) =>
     ipcRenderer.invoke(LOCAL_CLI_CHANNELS.forkSession, { sessionId, turnId }),
   rerunTurn: (sessionId, turnId) =>

@@ -47,6 +47,9 @@ export type LocalCliQueueEntryStatus =
   | "failed"
   | "cancelled";
 
+/** 发送模式：排队（send）/ 引导（steer，当前 CLI 不支持时降级排队）/ 插队（jump，打断当前轮立即执行）。 */
+export type LocalCliSendMode = "send" | "steer" | "jump";
+
 /** 一条进入会话待发队列的消息（运行中追加的消息排到下一轮）。 */
 export interface LocalCliQueueEntry {
   id: string;
@@ -55,6 +58,11 @@ export interface LocalCliQueueEntry {
   status: LocalCliQueueEntryStatus;
   turnId: string;
   enqueuedAt: string;
+  /** 入队时的发送模式；旧数据缺省按 send 处理。 */
+  mode?: LocalCliSendMode;
+  /** 入队时锁定的模型 / 推理强度，后续会话配置变化不影响该条目。 */
+  model?: string;
+  effort?: string;
   startedAt?: string;
   finishedAt?: string;
   error?: string;
@@ -64,6 +72,9 @@ export interface LocalCliQueueEntry {
 export interface LocalCliQueueSnapshot {
   sessionId: string;
   entries: LocalCliQueueEntry[];
+  /** 队列是否因用户暂停或上一轮失败 / 停止而暂停；暂停时不会自动发送下一条。 */
+  paused?: boolean;
+  pauseReason?: string;
 }
 
 /** 会话级受管 worktree 信息（会话 cwd 即此检出目录）。 */
@@ -177,6 +188,9 @@ export interface LocalCliSessionDetail {
   events: LocalCliEventRecord[];
   /** 当前会话的待发队列（含最近终态条目，供界面查看）。 */
   queue: LocalCliQueueEntry[];
+  /** 队列暂停状态与原因（旧数据缺省为未暂停）。 */
+  queuePaused?: boolean;
+  queuePauseReason?: string;
 }
 
 export interface LocalCliCapabilityReport {
@@ -220,6 +234,12 @@ export const LOCAL_CLI_INTERACT_FALLBACK =
 export const LOCAL_CLI_STEER_FALLBACK =
   "当前本地 CLI 适配层未开放轮次中追加指令（steer）：运行中发送的消息会进入该会话队列，上一轮结束后按顺序发出。";
 
+export const LOCAL_CLI_QUEUE_PAUSED_STOPPED =
+  "上一轮已停止，队列已暂停；恢复队列后才会发送剩余消息。";
+
+export const LOCAL_CLI_QUEUE_PAUSED_FAILED =
+  "上一轮失败，队列已暂停；恢复队列后才会发送剩余消息。";
+
 export const LOCAL_CLI_CHANNELS = {
   listSessions: "localCli:listSessions",
   createSession: "localCli:createSession",
@@ -227,6 +247,8 @@ export const LOCAL_CLI_CHANNELS = {
   sendTurn: "localCli:sendTurn",
   stopTurn: "localCli:stopTurn",
   cancelQueued: "localCli:cancelQueued",
+  pauseQueue: "localCli:pauseQueue",
+  resumeQueue: "localCli:resumeQueue",
   forkSession: "localCli:forkSession",
   rerunTurn: "localCli:rerunTurn",
   rewindSession: "localCli:rewindSession",
@@ -297,7 +319,11 @@ export interface LocalCliApi {
     input: LocalCliCreateSessionInput,
   ): Promise<LocalCliSessionView>;
   getSession(sessionId: string): Promise<LocalCliSessionDetail>;
-  sendTurn(sessionId: string, prompt: string): Promise<LocalCliSendTurnResult>;
+  sendTurn(
+    sessionId: string,
+    prompt: string,
+    mode?: LocalCliSendMode,
+  ): Promise<LocalCliSendTurnResult>;
   /** 停止当前运行中的轮次；没有运行中的轮次时返回 false。 */
   stopTurn(sessionId: string): Promise<boolean>;
   /** 取消一条仍在排队（尚未发送）的消息；成功返回被取消的条目，否则 null。 */
@@ -305,6 +331,10 @@ export interface LocalCliApi {
     sessionId: string,
     queueId: string,
   ): Promise<LocalCliQueueEntry | null>;
+  /** 暂停队列：当前轮结束后不再自动发送下一条，直到恢复。 */
+  pauseQueue(sessionId: string): Promise<LocalCliQueueSnapshot>;
+  /** 恢复队列并继续发送排队的消息。 */
+  resumeQueue(sessionId: string): Promise<LocalCliQueueSnapshot>;
   /** 从指定轮次分叉出新会话（继承到该轮为止的历史，原会话不受影响）。 */
   forkSession(sessionId: string, turnId: string): Promise<LocalCliForkResult>;
   /** 从指定轮次按原 agent / model / effort 在新会话中重跑该轮 prompt。 */

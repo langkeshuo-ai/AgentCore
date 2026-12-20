@@ -113,6 +113,12 @@ function makeApi(overrides: Partial<LocalCliApi> = {}): LocalCliApi {
     }),
     stopTurn: vi.fn().mockResolvedValue(true),
     cancelQueued: vi.fn().mockResolvedValue(null),
+    pauseQueue: vi
+      .fn()
+      .mockResolvedValue({ sessionId: "s1", entries: [], paused: true }),
+    resumeQueue: vi
+      .fn()
+      .mockResolvedValue({ sessionId: "s1", entries: [], paused: false }),
     forkSession: vi.fn(),
     rerunTurn: vi.fn(),
     rewindSession: vi.fn(),
@@ -617,6 +623,64 @@ describe("LocalCliPage", () => {
     await waitFor(() => expect(entries[2].dataset.status).toBe("cancelled"));
     expect((screen.getByLabelText("消息") as HTMLTextAreaElement).value).toBe(
       "被召回",
+    );
+  }, 20000);
+
+  it("队列暂停后可恢复，运行中可插队发送", async () => {
+    const meta = sessionMeta();
+    const entry = queueEntry({ id: "q1", prompt: "排队消息" });
+    const pauseQueue = vi.fn(async () => ({
+      sessionId: "s1",
+      entries: [entry],
+      paused: true,
+      pauseReason: "队列已暂停，恢复后继续发送剩余消息。",
+    }));
+    const resumeQueue = vi.fn(async () => ({
+      sessionId: "s1",
+      entries: [entry],
+      paused: false,
+    }));
+    const sendTurn = vi
+      .fn()
+      .mockResolvedValue({ turnId: "t2", queueId: "q2", queued: true });
+    const api = makeApi({
+      listSessions: vi.fn().mockResolvedValue([view(meta, true)]),
+      getSession: vi.fn().mockResolvedValue({
+        session: meta,
+        running: true,
+        capabilities: CAPS,
+        events: [],
+        queue: [entry],
+        queuePaused: true,
+        queuePauseReason: "队列已暂停，恢复后继续发送剩余消息。",
+      } satisfies LocalCliSessionDetail),
+      sendTurn,
+      pauseQueue,
+      resumeQueue,
+    });
+    vi.stubGlobal("localCliApi", api);
+    vi.stubGlobal("fsApi", { listRoots: vi.fn().mockResolvedValue(ROOTS) });
+
+    renderPage("/local-cli/s1");
+    const queue = await screen.findByTestId("local-cli-queue");
+    expect(within(queue).getByText("已暂停")).toBeTruthy();
+    expect(
+      within(queue).getByText("队列已暂停，恢复后继续发送剩余消息。"),
+    ).toBeTruthy();
+    fireEvent.click(within(queue).getByRole("button", { name: "恢复队列" }));
+    await waitFor(() => expect(resumeQueue).toHaveBeenCalledWith("s1"));
+    const pauseButton = await within(queue).findByRole("button", {
+      name: "暂停队列",
+    });
+    fireEvent.click(pauseButton);
+    await waitFor(() => expect(pauseQueue).toHaveBeenCalledWith("s1"));
+
+    fireEvent.change(screen.getByLabelText("消息"), {
+      target: { value: "插队指令" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "插队" }));
+    await waitFor(() =>
+      expect(sendTurn).toHaveBeenCalledWith("s1", "插队指令", "jump"),
     );
   }, 20000);
 

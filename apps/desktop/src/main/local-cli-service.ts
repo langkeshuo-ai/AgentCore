@@ -14,6 +14,7 @@ import type {
   LocalCliEventRecord,
   LocalCliQueueSnapshot,
   LocalCliRewindScope,
+  LocalCliSendMode,
 } from "@shared/local-cli-contract";
 import { LOCAL_CLI_CHANNELS } from "@shared/local-cli-contract";
 import { BrowserWindow, app, ipcMain } from "electron";
@@ -205,9 +206,15 @@ export function registerLocalCliIpc(): void {
 
   ipcMain.handle(LOCAL_CLI_CHANNELS.sendTurn, (_e, raw: unknown) => {
     const args = requireObject(raw);
+    const mode =
+      args.mode === undefined ? "send" : requireString(args.mode, "mode");
+    if (mode !== "send" && mode !== "steer" && mode !== "jump") {
+      throw new Error("Invalid send mode");
+    }
     return current.send(
       requireString(args.sessionId, "sessionId"),
       requireString(args.prompt, "prompt"),
+      mode as LocalCliSendMode,
     );
   });
 
@@ -222,6 +229,16 @@ export function registerLocalCliIpc(): void {
       requireString(args.sessionId, "sessionId"),
       requireString(args.queueId, "queueId"),
     );
+  });
+
+  ipcMain.handle(LOCAL_CLI_CHANNELS.pauseQueue, (_e, raw: unknown) => {
+    const args = requireObject(raw);
+    return current.pauseQueue(requireString(args.sessionId, "sessionId"));
+  });
+
+  ipcMain.handle(LOCAL_CLI_CHANNELS.resumeQueue, (_e, raw: unknown) => {
+    const args = requireObject(raw);
+    return current.resumeQueue(requireString(args.sessionId, "sessionId"));
   });
 
   ipcMain.handle(LOCAL_CLI_CHANNELS.forkSession, (_e, raw: unknown) => {

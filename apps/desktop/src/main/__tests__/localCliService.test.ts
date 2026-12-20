@@ -183,6 +183,27 @@ describe("registerLocalCliIpc", () => {
     await expect(
       invoke(LOCAL_CLI_CHANNELS.cancelQueued, "not-an-object"),
     ).rejects.toThrow(/Invalid local CLI request/);
+    await expect(
+      invoke(LOCAL_CLI_CHANNELS.sendTurn, {
+        sessionId: created.session.id,
+        prompt: "hi",
+        mode: "bad",
+      }),
+    ).rejects.toThrow(/Invalid send mode/);
+    const pausedQueue = (await invoke(LOCAL_CLI_CHANNELS.pauseQueue, {
+      sessionId: created.session.id,
+    })) as { paused?: boolean };
+    expect(pausedQueue.paused).toBe(true);
+    const resumedQueue = (await invoke(LOCAL_CLI_CHANNELS.resumeQueue, {
+      sessionId: created.session.id,
+    })) as { paused?: boolean };
+    expect(resumedQueue.paused).toBe(false);
+    await expect(
+      invoke(LOCAL_CLI_CHANNELS.pauseQueue, "not-an-object"),
+    ).rejects.toThrow(/Invalid local CLI request/);
+    await expect(
+      invoke(LOCAL_CLI_CHANNELS.resumeQueue, { sessionId: "bad" }),
+    ).rejects.toThrow(/Invalid sessionId/);
     const caps = (await invoke(LOCAL_CLI_CHANNELS.capabilities)) as {
       interaction: { interact: boolean };
       steering: { supported: boolean };

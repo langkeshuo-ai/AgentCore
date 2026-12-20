@@ -15,6 +15,7 @@ import {
   type LocalCliEventRecord,
   type LocalCliQueueEntry,
   type LocalCliRewindScope,
+  type LocalCliSendMode,
   type LocalCliSessionDetail,
   type LocalCliSessionView,
 } from "@shared/local-cli-contract";
@@ -85,6 +86,8 @@ export function LocalCliPane({
   const [events, setEvents] = useState<LocalCliEventRecord[]>([]);
   const [running, setRunning] = useState(false);
   const [queue, setQueue] = useState<LocalCliQueueEntry[]>([]);
+  const [queuePaused, setQueuePaused] = useState(false);
+  const [queuePauseReason, setQueuePauseReason] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -101,6 +104,8 @@ export function LocalCliPane({
       setEvents([]);
       setRunning(false);
       setQueue([]);
+      setQueuePaused(false);
+      setQueuePauseReason(null);
       setDraft("");
       setError(null);
       return;
@@ -116,6 +121,8 @@ export function LocalCliPane({
     setEvents([]);
     setRunning(false);
     setQueue([]);
+    setQueuePaused(false);
+    setQueuePauseReason(null);
     setDraft("");
     void api
       .getSession(sessionId)
@@ -125,6 +132,8 @@ export function LocalCliPane({
         setEvents((prev) => mergeEvents(prev, loaded.events, sessionId));
         setRunning(loaded.running);
         setQueue(loaded.queue ?? []);
+        setQueuePaused(Boolean(loaded.queuePaused));
+        setQueuePauseReason(loaded.queuePauseReason ?? null);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -155,6 +164,8 @@ export function LocalCliPane({
         ? api.onQueue((snapshot) => {
             if (snapshot.sessionId !== sessionId) return;
             setQueue(snapshot.entries);
+            setQueuePaused(Boolean(snapshot.paused));
+            setQueuePauseReason(snapshot.pauseReason ?? null);
             onSessionsChanged();
           })
         : null;
@@ -183,12 +194,15 @@ export function LocalCliPane({
       ? (capabilityReport?.steering?.fallback ?? LOCAL_CLI_STEER_FALLBACK)
       : null;
 
-  async function handleSend() {
+  async function handleSend(mode: LocalCliSendMode = "send") {
     if (!sessionId || !draft.trim() || sending) return;
     setSending(true);
     setError(null);
     try {
-      const result = await api.sendTurn(sessionId, draft);
+      const result =
+        mode === "send"
+          ? await api.sendTurn(sessionId, draft)
+          : await api.sendTurn(sessionId, draft, mode);
       setDraft("");
       if (!result?.queued) setRunning(true);
       onSessionsChanged();
@@ -196,6 +210,42 @@ export function LocalCliPane({
       setError(errorMessage(err));
     } finally {
       setSending(false);
+    }
+  }
+
+  async function handlePauseQueue() {
+    if (!sessionId) return;
+    if (typeof api.pauseQueue !== "function") {
+      setError("当前客户端不支持暂停队列");
+      return;
+    }
+    setError(null);
+    try {
+      const snapshot = await api.pauseQueue(sessionId);
+      setQueue(snapshot.entries);
+      setQueuePaused(Boolean(snapshot.paused));
+      setQueuePauseReason(snapshot.pauseReason ?? null);
+      onSessionsChanged();
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }
+
+  async function handleResumeQueue() {
+    if (!sessionId) return;
+    if (typeof api.resumeQueue !== "function") {
+      setError("当前客户端不支持恢复队列");
+      return;
+    }
+    setError(null);
+    try {
+      const snapshot = await api.resumeQueue(sessionId);
+      setQueue(snapshot.entries);
+      setQueuePaused(Boolean(snapshot.paused));
+      setQueuePauseReason(snapshot.pauseReason ?? null);
+      onSessionsChanged();
+    } catch (err) {
+      setError(errorMessage(err));
     }
   }
 
@@ -246,6 +296,8 @@ export function LocalCliPane({
     setEvents(loaded.events);
     setRunning(loaded.running);
     setQueue(loaded.queue ?? []);
+    setQueuePaused(Boolean(loaded.queuePaused));
+    setQueuePauseReason(loaded.queuePauseReason ?? null);
   }
 
   async function handleFork(turnId: string) {
@@ -784,9 +836,34 @@ export function LocalCliPane({
               data-testid="local-cli-queue"
               className="max-h-32 shrink-0 space-y-1 overflow-y-auto border-t border-border bg-muted/20 px-3 py-2"
             >
-              <div className="text-xs font-medium text-muted-foreground">
-                消息队列
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                  <span>消息队列</span>
+                  {queuePaused ? <Badge tone="muted">已暂停</Badge> : null}
+                </div>
+                {queuePaused ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handleResumeQueue()}
+                  >
+                    恢复队列
+                  </Button>
+                ) : queue.some((entry) => entry.status === "queued") ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handlePauseQueue()}
+                  >
+                    暂停队列
+                  </Button>
+                ) : null}
               </div>
+              {queuePaused && queuePauseReason ? (
+                <div className="text-xs text-muted-foreground">
+                  {queuePauseReason}
+                </div>
+              ) : null}
               {queue.map((entry) => (
                 <div
                   key={entry.id}
@@ -797,6 +874,11 @@ export function LocalCliPane({
                   <Badge tone={queueTone(entry.status)}>
                     {localCliQueueStatusLabel(entry.status)}
                   </Badge>
+                  {entry.mode === "jump" ? (
+                    <Badge tone="primary">插队</Badge>
+                  ) : entry.mode === "steer" ? (
+                    <Badge tone="muted">引导</Badge>
+                  ) : null}
                   <span
                     className="min-w-0 flex-1 truncate"
                     title={entry.prompt}
@@ -849,6 +931,17 @@ export function LocalCliPane({
                 >
                   发送
                 </Button>
+                {running ? (
+                  <Button
+                    variant="outline"
+                    icon={<Crosshair size={14} />}
+                    onClick={() => void handleSend("jump")}
+                    disabled={sending || !draft.trim()}
+                    title="打断当前轮，立即执行这条指令"
+                  >
+                    插队
+                  </Button>
+                ) : null}
                 {running ? (
                   <Button
                     variant="outline"

@@ -17,6 +17,8 @@ import {
   LOCAL_CLI_FORK_NATIVE_NOTE,
   LOCAL_CLI_FORK_RECONSTRUCTED_NOTE,
   LOCAL_CLI_INTERACT_FALLBACK,
+  LOCAL_CLI_QUEUE_PAUSED_FAILED,
+  LOCAL_CLI_QUEUE_PAUSED_STOPPED,
   LOCAL_CLI_REWIND_NOTE,
   LOCAL_CLI_STEER_FALLBACK,
   type LocalCliAgent,
@@ -33,6 +35,7 @@ import {
   type LocalCliRerunResult,
   type LocalCliRewindResult,
   type LocalCliRewindScope,
+  type LocalCliSendMode,
   type LocalCliSendTurnResult,
   type LocalCliSessionDetail,
   type LocalCliSessionMeta,
@@ -61,6 +64,8 @@ export type RunTurn = (
 export interface CliSessionManagerOptions {
   /** `<userData>/cli-sessions` 之类的根目录。 */
   rootDir: string;
+  /** 所有会话同时运行中的轮次上限（默认 4）；超过时排队的轮次等待空闲槽位。 */
+  maxRunning?: number;
   /** 受管 worktree 的默认根目录；默认 `<rootDir>/worktrees`。 */
   worktreeRootDir?: string;
   /** 测试 / 脚本可注入；默认走真实 `runCli`。 */
@@ -258,7 +263,14 @@ interface ActiveTurn {
 interface SessionQueueState {
   entries: LocalCliQueueEntry[];
   runner: Promise<void> | null;
+  paused: boolean;
+  pauseReason?: string;
+  /** 当前正在运行的轮次是否因用户插队而被主动中止（不触发队列自动暂停）。 */
+  interruptingForJump?: boolean;
 }
+
+const SEND_MODES: readonly LocalCliSendMode[] = ["send", "steer", "jump"];
+const DEFAULT_MAX_RUNNING = 4;
 
 interface TurnOutcome {
   status: LocalCliTurnStatus;
@@ -279,6 +291,9 @@ export class CliSessionManager {
     target: string,
   ) => Promise<void> | void;
   private readonly worktreeRootDir: string;
+  private readonly maxRunning: number;
+  private runningSlots = 0;
+  private readonly slotWaiters: Array<() => void> = [];
   private readonly active = new Map<string, ActiveTurn>();
   private readonly queues = new Map<string, SessionQueueState>();
   private readonly queueListeners = new Set<
@@ -300,6 +315,11 @@ export class CliSessionManager {
       });
     this.worktreeRootDir =
       options.worktreeRootDir ?? join(options.rootDir, "worktrees");
+    const maxRunning = options.maxRunning ?? DEFAULT_MAX_RUNNING;
+    if (!Number.isInteger(maxRunning) || maxRunning < 1) {
+      throw new Error("Invalid maxRunning");
+    }
+    this.maxRunning = maxRunning;
     this.run =
       options.run ??
       ((agent, turn) =>
@@ -370,7 +390,43 @@ export class CliSessionManager {
     return {
       sessionId,
       entries: state.entries.map(copyQueueEntry),
+      paused: state.paused,
+      ...(state.pauseReason ? { pauseReason: state.pauseReason } : {}),
     };
+  }
+
+  private wakeSlotWaiters(): void {
+    for (const wake of this.slotWaiters.splice(0)) wake();
+  }
+
+  private async acquireSlot(state: SessionQueueState): Promise<boolean> {
+    while (this.runningSlots >= this.maxRunning) {
+      if (state.paused || this.shuttingDown) return false;
+      await new Promise<void>((resolve) => {
+        this.slotWaiters.push(resolve);
+      });
+    }
+    if (state.paused || this.shuttingDown) return false;
+    this.runningSlots += 1;
+    return true;
+  }
+
+  private releaseSlot(): void {
+    if (this.runningSlots > 0) this.runningSlots -= 1;
+    this.wakeSlotWaiters();
+  }
+
+  private ensureRunner(sessionId: string, state: SessionQueueState): void {
+    if (state.runner || state.paused || this.shuttingDown) return;
+    if (!state.entries.some((entry) => entry.status === "queued")) return;
+    const runner = this.processQueue(sessionId, state);
+    state.runner = runner;
+    void runner.finally(() => {
+      if (state.runner === runner) {
+        state.runner = null;
+        this.ensureRunner(sessionId, state);
+      }
+    });
   }
 
   private emitQueue(sessionId: string, state: SessionQueueState): void {
@@ -808,18 +864,22 @@ export class CliSessionManager {
       capabilities: defaultCapabilities(session.agent),
       events,
       queue: queue ? queue.entries.map(copyQueueEntry) : [],
+      queuePaused: queue?.paused ?? false,
+      ...(queue?.pauseReason ? { queuePauseReason: queue.pauseReason } : {}),
     };
   }
 
   /**
    * 发送一轮。立即返回 turnId / queueId；同一会话的轮次经待发队列串行执行，
-   * 会话正忙时新消息保持 queued 直到前一轮结束；不同会话各自独立运行。
-   * 参数非法 / 会话不存在时拒绝。
+   * 会话正忙或队列暂停时新消息保持 queued；不同会话各自独立运行并受全局运行上限约束。
+   * mode=steer 在 CLI 不支持轮内引导时降级为排队；mode=jump 会中止当前轮次后优先执行。
    */
   async send(
     sessionId: string,
     prompt: string,
+    mode: LocalCliSendMode = "send",
   ): Promise<LocalCliSendTurnResult> {
+    if (!SEND_MODES.includes(mode)) throw new Error("Invalid send mode");
     const session = await this.store.getSession(sessionId);
     if (!session) throw new Error("Local CLI session not found");
     if (typeof prompt !== "string" || !prompt.trim()) {
@@ -830,11 +890,13 @@ export class CliSessionManager {
     }
     let state = this.queues.get(sessionId);
     if (!state) {
-      state = { entries: [], runner: null };
+      state = { entries: [], runner: null, paused: false };
       this.queues.set(sessionId, state);
     }
     const busy =
       Boolean(state.runner) ||
+      state.paused ||
+      this.runningSlots >= this.maxRunning ||
       state.entries.some(
         (entry) => entry.status === "queued" || entry.status === "sending",
       );
@@ -845,16 +907,20 @@ export class CliSessionManager {
       status: "queued",
       turnId: randomUUID(),
       enqueuedAt: this.now().toISOString(),
+      mode,
+      ...(session.model ? { model: session.model } : {}),
+      ...(session.effort ? { effort: session.effort } : {}),
     };
     state.entries.push(entry);
     this.pruneQueue(state);
-    if (!state.runner) {
-      const runner = this.processQueue(sessionId, state);
-      state.runner = runner;
-      void runner.finally(() => {
-        if (state.runner === runner) state.runner = null;
-      });
+    if (mode === "jump") {
+      const active = this.active.get(sessionId);
+      if (active) {
+        state.interruptingForJump = true;
+        active.controller.abort();
+      }
     }
+    this.ensureRunner(sessionId, state);
     this.emitQueue(sessionId, state);
     return { turnId: entry.turnId, queueId: entry.id, queued: busy };
   }
@@ -882,6 +948,40 @@ export class CliSessionManager {
     return copyQueueEntry(entry);
   }
 
+  /** 暂停队列：当前运行中的轮次继续收尾，但不再自动发送下一条，直到恢复。 */
+  async pauseQueue(sessionId: string): Promise<LocalCliQueueSnapshot> {
+    if (!isSafeCliSessionId(sessionId)) throw new Error("Invalid sessionId");
+    const session = await this.store.getSession(sessionId);
+    if (!session) throw new Error("Local CLI session not found");
+    let state = this.queues.get(sessionId);
+    if (!state) {
+      state = { entries: [], runner: null, paused: false };
+      this.queues.set(sessionId, state);
+    }
+    state.paused = true;
+    state.pauseReason = "队列已暂停，恢复后继续发送剩余消息。";
+    this.wakeSlotWaiters();
+    this.emitQueue(sessionId, state);
+    return this.snapshotQueue(sessionId, state);
+  }
+
+  /** 恢复队列：清除暂停标记并继续发送排队的消息。 */
+  async resumeQueue(sessionId: string): Promise<LocalCliQueueSnapshot> {
+    if (!isSafeCliSessionId(sessionId)) throw new Error("Invalid sessionId");
+    const session = await this.store.getSession(sessionId);
+    if (!session) throw new Error("Local CLI session not found");
+    let state = this.queues.get(sessionId);
+    if (!state) {
+      state = { entries: [], runner: null, paused: false };
+      this.queues.set(sessionId, state);
+    }
+    state.paused = false;
+    state.pauseReason = undefined;
+    this.ensureRunner(sessionId, state);
+    this.emitQueue(sessionId, state);
+    return this.snapshotQueue(sessionId, state);
+  }
+
   /** 停止当前运行中的轮次；无运行中轮次返回 false。 */
   stop(sessionId: string): boolean {
     const active = this.active.get(sessionId);
@@ -893,6 +993,7 @@ export class CliSessionManager {
   /** 退出前中止所有运行中的轮次并取消剩余排队（不等待收尾）。 */
   shutdown(): void {
     this.shuttingDown = true;
+    this.wakeSlotWaiters();
     for (const active of this.active.values()) active.controller.abort();
   }
 
@@ -913,7 +1014,11 @@ export class CliSessionManager {
     // 让调用方先拿到 send 的返回值与初始队列快照。
     await Promise.resolve();
     for (;;) {
-      const next = state.entries.find((entry) => entry.status === "queued");
+      if (state.paused) break;
+      const next =
+        state.entries.find(
+          (entry) => entry.status === "queued" && entry.mode === "jump",
+        ) ?? state.entries.find((entry) => entry.status === "queued");
       if (!next) break;
       if (this.shuttingDown) {
         next.status = "cancelled";
@@ -921,12 +1026,25 @@ export class CliSessionManager {
         this.emitQueue(sessionId, state);
         continue;
       }
+      const acquired = await this.acquireSlot(state);
+      if (!acquired) {
+        if (this.shuttingDown) continue;
+        break;
+      }
+      if (state.paused || this.shuttingDown) {
+        this.releaseSlot();
+        if (this.shuttingDown) continue;
+        break;
+      }
       next.status = "sending";
       next.startedAt = this.now().toISOString();
       this.emitQueue(sessionId, state);
       let outcome: TurnOutcome;
       try {
-        outcome = await this.executeTurn(sessionId, next.turnId, next.prompt);
+        outcome = await this.executeTurn(sessionId, next.turnId, next.prompt, {
+          ...(next.model ? { model: next.model } : {}),
+          ...(next.effort ? { effort: next.effort } : {}),
+        });
       } catch (err) {
         outcome = {
           status: "failed",
@@ -935,6 +1053,8 @@ export class CliSessionManager {
               ? err.message
               : "本地 CLI 会话失败。",
         };
+      } finally {
+        this.releaseSlot();
       }
       next.finishedAt = this.now().toISOString();
       next.status =
@@ -944,8 +1064,24 @@ export class CliSessionManager {
             ? "cancelled"
             : "failed";
       if (outcome.error) next.error = outcome.error;
+      const wasJumpInterruption =
+        outcome.status === "stopped" && Boolean(state.interruptingForJump);
+      state.interruptingForJump = false;
       this.pruneQueue(state);
+      if (
+        !this.shuttingDown &&
+        outcome.status !== "completed" &&
+        !wasJumpInterruption &&
+        state.entries.some((entry) => entry.status === "queued")
+      ) {
+        state.paused = true;
+        state.pauseReason =
+          outcome.status === "stopped"
+            ? LOCAL_CLI_QUEUE_PAUSED_STOPPED
+            : LOCAL_CLI_QUEUE_PAUSED_FAILED;
+      }
       this.emitQueue(sessionId, state);
+      if (state.paused) break;
     }
   }
 
@@ -1052,6 +1188,7 @@ export class CliSessionManager {
     sessionId: string,
     turnId: string,
     prompt: string,
+    locked?: { model?: string; effort?: string },
   ): Promise<TurnOutcome> {
     const startedAt = this.now().getTime();
     const controller = new AbortController();
@@ -1114,8 +1251,12 @@ export class CliSessionManager {
           : session.nativeSessionId
             ? { sessionId: session.nativeSessionId }
             : {}),
-        ...(session.model ? { model: session.model } : {}),
-        ...(session.effort ? { effort: session.effort } : {}),
+        ...((locked?.model ?? session.model)
+          ? { model: locked?.model ?? session.model }
+          : {}),
+        ...((locked?.effort ?? session.effort)
+          ? { effort: locked?.effort ?? session.effort }
+          : {}),
         signal: controller.signal,
       })) {
         switch (event.type) {

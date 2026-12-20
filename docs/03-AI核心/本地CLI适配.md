@@ -199,18 +199,19 @@ pnpm conformance
 
 ### 边界与文件
 
-- 共享契约：`apps/desktop/src/shared/local-cli-contract.ts` 新增队列条目与状态（`queued` / `sending` / `completed` / `failed` / `cancelled`）、队列快照、`LocalCliSendTurnResult`、`steering` 能力报告与 `LOCAL_CLI_STEER_FALLBACK`；通道新增 `localCli:cancelQueued` 与队列广播 `localCli:queue`。
-- 主进程内核：`apps/desktop/src/main/cli-sessions/manager.ts` 为每个会话维护独立待发队列与消费循环。不同会话各自启动 CLI 子进程、各自事件流互不阻塞；同一会话仍串行消费，运行中追加的消息保持 `queued`，上一轮结束（含停止/失败）后按入队顺序自动发出。`send` 立即返回 `{ turnId, queueId, queued }`，其中 `turnId` 在入队时预分配，便于界面与 JSONL 对应。
-- 队列状态流转：入队 `queued` → 开始执行 `sending` → 轮次结束映射为 `completed` / `failed` / `cancelled`（用户停止当前轮次时该条目为 `cancelled`）。`cancelQueued(sessionId, queueId)` 只允许取消仍处于 `queued` 的条目并返回取消后的条目；已 `sending` 的条目返回 `null`，需用停止当前轮次。队列只在主进程内存中保存（每会话最多保留 50 条终态历史，重开应用清空），轮次事件与终态仍按原规则落 JSONL。参数校验沿用安全 UUID 约束，非法 `sessionId` / `queueId` 直接拒绝。
-- 主进程 IPC：`local-cli-service.ts` 注册 `localCli:cancelQueued`，并通过 `localCli:queue` 向所有窗口广播队列快照；原有事件 `localCli:event` 仍广播到所有窗口，工作区授权校验与路径安全约束不变。
-- preload / 渲染层：`window.localCliApi` 新增 `cancelQueued` 与 `onQueue`。`lib/localCliPanes.ts` 管理窗格布局纯函数与持久化（统一走 `uiStorage`，键 `agentcore:local-cli:panes`），`pages/local-cli/LocalCliPane.tsx` 为独立窗格，`LocalCliPage.tsx` 负责侧栏、新建会话与窗格网格。
+- 共享契约：`apps/desktop/src/shared/local-cli-contract.ts` 新增队列条目与状态（`queued` / `sending` / `completed` / `failed` / `cancelled`）、发送模式（`send` / `steer` / `jump`）、队列快照（含 `paused` / `pauseReason`）、`LocalCliSendTurnResult`、`steering` 能力报告与 `LOCAL_CLI_STEER_FALLBACK`；通道新增 `localCli:cancelQueued`、`localCli:pauseQueue`、`localCli:resumeQueue` 与队列广播 `localCli:queue`。
+- 主进程内核：`apps/desktop/src/main/cli-sessions/manager.ts` 为每个会话维护独立待发队列与消费循环。不同会话各自启动 CLI 子进程、各自事件流互不阻塞；同一会话仍串行消费，运行中追加的消息保持 `queued`，上一轮**正常完成**后按入队顺序自动发出；上一轮失败或停止时若仍有排队消息，队列自动暂停并标记原因，直到用户恢复。`send` 立即返回 `{ turnId, queueId, queued }`，其中 `turnId` 在入队时预分配，便于界面与 JSONL 对应；条目在入队时锁定当时的 `model` / `effort`。
+- 队列状态流转：入队 `queued` → 开始执行 `sending` → 轮次结束映射为 `completed` / `failed` / `cancelled`（用户停止当前轮次时该条目为 `cancelled`）。`cancelQueued(sessionId, queueId)` 只允许取消仍处于 `queued` 的条目并返回取消后的条目；已 `sending` 的条目返回 `null`，需用停止当前轮次。`pauseQueue(sessionId)` 在当前轮结束后停止继续发送（也可在等待时撤销）；`resumeQueue(sessionId)` 清除暂停并继续发送。`send(..., "jump")` 为插队：中止当前轮次后优先于已排队消息执行，这次中止不触发队列自动暂停。队列只在主进程内存中保存（每会话最多保留 50 条终态历史，重开应用清空），轮次事件与终态仍按原规则落 JSONL。参数校验沿用安全 UUID 约束，非法 `sessionId` / `queueId` / `mode` 直接拒绝。
+- 运行上限：`CliSessionManagerOptions.maxRunning`（默认 4）限制所有会话同时运行的轮次数；达到上限时后续排队轮次等待空闲槽位，槽位释放后自动继续，不丢失也不并发超限。`send` 在受上限阻塞时返回 `queued: true`。
+- 主进程 IPC：`local-cli-service.ts` 注册 `localCli:cancelQueued`、`localCli:pauseQueue`、`localCli:resumeQueue`，`sendTurn` 接受可选 `mode`（`send` / `steer` / `jump`），并通过 `localCli:queue` 向所有窗口广播队列快照（含暂停状态与原因）；原有事件 `localCli:event` 仍广播到所有窗口，工作区授权校验与路径安全约束不变。
+- preload / 渲染层：`window.localCliApi` 新增 `cancelQueued`、`pauseQueue`、`resumeQueue`、`onQueue`，`sendTurn` 支持可选 `mode`。`lib/localCliPanes.ts` 管理窗格布局纯函数与持久化（统一走 `uiStorage`，键 `agentcore:local-cli:panes`），`pages/local-cli/LocalCliPane.tsx` 为独立窗格，`LocalCliPage.tsx` 负责侧栏、新建会话与窗格网格。
 - 「召回」的最小定义：取消仍在排队的消息，并把其原文放回该窗格输入框；不撤销已开始发送或已完成的轮次。界面在同一队列行同时提供「召回」与「取消排队」（后者只取消不填充输入框）。
 
 ### 并行窗格 UI
 
 - 最多 4 个窗格：1 个单列，2 个左右并排，3–4 个 2×2 网格。每个窗格独立加载会话详情、订阅事件与队列、显示流式正文、工具调用、状态、输入框、发送与停止按钮；运行中仍可发送，消息进入该会话队列。
 - 支持「添加窗格」、窗格内「切换会话」下拉、侧栏点击会话放入当前聚焦窗格（若已在其他窗格则聚焦该窗格；同一会话不重复占两个窗格，切换时与原窗格交换会话）、窗格「聚焦」与「关闭窗格」（至少保留一个空窗格）。布局与聚焦窗格写入 `uiStorage`，重新打开页面（刷新）后恢复。
-- 队列面板显示每条消息的状态标签（排队中 / 发送中 / 完成 / 失败 / 已取消）；排队中的条目可召回或取消排队。侧栏列表实时显示会话运行态与排队数。
+- 队列面板显示每条消息的状态标签（排队中 / 发送中 / 完成 / 失败 / 已取消）与发送模式角标（插队 / 引导）；排队中的条目可召回或取消排队；队列暂停时显示「已暂停」与原因并提供「恢复队列」，未暂停且存在排队条目时提供「暂停队列」；运行中可在输入框旁点击「插队」发送当前指令。侧栏列表实时显示会话运行态与排队数。
 - `interact=false` 与 `steer=false` 均在窗格内显示提示（`data-testid="local-cli-interact-fallback"` / `local-cli-steer-fallback`），不把排队到下一轮伪称为运行中 steer。
 
 ### steer 实测（2026-12-20）
@@ -267,6 +268,27 @@ EVIDENCE C:\Users\C\AppData\Local\Temp\agentcore-local-cli-panes-OWvpDD\result.j
 
 同次 `result.json`：`passed: true`、`page_errors: []`、`concurrent_observed: true`；两个会话首轮时间区间重叠 94603ms 且 `overlap: true`；Claude 会话 3 个 `message_start` 依次为并发首轮、排队第一问、排队第二问，后两轮均在前一轮 `message_end` 之后开始，队列状态为 `completed,completed,completed,cancelled`（第四条为召回条目）；Codex 会话停止状态为「已停止」；刷新后窗格数量、会话顺序与聚焦窗格一致。证据目录含 `desktop-concurrent.png`、`desktop-queue.png`、`desktop-panes.png` 与 `result.json`。
 
+
+### 队列控制与运行上限（2026-12-20 续）
+
+- 暂停 / 恢复：手动暂停只阻止后续自动发送，当前运行中的轮次正常收尾；停止或失败导致自动暂停时，`queuePauseReason` 会说明原因（`LOCAL_CLI_QUEUE_PAUSED_STOPPED` / `LOCAL_CLI_QUEUE_PAUSED_FAILED`），队列快照与 `detail` 同步暴露 `paused` / `queuePaused`。
+- 插队：`send(sessionId, prompt, "jump")` 立即中止当前轮次并在下一轮优先执行插队条目；被中止轮次记为 `stopped` / `cancelled`，但不触发自动暂停。`steer` 仍按实测降级为排队，条目记录 `mode` 以便界面区分。
+- 运行上限：默认 4，可通过 `CliSessionManagerOptions.maxRunning` 调整；用全局槽位计数与等待队列保证多会话并发不超过上限，槽位释放后自动继续。
+- 验证（2026-12-20 续，exit 0）：
+
+```sh
+pnpm -C apps/desktop exec vitest run --no-file-parallelism \
+  --testTimeout=60000 --hookTimeout=60000 \
+  src/main/__tests__/cliSessions.test.ts \
+  src/main/__tests__/localCliService.test.ts \
+  src/renderer/pages/local-cli/__tests__/LocalCliPage.test.tsx
+# 3 files / 28 tests passed（cliSessions 15、localCliService 4、LocalCliPage 9）
+pnpm -C apps/desktop typecheck
+```
+
+新增用例覆盖：手动暂停/恢复与条目锁定 `model`/`effort`、停止/失败自动暂停及原因、插队打断当前轮并优先执行、全局运行上限 1 时跨会话排队与自动续跑、IPC 暂停/恢复/非法 mode 校验、界面暂停/恢复/插队按钮。
+
+真实 Electron 桌面复跑（新构建，真实模型）：`LOCAL_CLI_PANES_DESKTOP_PASS`，exit 0，`EVIDENCE C:\Users\C\AppData\Local\Temp\agentcore-local-cli-panes-DXwmjk\result.json`（`passed: true`、`page_errors: []`、`concurrent_observed: true`、`overlap: true`，队列顺序 `completed,completed,completed,cancelled`，Codex 停止状态「已停止」，刷新后窗格布局保持）。
 
 ## worktree / fork / rerun / rewind（2026-12-20）
 
