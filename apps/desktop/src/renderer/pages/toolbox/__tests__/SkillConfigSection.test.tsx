@@ -104,7 +104,7 @@ afterEach(() => {
 describe("SkillConfigSection", () => {
   it("lists official skills and saves the toggle to the assembly", async () => {
     renderSection();
-    expect(screen.getByRole("heading", { name: "技能" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "内置技能" })).toBeTruthy();
     const toggle = await screen.findByRole("switch", { name: "薄技能" });
     expect(toggle.getAttribute("aria-checked")).toBe("true");
     fireEvent.click(toggle);
@@ -126,10 +126,10 @@ describe("SkillConfigSection", () => {
     expect((toggle as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("links to my skills and the market", async () => {
+  it("does not link out to the dormant market or the account prompt library", async () => {
     renderSection();
     await screen.findByRole("switch", { name: "薄技能" });
-    expect(screen.getByRole("link", { name: "管理我的技能" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "市场" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "管理我的技能" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "市场" })).toBeNull();
   });
 });

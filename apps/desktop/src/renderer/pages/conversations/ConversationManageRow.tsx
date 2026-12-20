@@ -1,3 +1,4 @@
+import { MoveConversationDialog } from "@/components/conversation/MoveConversationDialog";
 import { Badge, IconButton, Input, SurfaceRow } from "@/components/ui";
 import {
   ContextMenu,
@@ -56,6 +57,7 @@ import {
   Archive,
   Download,
   FileJson,
+  FolderOpen,
   MoreHorizontal,
   Pencil,
   Pin,
@@ -84,6 +86,7 @@ export function ConversationManageRow({
   const [hovered, setHovered] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [draft, setDraft] = useState(conversation.title);
   const inputRef = useRef<HTMLInputElement>(null);
   const skipBlurRef = useRef(false);
@@ -384,6 +387,10 @@ export function ConversationManageRow({
                         <Pencil size={14} className="shrink-0" />
                         <span className="flex-1 truncate">重命名</span>
                       </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => setMoving(true)}>
+                        <FolderOpen size={14} className="shrink-0" />
+                        <span className="flex-1 truncate">移到文件夹…</span>
+                      </DropdownMenuItem>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem
                         onSelect={() =>
@@ -439,6 +446,10 @@ export function ConversationManageRow({
           <Pencil size={14} className="shrink-0" />
           <span className="flex-1 truncate">重命名</span>
         </ContextMenuItem>
+        <ContextMenuItem onSelect={() => setMoving(true)}>
+          <FolderOpen size={14} className="shrink-0" />
+          <span className="flex-1 truncate">移到文件夹…</span>
+        </ContextMenuItem>
         <ContextMenuItem onSelect={() => void handleArchive()}>
           <Archive size={14} className="shrink-0" />
           <span className="flex-1 truncate">归档</span>
@@ -475,6 +486,15 @@ export function ConversationManageRow({
           <span className="flex-1 truncate">{DELETE_CONVERSATION_LABEL}</span>
         </ContextMenuItem>
       </ContextMenuContent>
+      {moving && (
+        <MoveConversationDialog
+          conversationId={conversation.id}
+          conversationTitle={conversation.title}
+          currentFolderId={conversation.folderId ?? null}
+          folders={folders}
+          onClose={() => setMoving(false)}
+        />
+      )}
     </ContextMenu>
   );
 }

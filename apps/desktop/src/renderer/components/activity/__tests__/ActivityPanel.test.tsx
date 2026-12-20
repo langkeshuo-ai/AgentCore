@@ -86,14 +86,14 @@ afterEach(() => {
 });
 
 describe("ActivityPanel observed behavior", () => {
-  it("routes context to each worker's evidence or explicit missing state", () => {
+  it("shows stats with an explicit missing context state", () => {
     useSidePanelStore.setState({ activitySection: "context" });
     show();
-    expect(screen.getAllByText("队员上下文未回传")).toHaveLength(2);
-    expect(screen.getByText("主管上下文未回传")).toBeTruthy();
+    expect(screen.getByText("上下文未回传")).toBeTruthy();
+    expect(screen.getByText("Token 用量未回传")).toBeTruthy();
   });
 
-  it("opens a worker's later consult receipt even without assembly context", () => {
+  it("shows a worker's later consult receipt in stats without leaking another conversation", () => {
     useExecutionStore.getState().recordFrame(
       {
         t: 1,
@@ -129,12 +129,10 @@ describe("ActivityPanel observed behavior", () => {
     );
     useSidePanelStore.setState({ activitySection: "context" });
     show();
-    expect(screen.getAllByText("队员上下文未回传")).toHaveLength(2);
-    fireEvent.click(screen.getByRole("button", { name: "上下文" }));
-    expect(screen.getByRole("dialog", { name: "收到的上下文" })).toBeTruthy();
-    expect(screen.getByTestId("received-context-body").textContent).toContain(
-      "worker received consultation",
-    );
+    expect(screen.getByText("已回传工具步骤：1")).toBeTruthy();
+    expect(
+      screen.getByText(/统一 consult：1 次，Skill\/规则\/记忆归属未标注/),
+    ).toBeTruthy();
     expect(screen.queryByText("不可泄漏")).toBeNull();
   });
 
@@ -466,8 +464,8 @@ describe("ActivityPanel observed behavior", () => {
     );
     useSidePanelStore.setState({ activitySection: "stats" });
     show();
-    expect(screen.getByText("100")).toBeTruthy();
-    expect(screen.getByText("40")).toBeTruthy();
+    expect(screen.getAllByText("100").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("40").length).toBeGreaterThan(0);
     expect(screen.queryByText("180")).toBeNull();
   });
   it("labels live captain usage as a partial receipt rather than a complete team total", () => {
@@ -495,7 +493,7 @@ describe("ActivityPanel observed behavior", () => {
     useSidePanelStore.setState({ activitySection: "stats" });
     show();
     expect(screen.getByText(/主管已回传用量，非团队合计/)).toBeTruthy();
-    expect(screen.getByText("80")).toBeTruthy();
+    expect(screen.getAllByText("80").length).toBeGreaterThan(0);
   });
 
   it("counts the same tool-call id independently for the captain and each run", () => {
@@ -628,12 +626,12 @@ describe("ActivityPanel observed behavior", () => {
     expect(screen.getByRole("button", { name: /查看文件/ })).toBeTruthy();
   });
 
-  it("merges context and stats into one destination with both sub-sections", () => {
+  it("shows the stats destination with session and context summaries", () => {
     useSidePanelStore.setState({ activitySection: "stats" });
     show();
+    expect(screen.getByText("会话")).toBeTruthy();
     expect(screen.getByText("上下文")).toBeTruthy();
-    expect(screen.getByText("统计")).toBeTruthy();
-    expect(screen.getByText("主管上下文未回传")).toBeTruthy();
+    expect(screen.getByText("上下文未回传")).toBeTruthy();
     expect(screen.getByText("Token 用量未回传")).toBeTruthy();
   });
 

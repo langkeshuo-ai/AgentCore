@@ -124,4 +124,37 @@ describe("installer-download", () => {
     ).rejects.toThrow(/超时/);
     expect(existsSync(dest)).toBe(false);
   });
+
+  it("rejects and removes the partial file when the stream errors mid-download", async () => {
+    let pulls = 0;
+    h.fetch.mockResolvedValue(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            pulls += 1;
+            if (pulls === 1) {
+              controller.enqueue(new Uint8Array([1, 2, 3]));
+            } else {
+              controller.error(new Error("network reset"));
+            }
+          },
+        }),
+        {
+          status: 200,
+          headers: { "content-length": "10" },
+        },
+      ),
+    );
+    const { downloadHttpToFile } = await loadDownloader();
+    const dest = join(dir, "installer.exe");
+
+    await expect(
+      downloadHttpToFile({
+        url: "https://example.invalid/installer.exe",
+        destPath: dest,
+        minBytes: 1,
+      }),
+    ).rejects.toThrow(/network reset/);
+    expect(existsSync(dest)).toBe(false);
+  });
 });

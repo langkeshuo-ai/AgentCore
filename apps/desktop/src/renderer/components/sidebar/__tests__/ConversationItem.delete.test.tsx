@@ -3,6 +3,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { notifyInfo } from "@/lib/toast";
 import type { Conversation } from "@/stores/conversation";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -24,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   mutateAsync: vi.fn().mockResolvedValue(undefined),
   dropConversationRuntime: vi.fn(),
   restoreMutate: vi.fn(),
+  moveMutate: vi.fn(),
 }));
 
 vi.mock("@/lib/toast", () => ({
@@ -41,10 +43,20 @@ vi.mock("@/hooks/useConversations", () => ({
   useRestoreConversation: () => ({ mutate: mocks.restoreMutate }),
   useTogglePin: () => ({ mutate: vi.fn() }),
   useUnarchiveConversation: () => ({ mutate: vi.fn() }),
+  useMoveConversation: () => ({ mutate: mocks.moveMutate, isPending: false }),
 }));
 
 vi.mock("@/hooks/useFolders", () => ({
-  useFolders: () => [],
+  useFolders: () => [
+    {
+      id: "f-target",
+      name: "目标文件夹",
+      mode: "cloud",
+      localRootId: null,
+      localSubpath: null,
+      myRole: "owner",
+    },
+  ],
 }));
 
 vi.mock("@/stores/conversation", () => ({
@@ -155,6 +167,7 @@ beforeEach(() => {
   mocks.mutateAsync.mockResolvedValue(undefined);
   mocks.dropConversationRuntime.mockReset();
   mocks.restoreMutate.mockReset();
+  mocks.moveMutate.mockReset();
   vi.mocked(notifyInfo).mockReset();
 });
 
@@ -251,5 +264,42 @@ describe("ConversationItem hover actions", () => {
     expect(
       await screen.findByRole("menuitem", { name: "重命名" }),
     ).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "移到文件夹…" })).toBeTruthy();
+  });
+});
+
+describe("ConversationItem move to folder", () => {
+  it("opens the folder picker from the context menu and submits the chosen target", async () => {
+    renderItem();
+    fireEvent.contextMenu(screen.getByText("当前会话"));
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "移到文件夹…" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("只移动对话");
+    expect(mocks.moveMutate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "目标文件夹" }));
+    expect(mocks.moveMutate).toHaveBeenCalledTimes(1);
+    const [vars, callbacks] = mocks.moveMutate.mock.calls[0];
+    expect(vars).toEqual({ id: "c1", folderId: "f-target" });
+    act(() => callbacks.onSuccess());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("offers the folder picker in the 更多 dropdown for a started conversation", async () => {
+    renderItem();
+    const surface = screen.getByRole("button", {
+      name: /当前会话/,
+    }).parentElement;
+    if (!surface) throw new Error("conversation row surface missing");
+    fireEvent.mouseEnter(surface);
+    const more = screen.getByLabelText("更多操作");
+    fireEvent.pointerDown(more);
+    fireEvent.click(more);
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "移到文件夹…" }),
+    );
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "目标文件夹" })).toBeTruthy();
   });
 });

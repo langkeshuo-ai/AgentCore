@@ -221,8 +221,18 @@ export async function resolveLocalBind(
   }
 
   const cached = scratchFromWorkspaceCache(conversationId, null);
+  // Side chats created before root inheritance existed still belong to their
+  // bare owner's local container; folder chats already returned above.
+  const owner = conv.sideChatOwnerId
+    ? getConversations().find((row) => row.id === conv.sideChatOwnerId)
+    : undefined;
   const rootId =
-    cached?.rootId ?? conv.localRootId ?? conv.localContainerRootId ?? null;
+    cached?.rootId ??
+    conv.localRootId ??
+    conv.localContainerRootId ??
+    (!owner?.folderId
+      ? (owner?.localContainerRootId ?? owner?.localRootId ?? null)
+      : null);
   if (!rootId) return { kind: "unbound" };
 
   const cachedSub = (cached?.subpath ?? "").replace(/^\/+|\/+$/g, "");

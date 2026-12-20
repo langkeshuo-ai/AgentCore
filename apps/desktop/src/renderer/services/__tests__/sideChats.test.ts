@@ -121,6 +121,42 @@ describe("side chat commands", () => {
     expect(api.delete).not.toHaveBeenCalled();
   });
 
+  it("inherits the local container root of a bare local owner", async () => {
+    upsertConversationFront({
+      ...side,
+      id: "owner",
+      title: "本机裸聊",
+      folderId: null,
+      localContainerRootId: "local-container",
+    });
+    vi.mocked(api.post).mockResolvedValueOnce(response);
+    await sideChats.createSideChat("a", "owner");
+    expect(api.post).toHaveBeenCalledWith(
+      "/v1/conversations",
+      expect.objectContaining({
+        side_chat_owner_id: "owner",
+        local_container_root_id: "local-container",
+      }),
+    );
+  });
+
+  it("keeps project side chats on their inherited folder workspace", async () => {
+    upsertConversationFront({
+      ...side,
+      id: "owner",
+      title: "项目对话",
+      folderId: "folder-1",
+      localContainerRootId: "local-container",
+    });
+    vi.mocked(api.post).mockResolvedValueOnce(response);
+    await sideChats.createSideChat("a", "owner");
+    const body = vi.mocked(api.post).mock.calls[0]?.[1] as Record<
+      string,
+      unknown
+    >;
+    expect(body).not.toHaveProperty("local_container_root_id");
+  });
+
   it("restores only known same-owner IDs under the current account", () => {
     expect(sideChats).toHaveProperty(
       "restoreSideChatViews",

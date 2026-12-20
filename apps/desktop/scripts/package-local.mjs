@@ -58,6 +58,9 @@ require(${JSON.stringify(corepack)});
   }
   for (const name of ["initdb", "postgres", "pg_ctl"]) assert(existsSync(join(packaged, `app/node_modules/@embedded-postgres/windows-x64/native/bin/${name}.exe`)), `Packaged native PostgreSQL binary is missing: ${name}`);
   assert(!existsSync(join(packaged, "app/node_modules/vitest")), "Development dependencies must not enter the local package");
+  assert(existsSync(join(packaged, "local-renderer/index.html")), "Packaged local renderer is missing: local-renderer/index.html");
+  const mainBundle = readFileSync(join(packaged, "app/out/main/index.js"), "utf8");
+  assert(mainBundle.includes("AgentCore Local") && mainBundle.includes("http://127.0.0.1:18474"), "Packaged main process is not a local-runtime build");
   console.log("LOCAL_PACKAGE_PASS resources_present=true global_package_manager_unchanged=true");
 } finally {
   rmSync(temporary, { recursive: true, force: true });

@@ -17,13 +17,13 @@ describe("assemblyLock", () => {
     expect(isToolboxCapsule({ kind: "system", recipe: "chat" })).toBe(false);
     expect(isToolboxCapsule({ kind: "user", recipe: null })).toBe(true);
     expect(officialHint({ kind: "system", recipe: "standard" })).toBe(
-      "标准不能改。要自己关工具，点新建。",
+      "「标准」是只读官方模板。要改工具、信封或内置技能，请新建自己的方案；新方案从标准开始。",
     );
     expect(officialHint({ kind: "system", recipe: "full" })).toBe(
-      "完整不能改。要自己关工具，点新建。",
+      "「完整」是只读官方模板。要改工具、信封或内置技能，请新建自己的方案；新方案从标准开始，不复制完整配置。",
     );
     expect(officialHint({ kind: "system", recipe: "chat" })).toBe(
-      "这场只聊天，不能改。要自己关工具，点新建。",
+      "这场只聊天，不能改工具、信封或内置技能。要配置，请新建自己的方案（从标准开始）。",
     );
     expect(officialHint({ kind: "user" })).toBeNull();
     expect(assemblyIsChatOnly({ recipe: "chat" })).toBe(true);

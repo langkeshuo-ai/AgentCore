@@ -36,14 +36,9 @@ export const referenceChapter: ManualChapterContent = {
               ],
             },
             {
-              title: "市场",
+              title: "本机技能",
               desc: [
-                "工具箱顶栏 ",
-                {
-                  text: "市场",
-                  link: { kind: "go", to: APP_PATHS.toolbox.market },
-                },
-                "：安装＝复制进提示词目录。",
+                "工具箱「技能」区只读列出电脑里的 SKILL.md 名称、描述和来源；不执行、不修改。",
               ],
             },
             {
@@ -309,11 +304,11 @@ export const referenceChapter: ManualChapterContent = {
               ],
             },
             {
-              q: "怎么装提示词 / 市场在哪？",
+              q: "怎么装提示词 / 本机技能在哪？",
               a: [
                 {
                   type: "text",
-                  text: "仅桌面：工具箱顶栏右侧「市场」。安装＝复制进「交代」。手机无工具箱。",
+                  text: "仅桌面：工具箱「技能」区可查看本机技能，只读不改文件。账号库提示词在「交代」新增或编辑。手机无工具箱。",
                 },
               ],
             },

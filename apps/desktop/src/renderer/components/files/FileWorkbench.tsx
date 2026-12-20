@@ -1,3 +1,10 @@
+/**
+ * [INPUT]: 工作区目录、FileSource 与既有文件树和详情组件。
+ * [OUTPUT]: 文件树、筛选排序、可调整侧栏与多标签文件详情。
+ * [POS]: 文件工作台；默认工作区入口，externalSource 接入只读仓库。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 AGENTS.md
+ */
+import { FileTree } from "@/components/files/FileTree";
 import { FileDetail, type FileDirtyState } from "@/components/files/FileDetail";
 import { UNTITLED_FOLDER_NAME } from "@/components/files/dedupeName";
 import type { FileSortBy } from "@/components/files/fileTreeTypes";
@@ -114,7 +121,10 @@ export function FileWorkbench({
   focusWsId,
   focusKey,
   probeLocalScratchHasFiles,
+  externalSource,
 }: {
+  /** Repository-only source. Omitted for the unchanged local workspace path. */
+  externalSource?: FileSource;
   workspaces: WorkspaceInfo[];
   isLoading: boolean;
   isError: boolean;
@@ -315,6 +325,7 @@ export function FileWorkbench({
   // 故豁免，否则它会被立刻清掉。协作桌与自有夹都是 `folder:` ws_id。
   useEffect(() => {
     const liveWsIds = new Set(railWorkspaces.map((w) => w.wsId));
+    if (externalSource) liveWsIds.add(externalSource.id);
     const live = tabs.filter(
       (t) => t.wsId === RULES_WS || liveWsIds.has(t.wsId),
     );
@@ -323,7 +334,7 @@ export function FileWorkbench({
     if (activeKey && !live.some((t) => tabKey(t.wsId, t.path) === activeKey)) {
       setActiveKey(live.length ? tabKey(live[0].wsId, live[0].path) : null);
     }
-  }, [railWorkspaces, tabs, activeKey]);
+  }, [railWorkspaces, tabs, activeKey, externalSource]);
 
   // 从 /conversations「浏览文件」跳来：自动展开 + 高亮 + 滚入目标工作区（段默认折叠，故这里
   // 主动展开那一个）。每个 focusKey（导航键）只应用一次，但等到工作区列表就绪后才生效（冷进入
@@ -344,7 +355,7 @@ export function FileWorkbench({
   // 文件页 / 命令面板 / Composer 建成后：展开并闪一下新行。
   // 标志在闪完再清——同一次 effect 里立刻 clear 会让 cleanup 掐掉闪光定时器。
   useEffect(() => {
-    if (!pendingRevealFolderId) return;
+    if (externalSource || !pendingRevealFolderId) return;
     if (!folders.some((f) => f.id === pendingRevealFolderId)) return;
     const wsId = `folder:${pendingRevealFolderId}`;
     setFilter("");
@@ -355,11 +366,17 @@ export function FileWorkbench({
       clearPendingReveal();
     }, 1500);
     return () => window.clearTimeout(t);
-  }, [pendingRevealFolderId, folders, expandWs, clearPendingReveal]);
+  }, [
+    pendingRevealFolderId,
+    folders,
+    expandWs,
+    clearPendingReveal,
+    externalSource,
+  ]);
 
   // 区头 / 空态 / 命令面板 requestUntitledCloudFolder：立刻落地「未命名文件夹」，行上改名。
   useEffect(() => {
-    if (!pendingUntitledCreate) return;
+    if (externalSource || !pendingUntitledCreate) return;
     clearUntitledCreateRequest();
     void (async () => {
       try {
@@ -378,6 +395,7 @@ export function FileWorkbench({
     })();
   }, [
     pendingUntitledCreate,
+    externalSource,
     createFolder,
     clearUntitledCreateRequest,
     finishUntitledCreate,
@@ -386,6 +404,10 @@ export function FileWorkbench({
   // 每个工作区一个稳定的 FileSource（树与详情共用，按 ws 复用，避免重复构建/反复重载）。
   // N4-A：离线时本地源只读包装；云源仍解析但 UI 灰显（不隐藏）。
   const sourceByWs = useMemo(() => {
+    if (externalSource)
+      return new Map<string, FileSource | null>([
+        [externalSource.id, externalSource],
+      ]);
     const m = new Map<string, FileSource | null>();
     const folderById = new Map(folders.map((f) => [f.id, f]));
     for (const w of railWorkspaces) {
@@ -410,7 +432,7 @@ export function FileWorkbench({
       }
     }
     return m;
-  }, [railWorkspaces, folders, fsAvailable, offline]);
+  }, [railWorkspaces, folders, fsAvailable, offline, externalSource]);
 
   // 规则叶子的路径感知单一源（tab path 即文档 id；与工作区源同构，故复用 FileDetail/编辑器）。
   const documentSource = useMemo(() => createDocumentSource(), []);
@@ -596,16 +618,31 @@ export function FileWorkbench({
           />
         </div>
 
-        <PendingFolderInvites
-          onAccepted={(folder) => {
-            const wsId = `folder:${folder.id}`;
-            expandWs(wsId);
-            setFlashWsId(wsId);
-            window.setTimeout(() => setFlashWsId(null), 1500);
-          }}
-        />
+        {!externalSource && (
+          <PendingFolderInvites
+            onAccepted={(folder) => {
+              const wsId = `folder:${folder.id}`;
+              expandWs(wsId);
+              setFlashWsId(wsId);
+              window.setTimeout(() => setFlashWsId(null), 1500);
+            }}
+          />
+        )}
 
-        {isLoading ? (
+        {externalSource ? (
+          <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1">
+            <FileTree
+              source={externalSource}
+              chrome={false}
+              filterQuery={filter}
+              sortBy={sortBy}
+              activePath={activeTab?.path ?? null}
+              onOpenFile={(path, name) =>
+                openFile(externalSource.id, path, name)
+              }
+            />
+          </div>
+        ) : isLoading ? (
           <div className="flex flex-1 items-center justify-center">
             <Loader2
               size={18}

@@ -79,6 +79,7 @@ export async function createEmptyConversation(
   options: {
     title: string;
     clientRequestId: string;
+    localContainerRootId?: string | null;
   } & (
     | { parentConversationId: string; sideChatOwnerId?: never }
     | { sideChatOwnerId: string; parentConversationId?: never }
@@ -91,18 +92,12 @@ export async function createEmptyConversation(
       : { parent_conversation_id: options.parentConversationId }),
     client_request_id: options.clientRequestId,
     delegate_mode: false,
+    ...(options.localContainerRootId
+      ? { local_container_root_id: options.localContainerRootId }
+      : {}),
   } satisfies Schemas["CreateConversationRequest"];
   return toConversation(
     await api.post<BackendConversation>("/v1/conversations", body),
-  );
-}
-
-/** Expose the same durable side chat; the server enforces strict ownership. */
-export async function saveSideChatToSidebar(id: string): Promise<Conversation> {
-  return toConversation(
-    await api.post<BackendConversation>(
-      `/v1/conversations/${id}/save-to-sidebar`,
-    ),
   );
 }
 
@@ -410,6 +405,25 @@ export async function setConversationPinned(
   const res = await api.patch<BackendConversation>(`/v1/conversations/${id}`, {
     pinned,
   });
+  return toConversation(res);
+}
+
+/**
+ * Move a started conversation into a folder, or back to 快速对话 (`null`).
+ * Only membership changes — messages, preferences and workspace files stay put.
+ */
+export async function moveConversation(
+  id: string,
+  folderId: string | null,
+): Promise<Conversation> {
+  // The server accepts folder_id on PATCH ahead of the next generated contract.
+  const body: Schemas["UpdateConversationRequest"] & {
+    folder_id: string | null;
+  } = { folder_id: folderId };
+  const res = await api.patch<BackendConversation>(
+    `/v1/conversations/${id}`,
+    body,
+  );
   return toConversation(res);
 }
 

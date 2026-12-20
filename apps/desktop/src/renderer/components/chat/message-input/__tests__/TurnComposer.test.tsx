@@ -309,6 +309,7 @@ import { LLM_RATE_LIMIT_MESSAGE, LLM_RATE_LIMIT_WHY } from "@/lib/errors";
 import { notifyError } from "@/lib/toast";
 import type { FolderMeta } from "@/services/folders";
 import { rewriteSelection } from "@/services/rewrite";
+import { draftKeyFor } from "@/stores/composer";
 import {
   setComposerSendError,
   useComposerSendErrorStore,
@@ -595,7 +596,13 @@ beforeEach(async () => {
     modelOverride: null,
   });
   useFoldersStore.setState({ draftWorkspaceIntent: { kind: "quick_cloud" } });
-  useUIStore.setState({ sendOnEnter: true });
+  useUIStore.setState({
+    sendOnEnter: true,
+    promptEnhanceEnabled: true,
+    promptEnhanceRules: "",
+    promptEnhanceReferenceContext: false,
+    messageStreamOptimization: true,
+  });
   folderLists.accessible = [];
   folderLists.grouped = [];
   folderLists.conversations = [];
@@ -2076,5 +2083,76 @@ describe("TurnComposer variants", () => {
     expect(within(menu).queryByTestId("composer-more-add")).toBeNull();
     fireEvent.click(within(menu).getByTestId("attach-source-cite"));
     expect(openBrowseMock).toHaveBeenCalled();
+  });
+});
+
+describe("TurnComposer · 提示词增强不覆盖新草稿", () => {
+  const draftKey = draftKeyFor(null);
+
+  async function startEnhance() {
+    let resolve!: (text: string) => void;
+    vi.mocked(rewriteSelection).mockImplementation(
+      () =>
+        new Promise<string>((done) => {
+          resolve = done;
+        }),
+    );
+    const { useComposerDraftStore } = await import("@/stores/composer");
+    useComposerDraftStore.getState().setValue(draftKey, "写个总结");
+    renderComposer("bar");
+    fireEvent.click(screen.getByRole("button", { name: "增强提示词" }));
+    return { store: useComposerDraftStore, resolve };
+  }
+
+  it("hides the enhance button when prompt enhancement is disabled", async () => {
+    const { useComposerDraftStore } = await import("@/stores/composer");
+    useComposerDraftStore.getState().setValue(draftKey, "写个总结");
+    useUIStore.setState({ promptEnhanceEnabled: false });
+    renderComposer("bar");
+    expect(screen.queryByRole("button", { name: "增强提示词" })).toBeNull();
+  });
+
+  it("keeps text typed while enhancement is pending", async () => {
+    const { store, resolve } = await startEnhance();
+    act(() => store.getState().setValue(draftKey, "写个总结，只要三条"));
+    await act(async () => {
+      resolve("迟到的增强结果");
+      await Promise.resolve();
+    });
+    expect(store.getState().drafts[draftKey]?.value).toBe("写个总结，只要三条");
+    expect(screen.getByRole("button", { name: "增强提示词" })).toBeTruthy();
+  });
+
+  it("does not resurrect a draft that was sent while enhancement was pending", async () => {
+    const { store, resolve } = await startEnhance();
+    act(() => store.getState().setValue(draftKey, ""));
+    await act(async () => {
+      resolve("迟到的增强结果");
+      await Promise.resolve();
+    });
+    expect(store.getState().drafts[draftKey]?.value ?? "").toBe("");
+  });
+
+  it("drops the undo snapshot after the enhanced draft is edited", async () => {
+    vi.mocked(rewriteSelection).mockResolvedValueOnce("增强后的内容");
+    const { useComposerDraftStore } = await import("@/stores/composer");
+    useComposerDraftStore.getState().setValue(draftKey, "写个总结");
+    renderComposer("bar");
+    fireEvent.click(screen.getByRole("button", { name: "增强提示词" }));
+    await waitFor(() => {
+      expect(useComposerDraftStore.getState().drafts[draftKey]?.value).toBe(
+        "增强后的内容",
+      );
+    });
+    expect(screen.getByRole("button", { name: "撤销提示词增强" })).toBeTruthy();
+    act(() =>
+      useComposerDraftStore
+        .getState()
+        .setValue(draftKey, "增强后的内容，再补一句"),
+    );
+    expect(screen.getByRole("button", { name: "增强提示词" })).toBeTruthy();
+    expect(useComposerDraftStore.getState().drafts[draftKey]?.value).toBe(
+      "增强后的内容，再补一句",
+    );
   });
 });

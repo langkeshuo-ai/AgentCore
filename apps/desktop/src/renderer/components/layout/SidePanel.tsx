@@ -58,12 +58,12 @@ import {
   terminalDismissKey,
   useSidePanelStore,
 } from "@/stores/sidePanel";
+import { useUIStore } from "@/stores/ui";
 import {
   countBusyPtySessions,
   useUserTerminalStore,
 } from "@/stores/userTerminals";
 import {
-  Diff,
   FileText,
   FolderOpen,
   ListTree,
@@ -113,13 +113,14 @@ function isDetailTabLive(
 
 /**
  * The conversation's single right-docked surface (前端UX设计.md §四 · 方案 B):
- * `[工作区*] [改动?] | 内容 tabs | [+]`.
+ * `[工作区*] | 内容 tabs | [+]`；活动导航中的「改动」是唯一入口。
  * 「工作区」常驻固定 tab：不可关、可 detach。「改动」按需打开、可关。
  */
 export function SidePanel() {
   const { isNarrow } = useNarrowLayoutState();
   // 窄屏 / Capacitor 不上弹出（与 AppShell 浮窗宿主同一判断，勿引 isNativeRuntime）。
   const floatsDisabled = isNarrow || window.__NATIVE__ === true;
+  const sidebarFloatEnabled = useUIStore((s) => s.sidebarFloatEnabled);
   const open = useSidePanelStore((s) => s.open);
   const width = useSidePanelStore((s) => s.width);
   const setWidth = useSidePanelStore((s) => s.setWidth);
@@ -168,6 +169,7 @@ export function SidePanel() {
     },
     [floatTab],
   );
+
   const currentConversationId = useConversationStore(
     (s) => s.currentConversationId,
   );
@@ -225,6 +227,12 @@ export function SidePanel() {
   const changesInDock = changesPin && !floatingIds.has(CHANGES_TAB_ID);
   const workspaceActive = workspaceInDock && activeTabId === WORKSPACE_TAB_ID;
   const changesActive = changesInDock && activeTabId === CHANGES_TAB_ID;
+  // 活动/统计/文件/改动是工作区导航，只属于右侧工作区壳。
+  // 终端、浏览器和其它内容 tab 需要整块空间，不应重复挂载这组导航。
+  const showWorkspacePanelChrome =
+    activeTabId === ACTIVITY_TAB_ID ||
+    activeTabId === WORKSPACE_TAB_ID ||
+    activeTabId === CHANGES_TAB_ID;
 
   // 切对话：卸改动 + 清浮窗 + 清对话作用域内容 tab；桌面须先/并关对应真窗。
   // closeChanges 只跟切对话走——初次挂载 / 进画布重挂不得卸掉用户刚打开的改动。
@@ -476,22 +484,12 @@ export function SidePanel() {
               active={workspaceActive}
               onSelect={() => setActiveTab(WORKSPACE_TAB_ID)}
               onPopOut={
-                floatsDisabled ? undefined : () => onPopOut(WORKSPACE_TAB_ID)
+                floatsDisabled || !sidebarFloatEnabled
+                  ? undefined
+                  : () => onPopOut(WORKSPACE_TAB_ID)
               }
               icon={<FolderOpen size={14} />}
               label="工作区"
-            />
-          )}
-          {changesInDock && (
-            <TabChip
-              active={changesActive}
-              onSelect={() => setActiveTab(CHANGES_TAB_ID)}
-              onClose={closeChanges}
-              onPopOut={
-                floatsDisabled ? undefined : () => onPopOut(CHANGES_TAB_ID)
-              }
-              icon={<Diff size={14} />}
-              label="改动"
             />
           )}
           <div className="mx-0.5 h-4 w-px shrink-0 bg-border" aria-hidden />
@@ -506,7 +504,9 @@ export function SidePanel() {
                 onSelect={() => setActiveTab(tab.id)}
                 onClose={() => onCloseContentTab(tab.id)}
                 onPopOut={
-                  !floatsDisabled && canFloatTabId(tab.id, tabs)
+                  !floatsDisabled &&
+                  sidebarFloatEnabled &&
+                  canFloatTabId(tab.id, tabs)
                     ? () => onPopOut(tab.id)
                     : undefined
                 }
@@ -562,21 +562,27 @@ export function SidePanel() {
         </SimpleTooltip>
       </div>
 
-      <ChatPaneProvider id={environmentConversationId}>
-        <ActivityEnvironment key={environmentConversationId ?? "empty"} />
-      </ChatPaneProvider>
-      <ActivityNavigation
-        selected={
-          activeTabId === ACTIVITY_TAB_ID
-            ? activitySection
-            : workspaceActive
-              ? "files"
-              : changesActive
-                ? "changes"
-                : null
-        }
-        onSelect={selectActivitySection}
-      />
+      {showWorkspacePanelChrome && (
+        <>
+          {activeTabId !== ACTIVITY_TAB_ID && (
+            <ChatPaneProvider id={environmentConversationId}>
+              <ActivityEnvironment key={environmentConversationId ?? "empty"} />
+            </ChatPaneProvider>
+          )}
+          <ActivityNavigation
+            selected={
+              activeTabId === ACTIVITY_TAB_ID
+                ? activitySection
+                : workspaceActive
+                  ? "files"
+                  : changesActive
+                    ? "changes"
+                    : null
+            }
+            onSelect={selectActivitySection}
+          />
+        </>
+      )}
       <div className="relative min-h-0 flex-1">
         {activeTabId === ACTIVITY_TAB_ID && (
           <SidePanelSurfaceBody tabId={ACTIVITY_TAB_ID} />

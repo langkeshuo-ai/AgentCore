@@ -8,6 +8,7 @@ import { startAndroidUpdates } from "@/lib/androidUpdates";
 import { bindAppNavigate } from "@/lib/appNavigate";
 import { AssemblyMcpBridge } from "@/lib/assemblyMcp";
 import { hasLocalEngine, isWebClient } from "@/lib/capabilities";
+import { setOsFloatWindowEnabled } from "@/lib/floatWindowApi";
 import { NarrowLayoutProvider, useNarrowLayoutState } from "@/lib/narrowLayout";
 import { startShellPresence } from "@/lib/nativeNotification";
 import { isRailHotkeyHintModifier } from "@/lib/railHotkeys";
@@ -34,6 +35,7 @@ import { stopAllConversationFollows } from "@/services/turns/conversationFollow"
 import { useAuthStore } from "@/stores/auth";
 import { useProductNoticesStore } from "@/stores/productNotices";
 import { useSidePanelStore } from "@/stores/sidePanel";
+import { useUIStore } from "@/stores/ui";
 import { startUpdates } from "@/stores/updates";
 import { useUsageStore } from "@/stores/usage";
 import { useEffect, useRef } from "react";
@@ -44,6 +46,7 @@ import { ConnectGitDialogHost } from "../files/CloneRepoDialog";
 import { Sidebar } from "../sidebar/Sidebar";
 import { MergeLandingReviewHost } from "../workspace/MergeLandingReview";
 import { CommandPalette } from "./CommandPalette";
+import { recallFloatingTabs } from "./DesktopFloatWindowBridge";
 import { DevSchemeGate } from "./DevSchemeGate";
 import { ForceUpdateGate } from "./ForceUpdateGate";
 import { NarrowTopBar } from "./NarrowTopBar";
@@ -76,6 +79,7 @@ function AppShellFrame() {
   }, [deliveryAccountId]);
   const { isNarrow, conversationDrawerOpen, setConversationDrawerOpen } =
     useNarrowLayoutState();
+  const sidebarFloatEnabled = useUIStore((s) => s.sidebarFloatEnabled);
   // 窄屏 / Capacitor：不上 OS/应用内浮窗（产品页单树；勿从 capabilities 引 isNativeRuntime）。
   const floatsDisabled = isNarrow || window.__NATIVE__ === true;
   // Apply the persisted theme to the DOM and keep it in sync with the OS while
@@ -88,6 +92,12 @@ function AppShellFrame() {
     if (!floatsDisabled) return;
     useSidePanelStore.getState().clearFloats();
   }, [floatsDisabled]);
+
+  useEffect(() => {
+    void setOsFloatWindowEnabled(sidebarFloatEnabled);
+    if (sidebarFloatEnabled) return;
+    recallFloatingTabs();
+  }, [sidebarFloatEnabled]);
 
   useEffect(() => {
     if (!isNarrow || !conversationDrawerOpen) return;

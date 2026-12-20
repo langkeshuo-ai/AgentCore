@@ -390,7 +390,7 @@ export async function streamConversationViaSidecar({
     needCookieWindow
       ? fetchChatContext(conversationId).then(
           (rows) => ({ ok: true as const, rows }),
-          () => ({ ok: false as const }),
+          (error: unknown) => ({ ok: false as const, error }),
         )
       : Promise.resolve({ ok: true as const, rows: historyArg }),
   ]);
@@ -403,11 +403,29 @@ export async function streamConversationViaSidecar({
   if (cookieWindow.ok) {
     history = cookieWindow.rows;
   }
+  if (
+    !cookieWindow.ok &&
+    cookieWindow.error instanceof ApiError &&
+    (cookieWindow.error.code === "CONTEXT_OVERFLOW" ||
+      cookieWindow.error.status === 413)
+  ) {
+    // A model-window refusal is deterministic. Asking the sidecar to fetch the
+    // same window again only doubles the wait and buries the real reason.
+    throw new StreamError("sidecar", undefined, {
+      serverMessage:
+        cookieWindow.error.serverMessage ?? CHAT_CONTEXT_UNAVAILABLE_MESSAGE,
+      recoverable: false,
+    });
+  }
   const session = await resolveSidecarSession(conversationId);
   throwIfCannotOpenStream(conversationId, signal);
   if (!cookieWindow.ok && !accountAuth) {
+    const reason =
+      cookieWindow.error instanceof ApiError
+        ? cookieWindow.error.serverMessage
+        : undefined;
     throw new StreamError("sidecar", undefined, {
-      serverMessage: CHAT_CONTEXT_UNAVAILABLE_MESSAGE,
+      serverMessage: reason ?? CHAT_CONTEXT_UNAVAILABLE_MESSAGE,
       recoverable: false,
     });
   }

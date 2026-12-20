@@ -5,6 +5,7 @@ import { ZOOM_DEFAULT, applyFontSize, applyZoom } from "./lib/appearance";
 import { isNativeRuntime } from "./lib/capabilities";
 import { initScrollReveal } from "./lib/scrollReveal";
 import { applyTheme } from "./lib/theme";
+import { installUiPreferenceSync } from "./lib/uiPreferenceSync";
 import { readNarrowViewport } from "./lib/useNarrowLayout";
 import { installAccountStateIngress } from "./services/accountStateIngress";
 import { installClientToolIngress } from "./services/clientToolIngress";
@@ -36,6 +37,9 @@ startOutboxReconcile();
 // Reap attach-staging left by earlier sessions: drafts are capped, so an evicted
 // draft's staged bytes are unreachable and would otherwise never be freed.
 void window.fsApi?.sweepStagingOrphans?.(liveStagingIds());
+// OS float windows are separate renderer stores. Follow appearance changes
+// persisted by another window so their existing theme/appearance hooks re-apply.
+installUiPreferenceSync();
 // Apply persisted theme / type scale / zoom before the first paint
 // (the store reads the saved choice from localStorage on creation).
 applyTheme(

@@ -1,3 +1,4 @@
+import { MoveConversationDialog } from "@/components/conversation/MoveConversationDialog";
 import { IconButton, SurfaceRow } from "@/components/ui";
 import {
   ContextMenu,
@@ -74,6 +75,7 @@ import {
   Columns2,
   Download,
   FileJson,
+  FolderOpen,
   GitBranchPlus,
   MoreHorizontal,
   Pencil,
@@ -123,6 +125,7 @@ export function ConversationItem({
   const [moreOpen, setMoreOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [creatingChild, setCreatingChild] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [draft, setDraft] = useState(conversation.title);
   const inputRef = useRef<HTMLInputElement>(null);
   const skipBlurRef = useRef(false);
@@ -502,6 +505,10 @@ export function ConversationItem({
                           <Pencil size={14} className="shrink-0" />
                           <span className="flex-1 truncate">重命名</span>
                         </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => setMoving(true)}>
+                          <FolderOpen size={14} className="shrink-0" />
+                          <span className="flex-1 truncate">移到文件夹…</span>
+                        </DropdownMenuItem>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem onSelect={() => togglePin()}>
                           {conversation.pinned ? (
@@ -599,6 +606,10 @@ export function ConversationItem({
             <Pencil size={14} className="shrink-0" />
             <span className="flex-1 truncate">重命名</span>
           </ContextMenuItem>
+          <ContextMenuItem onSelect={() => setMoving(true)}>
+            <FolderOpen size={14} className="shrink-0" />
+            <span className="flex-1 truncate">移到文件夹…</span>
+          </ContextMenuItem>
           <ContextMenuItem onSelect={() => void handleArchive()}>
             <Archive size={14} className="shrink-0" />
             <span className="flex-1 truncate">归档</span>
@@ -649,6 +660,15 @@ export function ConversationItem({
             navigate(`/conversations/${child.id}`);
             onActivate?.();
           }}
+        />
+      )}
+      {moving && (
+        <MoveConversationDialog
+          conversationId={conversation.id}
+          conversationTitle={conversation.title}
+          currentFolderId={conversation.folderId ?? null}
+          folders={folders}
+          onClose={() => setMoving(false)}
         />
       )}
     </>

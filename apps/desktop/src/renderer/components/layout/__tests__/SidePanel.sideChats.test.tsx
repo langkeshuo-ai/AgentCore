@@ -412,31 +412,11 @@ describe("SidePanel ordinary side chat wiring", () => {
     expect(screen.queryByTestId("ordinary-chat-owner")).toBeNull();
   });
 
-  it("saves the same row without replacing counted history or target config", async () => {
-    vi.mocked(api.post).mockResolvedValueOnce({
-      id: "side",
-      title: side.title,
-      side_chat_owner_id: "owner",
-      side_chat_saved: true,
-      message_count: 0,
-      updated_at: side.updatedAt,
-    });
+  it("does not render the removed save-to-left action", async () => {
     renderPanel();
     act(() => openSideChatView("a", "owner", side));
-    fireEvent.click(await screen.findByRole("button", { name: "保存到左侧" }));
-    await waitFor(() =>
-      expect(
-        getConversations().find((row) => row.id === "side")?.sideChatSaved,
-      ).toBe(true),
-    );
-    expect(getConversations().find((row) => row.id === "side")).toMatchObject({
-      messageCount: 4,
-      delegateMode: true,
-      lastMessagePreview: "原摘要",
-    });
-    expect(api.post).toHaveBeenCalledWith(
-      "/v1/conversations/side/save-to-sidebar",
-    );
-    expect(useConversationStore.getState().currentConversationId).toBe("owner");
+    expect(await screen.findByTestId("ordinary-chat-owner")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "保存到左侧" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "已保存到左侧" })).toBeNull();
   });
 });

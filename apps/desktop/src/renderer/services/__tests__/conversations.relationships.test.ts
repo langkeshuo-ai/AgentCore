@@ -21,30 +21,42 @@ beforeEach(() => vi.clearAllMocks());
 
 describe("durable conversation relationship adapter", () => {
   it("persists a side chat under its owner without adopting the organization edge", async () => {
-    vi.mocked(api.post).mockResolvedValue({ ...summary, parent_conversation_id: null, side_chat_saved: false });
-    const side = await conversations.createEmptyConversation({
-      title: "旁聊", sideChatOwnerId: "side-owner", clientRequestId: "side-create-once",
+    vi.mocked(api.post).mockResolvedValue({
+      ...summary,
+      parent_conversation_id: null,
+      side_chat_saved: false,
     });
-    expect(side).toMatchObject({ id: "child", parentConversationId: null, sideChatOwnerId: "side-owner", sideChatSaved: false });
+    const side = await conversations.createEmptyConversation({
+      title: "旁聊",
+      sideChatOwnerId: "side-owner",
+      clientRequestId: "side-create-once",
+    });
+    expect(side).toMatchObject({
+      id: "child",
+      parentConversationId: null,
+      sideChatOwnerId: "side-owner",
+      sideChatSaved: false,
+    });
     expect(api.post).toHaveBeenCalledWith("/v1/conversations", {
-      title: "旁聊", side_chat_owner_id: "side-owner", client_request_id: "side-create-once", delegate_mode: false,
+      title: "旁聊",
+      side_chat_owner_id: "side-owner",
+      client_request_id: "side-create-once",
+      delegate_mode: false,
     });
     expect(api.get).not.toHaveBeenCalled();
   });
 
   it("maps saved visibility in the shared metadata cache", async () => {
-    vi.mocked(api.get).mockResolvedValue({ folders: [], ungrouped: [{ ...summary, side_chat_saved: true }] });
-    expect((await conversations.listGrouped()).conversations[0]).toMatchObject({ sideChatSaved: true, id: "child" });
+    vi.mocked(api.get).mockResolvedValue({
+      folders: [],
+      ungrouped: [{ ...summary, side_chat_saved: true }],
+    });
+    expect((await conversations.listGrouped()).conversations[0]).toMatchObject({
+      sideChatSaved: true,
+      id: "child",
+    });
   });
 
-  it("saves the existing side chat instead of duplicating a conversation", async () => {
-    expect(conversations).toHaveProperty("saveSideChatToSidebar", expect.any(Function));
-    vi.mocked(api.post).mockResolvedValue({ ...summary, side_chat_saved: true });
-    const saved = await conversations.saveSideChatToSidebar("child");
-    expect(saved).toMatchObject({ id: "child", sideChatSaved: true, sideChatOwnerId: "side-owner" });
-    expect(api.post).toHaveBeenCalledTimes(1);
-    expect(api.post).toHaveBeenCalledWith("/v1/conversations/child/save-to-sidebar");
-  });
   it("keeps parent and side-chat owner distinct in both list projections", async () => {
     vi.mocked(api.get).mockResolvedValueOnce({ data: [summary] });
     expect((await conversations.listConversations())[0]).toMatchObject({

@@ -104,6 +104,24 @@ describe("EnvelopeSwitchList", () => {
     });
   });
 
+  it("tool shelf folds the group by default and expands it on request", async () => {
+    renderSwitches(
+      <EnvelopeSwitchList
+        scope="draft"
+        showBulk
+        heading="信封"
+        defaultOpen={false}
+      />,
+    );
+    const toggle = await screen.findByRole("button", { name: "展开" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("switch", { name: "日期" })).toBeNull();
+    expect(screen.getByText("都开")).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(await screen.findByRole("switch", { name: "日期" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "收起" })).toBeTruthy();
+  });
+
   it("已有这场时拨开关写这场", async () => {
     renderSwitches(
       <EnvelopeSwitchList

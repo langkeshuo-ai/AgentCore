@@ -1,5 +1,5 @@
 import { modelConfigApiErrorMessage } from "@/components/llm/ModelKeyForm";
-import { ConfirmDialog, IconButton } from "@/components/ui";
+import { Button, ConfirmDialog, IconButton } from "@/components/ui";
 import { SimpleTooltip } from "@/components/ui/tooltip";
 import { isToolboxCapsule, officialHint } from "@/lib/assemblyLock";
 import { PROMPT_ALWAYS_LABEL } from "@/lib/promptShelfTile";
@@ -259,7 +259,18 @@ export function AssemblyOverview({
     <div className="space-y-1 text-xs text-muted-foreground">
       <p>正在编辑能力方案「{profile.name}」</p>
       {hint ? (
-        <p>{hint}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <p>{hint}</p>
+          <Button
+            size="sm"
+            variant="neutral"
+            disabled={chipPending}
+            icon={<Plus size={13} aria-hidden />}
+            onClick={() => void create()}
+          >
+            新建我的方案并编辑
+          </Button>
+        </div>
       ) : (
         <p>
           修改会影响所有引用这份方案的会话；正在生成的这一轮不换，从后续回合生效。

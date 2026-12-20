@@ -367,55 +367,52 @@ export function AboutSettings() {
         <VersionSection />
 
         {/* 自动更新仅桌面外壳；web 客户端随刷新拿到新版，故 web 不挂「软件更新」。 */}
-        {hasAutoUpdater() && <UpdateSection />}
+        {hasAutoUpdater() && !local && <UpdateSection />}
         {typeof window !== "undefined" && window.__NATIVE__ === true && (
           <AndroidUpdateSection />
         )}
 
-        <SettingsSection
-          title="法律与合规"
-          divider
-          contentClassName="space-y-3"
-        >
-          <p className="text-sm text-muted-foreground">
-            {!local && (
-              <>
-                讨论请去{" "}
-                <Link
-                  to="/messages"
-                  className="text-foreground underline-offset-2 hover:underline"
-                >
-                  消息页内测群
-                </Link>
-                ；
-              </>
-            )}
-            意见与投诉请走官网{" "}
-            <a
-              href="https://fashitianxia.xyz"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-foreground underline-offset-2 hover:underline"
-            >
-              https://fashitianxia.xyz
-            </a>
-            。
-          </p>
-          <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
-            <Link
-              to={APP_PATHS.more.legal.terms}
-              className="text-foreground underline-offset-2 hover:underline"
-            >
-              用户协议
-            </Link>
-            <Link
-              to={APP_PATHS.more.legal.privacy}
-              className="text-foreground underline-offset-2 hover:underline"
-            >
-              隐私政策
-            </Link>
-          </div>
-        </SettingsSection>
+        {!local && (
+          <SettingsSection
+            title="法律与合规"
+            divider
+            contentClassName="space-y-3"
+          >
+            <p className="text-sm text-muted-foreground">
+              讨论请去{" "}
+              <Link
+                to="/messages"
+                className="text-foreground underline-offset-2 hover:underline"
+              >
+                消息页内测群
+              </Link>
+              ；意见与投诉请走官网{" "}
+              <a
+                href="https://fashitianxia.xyz"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-foreground underline-offset-2 hover:underline"
+              >
+                https://fashitianxia.xyz
+              </a>
+              。
+            </p>
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
+              <Link
+                to={APP_PATHS.more.legal.terms}
+                className="text-foreground underline-offset-2 hover:underline"
+              >
+                用户协议
+              </Link>
+              <Link
+                to={APP_PATHS.more.legal.privacy}
+                className="text-foreground underline-offset-2 hover:underline"
+              >
+                隐私政策
+              </Link>
+            </div>
+          </SettingsSection>
+        )}
       </SettingsStack>
     </div>
   );

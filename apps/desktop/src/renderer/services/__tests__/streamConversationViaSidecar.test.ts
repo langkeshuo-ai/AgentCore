@@ -76,6 +76,7 @@ import {
   looksLikeAccountTokenFailure,
   resolveSidecarAccountAuth,
 } from "@/services/accountToken";
+import { ApiError } from "@/services/api";
 import {
   CHAT_CONTEXT_UNAVAILABLE_MESSAGE,
   fetchChatContext,
@@ -1295,6 +1296,63 @@ describe("streamConversationViaSidecar", () => {
       }),
     );
     expect(startTurnMock.mock.calls[0]?.[0]).not.toHaveProperty("history");
+  });
+
+  it("surfaces a terminal chat-context API reason immediately instead of retrying in sidecar", async () => {
+    const overflow =
+      "这条对话对当前模型太长了。请开新对话，或换一个更能装长对话的模型。";
+    fetchChatContextMock.mockRejectedValue(
+      new ApiError(
+        413,
+        JSON.stringify({
+          error: { code: "CONTEXT_OVERFLOW", message: overflow },
+        }),
+      ),
+    );
+    resolveSidecarAccountAuthMock.mockResolvedValue({
+      baseUrl: "https://api.test.example/v1/account",
+      apiKey: "account-jwt",
+    });
+    seedOriginalUserBubble("c1", "u-opt", "你好");
+    startTurnMock.mockResolvedValue(turnResult());
+
+    const err = await streamConversationViaSidecar({
+      conversationId: "c1",
+      rootId: "r1",
+      content: "你好",
+      optimisticUserId: "u-opt",
+    }).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(StreamError);
+    expect((err as StreamError).serverMessage).toBe(overflow);
+    expect((err as StreamError).recoverable).toBe(false);
+    expect(startTurnMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the backend API reason when no account ticket is available", async () => {
+    const unavailable = "对话历史暂时不可用，请稍后再试。";
+    fetchChatContextMock.mockRejectedValue(
+      new ApiError(
+        503,
+        JSON.stringify({
+          error: { code: "SERVICE_UNAVAILABLE", message: unavailable },
+        }),
+      ),
+    );
+    resolveSidecarAccountAuthMock.mockResolvedValue(null);
+    seedOriginalUserBubble("c1", "u-opt", "你好");
+
+    const err = await streamConversationViaSidecar({
+      conversationId: "c1",
+      rootId: "r1",
+      content: "你好",
+      optimisticUserId: "u-opt",
+    }).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(StreamError);
+    expect((err as StreamError).serverMessage).toBe(unavailable);
+    expect((err as StreamError).recoverable).toBe(false);
+    expect(startTurnMock).not.toHaveBeenCalled();
   });
 
   it("surfaces sidecar chat-context failure as a non-recoverable banner", async () => {

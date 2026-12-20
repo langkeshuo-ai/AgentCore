@@ -185,20 +185,22 @@ describe("SidePanel docked run mount", () => {
         .getState()
         .showRunDetail(MID, "run-1", "Worker", "task-owner"),
     );
-    fireEvent.click(screen.getByRole("button", { name: "活动" }));
+    act(() =>
+      useSidePanelStore.getState().showActivity("activity", "task-owner"),
+    );
     expect(screen.getByTestId("activity-surface")).toBeTruthy();
     const navigation = within(
       screen.getByRole("navigation", { name: "活动面板导航" }),
     );
     expect(navigation.getByRole("button", { name: "文件" })).toBeTruthy();
-    expect(navigation.getByRole("button", { name: "改动" })).toBeTruthy();
+    expect(navigation.queryByRole("button", { name: "改动" })).toBeNull();
     expect(
       useSidePanelStore.getState().tabs.some((tab) => tab.kind === "run"),
     ).toBe(true);
     expect(useSidePanelStore.getState().changesOpen).toBe(true);
   });
 
-  it("keeps the owning environment visible through all four activity destinations", () => {
+  it("hides the owning environment on activity and keeps it in workspace destinations", () => {
     queryClient.setQueryData(workspaceKeys.list, [
       {
         wsId: "conv:task-owner",
@@ -225,16 +227,15 @@ describe("SidePanel docked run mount", () => {
       screen.getByRole("navigation", { name: "活动面板导航" }),
     );
     expect(navigation.queryByRole("button", { name: "编排队列" })).toBeNull();
-    expect(navigation.queryByRole("button", { name: "统计" })).toBeNull();
-    for (const name of ["活动", "上下文与统计", "文件", "改动"]) {
-      fireEvent.click(navigation.getByRole("button", { name }));
-      expect(
-        within(screen.getByTestId("activity-environment")).getByText(
-          "任务项目",
-        ),
-      ).toBeTruthy();
-      expect(screen.queryByText("焦点项目")).toBeNull();
-    }
+    expect(navigation.queryByRole("button", { name: "统计" })).toBeTruthy();
+    expect(screen.queryByTestId("activity-environment")).toBeNull();
+    fireEvent.click(navigation.getByRole("button", { name: "统计" }));
+    expect(screen.queryByTestId("activity-environment")).toBeNull();
+    fireEvent.click(navigation.getByRole("button", { name: "文件" }));
+    expect(
+      within(screen.getByTestId("activity-environment")).getByText("任务项目"),
+    ).toBeTruthy();
+    expect(screen.queryByText("焦点项目")).toBeNull();
   });
 
   it("mounts only the active run tab body", () => {

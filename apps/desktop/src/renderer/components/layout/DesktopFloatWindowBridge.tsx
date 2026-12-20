@@ -210,6 +210,26 @@ export function closeOsFloatWindowsForTabs(tabIds: readonly string[]): void {
   }
 }
 
+/** Recall existing OS floats without closing their dock tabs. */
+export function dockOsFloatWindowsForTabs(tabIds: readonly string[]): void {
+  if (!canUseOsFloatWindow()) return;
+  for (const tabId of tabIds) void floatWindowDock(tabId);
+}
+
+/** Preference turned off: preserve tabs by docking both the store and OS windows. */
+export function recallFloatingTabs(): void {
+  const ids = useSidePanelStore.getState().floats.map((f) => f.tabId);
+  if (ids.length === 0) return;
+  const state = useSidePanelStore.getState();
+  for (const id of ids) state.dockTab(id);
+  // No active conversation (e.g. settings after a cold start): dockTab cannot
+  // reveal the panel, but the preference still requires removing float entries.
+  if (useSidePanelStore.getState().floats.length > 0) {
+    useSidePanelStore.setState({ floats: [], focusSurface: { type: "dock" } });
+  }
+  dockOsFloatWindowsForTabs(ids);
+}
+
 /**
  * Consumer: float window page hydrates stores from main-window snapshots.
  * @returns whether BroadcastChannel sync is available (capability; not a wait).

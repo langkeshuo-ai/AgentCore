@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 设置二级导航：宽屏三组十一项（能力在工具箱，不进侧栏）。订阅在账户组。
+ * 私有本地设置导航：账户(GitHub/用量)、模型(模型/服务商)、偏好(通用/快捷键/关于)。
  */
 import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -21,11 +21,14 @@ afterEach(() => {
 });
 
 describe("MorePage 导航分组", () => {
-  it("hides subscription and message privacy immediately in local builds", () => {
+  it("hides upstream commercial and ineffective entries in local builds", () => {
     vi.stubGlobal("__LOCAL_RUNTIME__", true);
     renderNav();
     expect(screen.queryByRole("link", { name: "订阅" })).toBeNull();
     expect(screen.queryByRole("link", { name: "消息隐私" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "联网搜索" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Git 凭据" })).toBeNull();
+    expect(screen.getByRole("link", { name: "GitHub" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "服务商" })).toBeTruthy();
   });
   it("groups wide settings under three headings and leaves 能力 to the toolbox", () => {
@@ -34,7 +37,7 @@ describe("MorePage 导航分组", () => {
       (h) => h.textContent,
     );
     expect(groups).toEqual(["账户", "模型", "偏好"]);
-    expect(container.querySelectorAll("nav a")).toHaveLength(11);
+    expect(container.querySelectorAll("nav a")).toHaveLength(7);
     expect(screen.queryByRole("link", { name: "能力" })).toBeNull();
     expect(
       screen.getByRole("link", { name: "模型" }).getAttribute("href"),
@@ -42,30 +45,28 @@ describe("MorePage 导航分组", () => {
     expect(
       screen.getByRole("link", { name: "服务商" }).getAttribute("href"),
     ).toBe("/more/providers");
-    expect(
-      screen.getByRole("link", { name: "联网搜索" }).getAttribute("href"),
-    ).toBe("/more/search");
+    expect(screen.queryByRole("link", { name: "联网搜索" })).toBeNull();
   });
 
-  it("keeps 账户 and 偏好 multi-item; 模型 is 名单、服务商 and 联网搜索", () => {
+  it("groups GitHub/用量, 模型/服务商, and 通用/快捷键/关于 compactly", () => {
     const { container } = renderNav();
     const counts = Array.from(
       container.querySelectorAll("nav > div > div"),
     ).map((group) => group.querySelectorAll("a").length);
-    expect(counts).toEqual([4, 3, 4]);
+    expect(counts).toEqual([2, 2, 3]);
   });
 
-  it("points 账户 at 订阅 and 偏好 at 通用 / 消息隐私 / 快捷键 / 关于", () => {
+  it("points valid private surfaces at their existing routes", () => {
     renderNav();
     expect(
-      screen.getByRole("link", { name: "订阅" }).getAttribute("href"),
-    ).toBe("/more/subscription");
+      screen.getByRole("link", { name: "GitHub" }).getAttribute("href"),
+    ).toBe("/more/account");
+    expect(
+      screen.getByRole("link", { name: "用量" }).getAttribute("href"),
+    ).toBe("/more/usage");
     expect(
       screen.getByRole("link", { name: "通用" }).getAttribute("href"),
     ).toBe("/more/general");
-    expect(
-      screen.getByRole("link", { name: "消息隐私" }).getAttribute("href"),
-    ).toBe("/more/messages");
     expect(
       screen.getByRole("link", { name: "快捷键" }).getAttribute("href"),
     ).toBe("/more/shortcuts");

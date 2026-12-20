@@ -50,11 +50,11 @@ describe("ActivityContextStatsView", () => {
     );
   });
 
-  it("renders context and stats sub-sections together", () => {
+  it("renders the stats destination with context summary", () => {
     render(<ActivityContextStatsView turns={[turn()]} />);
+    expect(screen.getByText("会话")).toBeTruthy();
     expect(screen.getByText("上下文")).toBeTruthy();
-    expect(screen.getByText("统计")).toBeTruthy();
-    expect(screen.getByText("主管上下文未回传")).toBeTruthy();
+    expect(screen.getByText("上下文未回传")).toBeTruthy();
     expect(screen.getByText("Token 用量未回传")).toBeTruthy();
     expect(screen.getByText("已回传工具步骤：未回传")).toBeTruthy();
   });

@@ -17,6 +17,8 @@ export const FLOAT_WINDOW_CHANNELS = {
   destroy: "float-window:destroy",
   /** 主→渲染（主窗）：真窗已关。 */
   closed: "float-window:closed",
+  /** 主窗同步用户偏好：关闭后拒绝新的真窗。 */
+  setEnabled: "float-window:set-enabled",
 } as const;
 
 export type FloatWindowCloseReason = "dock" | "destroy" | "user";
@@ -51,4 +53,5 @@ export interface FloatWindowApi {
   destroy: (input: FloatWindowTabInput) => Promise<void>;
   /** 订阅主窗侧「真窗已关」；返回退订。 */
   onClosed: (cb: (payload: FloatWindowClosedPayload) => void) => () => void;
+  setEnabled?: (enabled: boolean) => Promise<void>;
 }

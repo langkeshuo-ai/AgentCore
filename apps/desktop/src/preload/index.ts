@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: Electron contextBridge、ipcRenderer 与共享 IPC 契约。
+ * [OUTPUT]: 渲染进程可调用的类型化桌面桥接对象。
+ * [POS]: preload 边界；转发各领域 IPC，不在此实现文件读取。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 AGENTS.md
+ */
 import {
   BROWSER_CHANNELS,
   type BrowserApi,
@@ -13,6 +19,7 @@ import {
   type FloatWindowApi,
   type FloatWindowClosedPayload,
 } from "@shared/float-window-contract";
+import { GITHUB_CHANNELS, type GitHubApi } from "@shared/github-contract";
 import { HOST_CHANNELS, type HostApi } from "@shared/host-contract";
 import {
   type ExecOutputEvent,
@@ -23,6 +30,10 @@ import {
   type StageAttachmentDest,
   type StagedAttachment,
 } from "@shared/ipc-contract";
+import {
+  LOCAL_SKILLS_CHANNELS,
+  type LocalSkillsApi,
+} from "@shared/local-skills-contract";
 import {
   LOCAL_STORE_CHANNELS,
   type LocalStoreApi,
@@ -74,6 +85,22 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 
 const deviceIdentityApi: DeviceIdentityApi = {
   getDeviceId: () => ipcRenderer.invoke(DEVICE_IDENTITY_CHANNELS.getDeviceId),
+};
+
+const githubApi: GitHubApi = {
+  getAccount: () => ipcRenderer.invoke(GITHUB_CHANNELS.account),
+  listRepositories: () => ipcRenderer.invoke(GITHUB_CHANNELS.repositories),
+  readRepository: (request) => ipcRenderer.invoke(GITHUB_CHANNELS.readRepository, request),
+  listRepositoryCommits: (request) =>
+    ipcRenderer.invoke(GITHUB_CHANNELS.listRepositoryCommits, request),
+  startSignIn: () => ipcRenderer.invoke(GITHUB_CHANNELS.signIn),
+  cancelSignIn: () => ipcRenderer.invoke(GITHUB_CHANNELS.cancelSignIn),
+  signOut: () => ipcRenderer.invoke(GITHUB_CHANNELS.signOut),
+  configureGit: () => ipcRenderer.invoke(GITHUB_CHANNELS.configureGit),
+};
+
+const localSkillsApi: LocalSkillsApi = {
+  list: () => ipcRenderer.invoke(LOCAL_SKILLS_CHANNELS.list),
 };
 
 const fsApi: FsApi = {
@@ -477,6 +504,8 @@ const floatWindowApi: FloatWindowApi = {
   open: (input) => ipcRenderer.invoke(FLOAT_WINDOW_CHANNELS.open, input),
   dock: (input) => ipcRenderer.invoke(FLOAT_WINDOW_CHANNELS.dock, input),
   destroy: (input) => ipcRenderer.invoke(FLOAT_WINDOW_CHANNELS.destroy, input),
+  setEnabled: (enabled) =>
+    ipcRenderer.invoke(FLOAT_WINDOW_CHANNELS.setEnabled, enabled),
   onClosed: (cb) => {
     const listener = (_e: unknown, payload: FloatWindowClosedPayload) =>
       cb(payload);
@@ -494,6 +523,8 @@ if (!process.contextIsolated) {
 
 try {
   contextBridge.exposeInMainWorld("deviceIdentityApi", deviceIdentityApi);
+  contextBridge.exposeInMainWorld("githubApi", githubApi);
+  contextBridge.exposeInMainWorld("localSkillsApi", localSkillsApi);
   contextBridge.exposeInMainWorld("fsApi", fsApi);
   contextBridge.exposeInMainWorld("sidecarApi", sidecarApi);
   contextBridge.exposeInMainWorld("outboxApi", outboxApi);

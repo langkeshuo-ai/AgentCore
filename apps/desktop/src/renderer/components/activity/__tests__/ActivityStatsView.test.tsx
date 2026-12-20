@@ -83,7 +83,7 @@ describe("ActivityStatsView receipt evidence", () => {
       />,
     );
     expect(screen.getByText(/主管已回传用量，非团队合计/)).toBeTruthy();
-    expect(screen.getByText("80")).toBeTruthy();
+    expect(screen.getAllByText("80").length).toBeGreaterThan(0);
     rerender(
       <ActivityStatsView
         turns={[turn({ accruedUsage: usage(80, 20), usage: usage(100, 40) })]}
@@ -92,11 +92,50 @@ describe("ActivityStatsView receipt evidence", () => {
     expect(
       screen.getByText(/回合回执合计，不与 Run 明细重复相加/),
     ).toBeTruthy();
-    expect(screen.getByText("100")).toBeTruthy();
-    expect(screen.getByText("40")).toBeTruthy();
+    expect(screen.getAllByText("100").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("40").length).toBeGreaterThan(0);
     expect(screen.queryByText("80")).toBeNull();
     expect(screen.queryByText("180")).toBeNull();
     expect(screen.getByText(/工程师 A：40 token（Run 明细）/)).toBeTruthy();
+  });
+
+  it("shows token breakdown, timing, context summary and per-tool counts", () => {
+    render(
+      <ActivityStatsView
+        turns={[
+          turn({
+            usage: usage(120, 30),
+            durationMs: 45_000,
+            generationMs: 2_000,
+            ttftMs: 1_800,
+            rounds: 3,
+            captainContext: [
+              {
+                channel: "task",
+                heading: "任务",
+                body: "检查文件",
+                chars: 42,
+                truncated: false,
+                source_role: "主管",
+                source_run_id: "",
+                fidelity: "pass_through",
+                files: [],
+              },
+            ],
+            process: [
+              tool("read", "read_file", "success"),
+              tool("read-2", "read_file", "error"),
+            ],
+          }),
+        ]}
+      />,
+    );
+    expect(screen.getByText("45s")).toBeTruthy();
+    expect(screen.getByText("1.8s")).toBeTruthy();
+    expect(screen.getByText("15.0 tokens/s")).toBeTruthy();
+    expect(screen.getByText("上下文块：1 · 字符：42 · 截断：0")).toBeTruthy();
+    expect(screen.getByText("read_file：2 次，成功 1")).toBeTruthy();
+    expect(screen.getByText("已回传工具失败步骤：1")).toBeTruthy();
   });
 
   it("baseline: deduplicates a call per actor without merging captain and worker IDs", () => {
@@ -165,7 +204,7 @@ describe("ActivityStatsView receipt evidence", () => {
     expect(screen.getByText("已回传工具步骤：未回传")).toBeTruthy();
     expect(screen.getByText("明确 Skill 调用：未回传")).toBeTruthy();
     rerender(<ActivityStatsView turns={[turn({ usage: usage(0, 0) })]} />);
-    expect(screen.getAllByText("0")).toHaveLength(2);
+    expect(screen.getAllByText("0")).toHaveLength(6);
     expect(screen.queryByText("Token 用量未回传")).toBeNull();
   });
 

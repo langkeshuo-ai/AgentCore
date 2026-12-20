@@ -6,6 +6,7 @@ import {
 } from "@/services/sse/contentBuffer";
 import { resetCappedFlush } from "@/services/sse/streamFlushScheduler";
 import { getRuntime, useConversationStore } from "@/stores/conversation";
+import { useUIStore } from "@/stores/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const CONV = "conv-buffer-test";
@@ -13,6 +14,7 @@ const store = () => useConversationStore.getState();
 const rt = () => getRuntime(CONV);
 
 beforeEach(() => {
+  useUIStore.setState({ messageStreamOptimization: true });
   vi.stubGlobal("requestAnimationFrame", () => 1);
   vi.stubGlobal("cancelAnimationFrame", () => {});
   useConversationStore.setState({ currentConversationId: CONV, byId: {} });
@@ -68,6 +70,12 @@ describe("contentBuffer FIFO flush", () => {
     expect(msg.process).toEqual([
       { kind: "content", text: "半句还没说完的整步全文，还有尾巴" },
     ]);
+  });
+
+  it("flushes immediately when message stream optimization is disabled", () => {
+    useUIStore.setState({ messageStreamOptimization: false });
+    queueContentDelta(CONV, "立即");
+    expect(rt().messages[0].content).toBe("立即");
   });
 
   it("does not reorder interleaved chunks (regression: old buckets flushed content first)", () => {

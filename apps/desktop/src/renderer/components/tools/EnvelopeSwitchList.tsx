@@ -2,7 +2,7 @@ import {
   SwitchboardBulkRow,
   SwitchboardSectionHeader,
 } from "@/components/tools/SwitchboardBulkRow";
-import { ASSEMBLY_CARD_GRID_CLASS, CatalogTile } from "@/components/ui";
+import { ASSEMBLY_CARD_GRID_CLASS, Button, CatalogTile } from "@/components/ui";
 import { Switch } from "@/components/ui/Switch";
 import { refreshAssembliesAfterWrite } from "@/lib/assemblyWrite";
 import { notifyError } from "@/lib/toast";
@@ -57,6 +57,7 @@ export function EnvelopeSwitchList({
   heading,
   layout = "rows",
   locked = false,
+  defaultOpen = true,
 }: {
   scope: "conversation" | "draft";
   conversationId?: string;
@@ -73,6 +74,8 @@ export function EnvelopeSwitchList({
   layout?: "rows" | "cards";
   /** Official recipe: switches are the catalog, not an editor. */
   locked?: boolean;
+  /** Tool shelf keeps this low-frequency group folded; direct #envelope opens it. */
+  defaultOpen?: boolean;
 }) {
   const queryClient = useQueryClient();
   const draft = useSyncExternalStore(
@@ -85,6 +88,11 @@ export function EnvelopeSwitchList({
   );
   const [error, setError] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
+  const [open, setOpen] = useState(defaultOpen);
+
+  useEffect(() => {
+    if (defaultOpen) setOpen(true);
+  }, [defaultOpen]);
 
   useEffect(() => {
     if (scope === "draft") {
@@ -189,22 +197,37 @@ export function EnvelopeSwitchList({
   return (
     <div data-testid="envelope-switch-list">
       <SwitchboardSectionHeader heading={heading}>
-        {showBulk && !locked ? (
-          <SwitchboardBulkRow
-            offCount={offCount}
-            total={displayed.switches.length}
-            disabled={pendingId !== null}
-            onOpen={() => void commit([], "bulk")}
-            onClose={() =>
-              void commit(
-                displayed.switches.map((row) => row.id),
-                "bulk",
-              )
-            }
-          />
-        ) : null}
+        <div className="flex items-center gap-2">
+          {!open ? (
+            <span className="text-xs text-muted-foreground">
+              {offCount === 0 ? "都开" : `关了 ${offCount} 行`}
+            </span>
+          ) : null}
+          {open && showBulk && !locked ? (
+            <SwitchboardBulkRow
+              offCount={offCount}
+              total={displayed.switches.length}
+              disabled={pendingId !== null}
+              onOpen={() => void commit([], "bulk")}
+              onClose={() =>
+                void commit(
+                  displayed.switches.map((row) => row.id),
+                  "bulk",
+                )
+              }
+            />
+          ) : null}
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-expanded={open}
+            onClick={() => setOpen((value) => !value)}
+          >
+            {open ? "收起" : "展开"}
+          </Button>
+        </div>
       </SwitchboardSectionHeader>
-      {layout === "cards" ? (
+      {open && layout === "cards" ? (
         <div className={ASSEMBLY_CARD_GRID_CLASS}>
           {displayed.switches.map((row) => (
             <CatalogTile
@@ -224,7 +247,7 @@ export function EnvelopeSwitchList({
             />
           ))}
         </div>
-      ) : (
+      ) : !open ? null : (
         displayed.switches.map((row) => (
           <div
             key={row.id}
@@ -245,12 +268,12 @@ export function EnvelopeSwitchList({
           </div>
         ))
       )}
-      {showBinding ? (
+      {open && showBinding ? (
         <p className="mt-2 text-xs text-muted-foreground">
           {bindingCaption(scope, conversationTitle)}
         </p>
       ) : null}
-      {showTurnHint && scope === "conversation" ? (
+      {open && showTurnHint && scope === "conversation" ? (
         <p className="mt-2 text-xs text-muted-foreground">
           {ASSEMBLY_TURN_HINT}
         </p>

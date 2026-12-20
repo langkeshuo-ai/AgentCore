@@ -10,7 +10,6 @@ import {
   readdir,
   rename,
   rm,
-  unlink,
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
@@ -65,12 +64,30 @@ function tmpPathFor(target: string): string {
 
 async function writeFileAtomic(target: string, data: string): Promise<void> {
   const tmp = tmpPathFor(target);
-  try {
-    await writeFile(tmp, data, "utf-8");
-    await rename(tmp, target);
-  } catch (err) {
-    await unlink(tmp).catch(() => undefined);
-    throw err;
+  await writeFile(tmp, data, "utf-8");
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await rename(tmp, target);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      // Windows antivirus/indexers can briefly hold the destination during
+      // rename. Retry a few times without deleting the complete temp file;
+      // a persistent failure stays observable and recoverable.
+      if (
+        (code === "EPERM" || code === "EACCES" || code === "EBUSY") &&
+        attempt < 5
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 25 * 2 ** attempt));
+        continue;
+      }
+      console.error("[local-store] atomic replace failed", {
+        target: target.split(/[\\/]/).pop(),
+        tmp: tmp.split(/[\\/]/).pop(),
+        code,
+      });
+      throw err;
+    }
   }
 }
 
@@ -188,19 +205,30 @@ export function evictLocalStoreIndex(
   return { kept, evictedIds };
 }
 
-async function deleteConvFile(id: string): Promise<void> {
+async function quarantineConvFile(id: string): Promise<boolean> {
   const path = convPath(id);
-  if (!path) return;
+  if (!path) return false;
   try {
-    await unlink(path);
-  } catch {
-    /* missing ok */
+    const dir = join(rootDir(), "quarantine");
+    await mkdir(dir, { recursive: true });
+    tmpSeq += 1;
+    await rename(path, join(dir, `${id}.${Date.now()}-${tmpSeq}.json`));
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+    console.warn("[local-store] quarantine failed", {
+      id,
+      code: (err as NodeJS.ErrnoException).code,
+    });
+    return false;
   }
 }
 
 async function applyEviction(meta: MetaFile): Promise<MetaFile> {
   const { kept, evictedIds } = evictLocalStoreIndex(meta.conversations);
-  for (const id of evictedIds) await deleteConvFile(id);
+  // Eviction is an offline-cache policy, not permission to destroy the only
+  // on-disk copy of a conversation window. Keep evicted payloads recoverable.
+  for (const id of evictedIds) await quarantineConvFile(id);
   const totalBytes = kept.reduce((n, c) => n + (c.byteSize || 0), 0);
   return { ...meta, conversations: kept, totalBytes };
 }
@@ -339,7 +367,7 @@ export async function sweepOrphanLocalStoreFiles(): Promise<void> {
       for (const f of files) {
         if (!f.endsWith(".json")) continue;
         const id = f.slice(0, -".json".length);
-        if (!keep.has(id)) await deleteConvFile(id);
+        if (!keep.has(id)) await quarantineConvFile(id);
       }
     } catch {
       /* ignore */

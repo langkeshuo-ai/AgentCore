@@ -33,6 +33,8 @@ import { LocalRuntime } from "./local-runtime/owner";
 import { registerBrowserIpc, startDesktopBrowserBridge } from "./browser";
 import { WORKSPACE_SCHEME } from "./browser/workspace-paths";
 import { registerDeviceIdentityIpc } from "./device-identity";
+import { registerGitHubIpc } from "./github-service";
+import { registerLocalSkillsIpc } from "./local-skills-service";
 import {
   buildFloatHashRoute,
   destroyAllFloatWindows,
@@ -394,6 +396,8 @@ app.whenReady().then(async () => {
   registerAppProtocol();
   registerLogIpc();
   registerDeviceIdentityIpc();
+  registerGitHubIpc();
+  registerLocalSkillsIpc();
   registerFsIpc();
   registerSidecarIpc();
   registerOutboxIpc();

@@ -6,24 +6,27 @@ import {
   SurfaceRowButton,
 } from "@/components/ui";
 import { SimpleTooltip } from "@/components/ui/tooltip";
-import { useLocalDeployment } from "@/hooks/useLocalDeployment";
 import { isWebClient } from "@/lib/capabilities";
 import { startNewConversation } from "@/lib/newConversation";
 import { RailHotkeySlotsProvider } from "@/lib/railHotkeys";
 import { cn } from "@/lib/utils";
-import { useUnreadTotal } from "@/stores/messaging";
 import { SIDEBAR_COLLAPSED_WIDTH, useSidebarStore } from "@/stores/sidebar";
 import { useUIStore } from "@/stores/ui";
 import {
+  ChevronDown,
   Files,
-  Mail,
+  FolderGit2,
   MessageSquare,
   PanelLeft,
   PanelLeftClose,
   Wrench,
   X,
 } from "lucide-react";
-import type { ReactNode, PointerEvent as ReactPointerEvent } from "react";
+import {
+  Fragment,
+  type ReactNode,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { PinnedConversations } from "./PinnedConversations";
 import {
@@ -35,8 +38,15 @@ import { WorkspaceGroups } from "./WorkspaceGroups";
 
 const NAV_ITEMS = [
   { icon: MessageSquare, label: "新对话", route: "/" },
-  { icon: Files, label: "文件", route: "/files" },
-  { icon: Mail, label: "消息", route: "/messages" },
+  {
+    icon: Files,
+    label: "文件",
+    route: "/files",
+    children: [
+      { icon: Files, label: "本机文件", route: "/files" },
+      { icon: FolderGit2, label: "仓库项目", route: "/repos" },
+    ],
+  },
   { icon: Wrench, label: "工具箱", route: "/toolbox" },
 ] as const;
 
@@ -71,16 +81,14 @@ export function Sidebar({
   const resetWidth = useSidebarStore((s) => s.resetWidth);
   const toggleCollapsed = useSidebarStore((s) => s.toggleCollapsed);
   const openSearch = useUIStore((s) => s.openSearch);
-  const unread = useUnreadTotal();
   const navigate = useNavigate();
   const { pathname } = useLocation();
 
   // 浏览器版没有桌面顶栏（AppShell 已隐藏），品牌 / 折叠按钮改由侧栏顶部承载。
   // 搜索假入口两端都在侧栏（桌面顶栏不再放）。桌面 & 离线预览仍用顶栏放品牌/折叠。
   const webClient = isWebClient();
-  const local = useLocalDeployment();
   const navItems = NAV_ITEMS.filter(
-    (item) => (!overlay || item.route !== "/toolbox") && (!local || item.route !== "/messages"),
+    (item) => !overlay || item.route !== "/toolbox",
   );
 
   // 顶栏区段跟路由；对话行选中态也跟路由（`conversationLocationId`），避免非对话页
@@ -194,45 +202,66 @@ export function Sidebar({
         />
         {navItems.map((item) => {
           const active = isNavActive(item.route);
-          const showBadge = item.route === "/messages" && unread > 0;
           // 折叠仅图标：补 aria-label + SimpleTooltip，与用户区习惯一致。
           if (collapsed) {
-            return (
-              <CollapsedNavTip key={item.route} label={item.label}>
+            const entries =
+              "children" in item
+                ? [
+                    item,
+                    ...item.children.filter(
+                      (child) => child.route !== item.route,
+                    ),
+                  ]
+                : [item];
+            return entries.map((entry) => (
+              <CollapsedNavTip key={entry.label} label={entry.label}>
                 <SurfaceRowButton
-                  active={active}
-                  aria-label={item.label}
-                  onClick={() => goNav(item.route)}
+                  active={isNavActive(entry.route)}
+                  aria-label={entry.label}
+                  onClick={() => goNav(entry.route)}
                   className="touch-row relative h-8 justify-center px-0 font-medium"
                 >
-                  <item.icon size={16} className="shrink-0" />
-                  {showBadge && (
-                    <span
-                      aria-label={`${unread} 条未读`}
-                      className="absolute right-2 top-1.5 size-2 rounded-full bg-primary"
-                    />
-                  )}
+                  <entry.icon size={16} className="shrink-0" />
                 </SurfaceRowButton>
               </CollapsedNavTip>
-            );
+            ));
           }
+          const children = "children" in item ? item.children : undefined;
           return (
-            <SurfaceRowButton
-              key={item.route}
-              active={active}
-              onClick={() => goNav(item.route)}
-              // 宽屏与对话行同高（h-8）。窄屏 / 粗指针用 touch-row 抬到 44px，
-              // 与对话行同一热区；层级仍靠分隔线 + font-medium + 图标。
-              className="touch-row relative h-8 font-medium"
-            >
-              <item.icon size={16} className="shrink-0" />
-              <span>{item.label}</span>
-              {showBadge && (
-                <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-xs font-medium text-primary-foreground">
-                  {unread > 99 ? "99+" : unread}
-                </span>
-              )}
-            </SurfaceRowButton>
+            <Fragment key={item.route}>
+              <SurfaceRowButton
+                active={children ? false : active}
+                aria-expanded={children ? true : undefined}
+                onClick={() => goNav(item.route)}
+                // 宽屏与对话行同高（h-8）。窄屏 / 粗指针用 touch-row 抬到 44px，
+                // 与对话行同一热区；层级仍靠分隔线 + font-medium + 图标。
+                className="touch-row relative h-8 font-medium"
+              >
+                <item.icon size={16} className="shrink-0" />
+                <span className="flex-1 text-left">{item.label}</span>
+                {children ? (
+                  <ChevronDown size={13} className="shrink-0 opacity-60" />
+                ) : null}
+              </SurfaceRowButton>
+              {children ? (
+                <fieldset
+                  aria-label={`${item.label}子菜单`}
+                  className="m-0 ml-3 min-w-0 space-y-0.5 border-0 border-l border-sidebar-border p-0 pl-2"
+                >
+                  {children.map((child) => (
+                    <SurfaceRowButton
+                      key={child.route}
+                      active={isNavActive(child.route)}
+                      onClick={() => goNav(child.route)}
+                      className="touch-row relative h-8 text-sm font-medium"
+                    >
+                      <child.icon size={14} className="shrink-0" />
+                      <span>{child.label}</span>
+                    </SurfaceRowButton>
+                  ))}
+                </fieldset>
+              ) : null}
+            </Fragment>
           );
         })}
       </nav>

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -110,6 +110,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { startLocalDeliveryConsumer } from "@/services/localDeliveryConsumer";
 import { useAuthStore } from "@/stores/auth";
 import { WORKSPACE_TAB_ID, useSidePanelStore } from "@/stores/sidePanel";
+import { useUIStore } from "@/stores/ui";
 
 function stubMatchMedia(matches: boolean): void {
   Object.defineProperty(window, "matchMedia", {
@@ -154,6 +155,8 @@ function seedWorkspaceFloat(): void {
 afterEach(() => {
   cleanup();
   window.__NATIVE__ = undefined;
+  window.floatWindowApi = undefined;
+  useUIStore.setState({ sidebarFloatEnabled: true });
   useSidePanelStore.setState({
     floats: [],
     focusSurface: { type: "dock" },
@@ -207,5 +210,24 @@ describe("AppShell SidePanelFloatHost mount", () => {
     renderMore();
     expect(screen.queryByTestId("side-panel-float-host")).toBeNull();
     expect(useSidePanelStore.getState().floats).toHaveLength(0);
+  });
+
+  it("recalls existing floats and tells the main process when the preference is turned off", async () => {
+    stubMatchMedia(false);
+    const dock = vi.fn(async () => undefined);
+    const setEnabled = vi.fn(async () => undefined);
+    window.floatWindowApi = {
+      open: vi.fn(async () => true),
+      dock,
+      destroy: vi.fn(async () => undefined),
+      onClosed: () => () => undefined,
+      setEnabled,
+    };
+    seedWorkspaceFloat();
+    renderMore();
+    act(() => useUIStore.setState({ sidebarFloatEnabled: false }));
+    expect(useSidePanelStore.getState().floats).toHaveLength(0);
+    expect(dock).toHaveBeenCalledWith({ tabId: WORKSPACE_TAB_ID });
+    expect(setEnabled).toHaveBeenCalledWith(false);
   });
 });

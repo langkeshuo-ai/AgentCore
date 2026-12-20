@@ -8,9 +8,8 @@ export const ACTIVITY_NAV_SECTIONS: readonly {
   label: string;
 }[] = [
   { id: "activity", label: "活动" },
-  { id: "context", label: "上下文与统计" },
+  { id: "context", label: "统计" },
   { id: "files", label: "文件" },
-  { id: "changes", label: "改动" },
 ];
 
 /**

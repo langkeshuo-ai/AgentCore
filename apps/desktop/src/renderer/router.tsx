@@ -8,25 +8,21 @@ import { ConversationsPreviewPage } from "@/pages/ConversationsPreviewPage";
 import { FilesPage } from "@/pages/FilesPage";
 import { FilesPreviewPage } from "@/pages/FilesPreviewPage";
 import { FloatWindowPage } from "@/pages/FloatWindowPage";
-import { MessagesPage } from "@/pages/MessagesPage";
 import { MorePage } from "@/pages/MorePage";
 import { OnboardingPreviewPage } from "@/pages/OnboardingPreviewPage";
 import { PreviewPage } from "@/pages/PreviewPage";
+import { RepositoryManagementPage } from "@/pages/RepositoryManagementPage";
 import { TurnDetailPage } from "@/pages/TurnDetailPage";
 import { LegalSettingsPage } from "@/pages/legal/LegalSettingsPage";
 import { AboutSettings } from "@/pages/more/AboutSettings";
-import { AccountSettings } from "@/pages/more/AccountSettings";
 import { GeneralSettings } from "@/pages/more/GeneralSettings";
-import { GitCredentialSettings } from "@/pages/more/GitCredentialSettings";
-import { ImPrivacySettings } from "@/pages/more/ImPrivacySettings";
+import { GitHubAccountSettings } from "@/pages/more/GitHubAccountSettings";
 import { ModelSettingsRoute } from "@/pages/more/ModelSettings";
 import { ModelsSettings } from "@/pages/more/ModelsSettings";
 import { MoreIndexRedirect } from "@/pages/more/MoreIndexRedirect";
 import { ProviderSettings } from "@/pages/more/ProviderSettings";
 import { RedirectToOfficialChat } from "@/pages/more/RedirectToOfficialChat";
-import { SearchConnectionSettings } from "@/pages/more/SearchConnectionSettings";
 import { ShortcutsSettings } from "@/pages/more/ShortcutsSettings";
-import { SubscriptionSettings } from "@/pages/more/SubscriptionSettings";
 import { UsageSettings } from "@/pages/more/UsageSettings";
 import { AssemblyShelfPage } from "@/pages/toolbox/AssemblyShelf";
 import { FactoryGuidePage } from "@/pages/toolbox/FactoryGuidePage";
@@ -43,7 +39,6 @@ import {
   ManualShell,
 } from "@/pages/toolbox/manual";
 import { APP_PATHS } from "@/pages/toolbox/manual/paths";
-import { MarketPage } from "@/pages/toolbox/market/MarketPage";
 import { Navigate, createHashRouter } from "react-router-dom";
 
 export const router = createHashRouter([
@@ -83,13 +78,8 @@ export const router = createHashRouter([
         path: "whiteboard/:boardId",
         element: <Navigate to={APP_PATHS.toolbox.mine.skills} replace />,
       },
-      { path: "messages", element: <HostedOnlyRoute><MessagesPage /></HostedOnlyRoute> },
-      { path: "messages/:chatId", element: <HostedOnlyRoute><MessagesPage /></HostedOnlyRoute> },
-      // Official product_notice in-app detail (官方号双模板 · 图文/长文).
-      {
-        path: "messages/:chatId/notices/:noticeId",
-        element: <HostedOnlyRoute><MessagesPage /></HostedOnlyRoute>,
-      },
+      { path: "repos", element: <RepositoryManagementPage /> },
+      { path: "messages/*", element: <Navigate to="/repos" replace /> },
       {
         path: "toolbox",
         element: (
@@ -138,11 +128,7 @@ export const router = createHashRouter([
       },
       {
         path: "toolbox/market",
-        element: (
-          <NarrowBlockedPage>
-            <MarketPage />
-          </NarrowBlockedPage>
-        ),
+        element: <Navigate to={`${APP_PATHS.toolbox.root}#skills`} replace />,
       },
       {
         path: "toolbox/guides",
@@ -158,7 +144,7 @@ export const router = createHashRouter([
       },
       {
         path: "toolbox/store",
-        element: <Navigate to={APP_PATHS.toolbox.market} replace />,
+        element: <Navigate to={`${APP_PATHS.toolbox.root}#skills`} replace />,
       },
       {
         path: "toolbox/automations",
@@ -255,17 +241,12 @@ export const router = createHashRouter([
           },
           { path: "models", element: <ModelsSettings /> },
           { path: "providers", element: <ProviderSettings /> },
-          { path: "search", element: <SearchConnectionSettings /> },
+          { path: "search", element: <Navigate to="/more/general" replace /> },
           {
             path: "git",
-            element: (
-              <NarrowBlockedPage>
-                <GitCredentialSettings />
-              </NarrowBlockedPage>
-            ),
+            element: <Navigate to="/more/account" replace />,
           },
-          { path: "account", element: <AccountSettings /> },
-          { path: "messages", element: <HostedOnlyRoute><ImPrivacySettings /></HostedOnlyRoute> },
+          { path: "account", element: <GitHubAccountSettings /> },
           { path: "usage", element: <UsageSettings /> },
           {
             path: "general",
@@ -300,10 +281,10 @@ export const router = createHashRouter([
             element: <Navigate to={APP_PATHS.more.about} replace />,
           },
           { path: "about", element: <AboutSettings /> },
-          { path: "subscription", element: <HostedOnlyRoute><SubscriptionSettings /></HostedOnlyRoute> },
+          { path: "subscription", element: <Navigate to="/more/usage" replace /> },
           {
             path: "sponsor",
-            element: <HostedOnlyRoute><Navigate to="/more/subscription" replace /></HostedOnlyRoute>,
+            element: <Navigate to="/more/usage" replace />,
           },
           { path: "legal/:docId", element: <LegalSettingsPage /> },
         ],
