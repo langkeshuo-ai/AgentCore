@@ -33,6 +33,7 @@ vi.mock("../UserMenu", () => ({
 
 vi.mock("@/lib/capabilities", () => ({
   isWebClient: () => false,
+  hasLocalCliSessions: () => true,
 }));
 
 vi.mock("@/lib/railHotkeys", () => ({
