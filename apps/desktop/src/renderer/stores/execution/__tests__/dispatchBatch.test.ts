@@ -1,5 +1,5 @@
 import type { RunPlanPayload, SSEEvent } from "@/types/events";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   execRuntime,
   projectRuntime,
@@ -64,6 +64,34 @@ describe("attested dispatch batches", () => {
     expect(reversed.runs.find((r) => r.id === "a")).toMatchObject({
       dispatchBatchId: "batch-A",
     });
+  });
+
+  it("does not notify a status selector when only frames are appended", () => {
+    const store = useExecutionStore.getState();
+    store.ingestPlan(planFromRunPlan(wire(run("a"))), "live");
+    const onStatusChange = vi.fn();
+    const unsubscribe = useExecutionStore.subscribe(
+      (state) => state.byId.live?.status,
+      onStatusChange,
+    );
+
+    store.recordFrames(
+      [
+        {
+          t: 1,
+          kind: "run_output_delta",
+          runId: "a",
+          agentId: "a",
+          delta: "token",
+        },
+      ],
+      "live",
+    );
+
+    expect(onStatusChange).not.toHaveBeenCalled();
+    store.setStatus("paused", "live");
+    expect(onStatusChange).toHaveBeenCalledTimes(1);
+    unsubscribe();
   });
 
   it("replays the same batches as live ingest despite retransmission", () => {
