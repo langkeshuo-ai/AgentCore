@@ -238,8 +238,30 @@ async function heartbeatOccupiedLocalTurns(): Promise<void> {
 }
 
 /**
+ * 422「只能从用户消息重新生成」——regenerate 要找的用户行已经不在了。
+ *
+ * 停止（``POST …/local-turns/abort``）会把仍在跑的助手占位与配对的用户行**硬删**
+ * （空失败＝发送当没发生）。界面上那条用户气泡因此成了孤儿：内存里有、云端没有。
+ * 此后在它上面点「重新生成」必然 422，因为 ``_prepare_local_regenerate`` 要求目标行存在。
+ */
+function isRegenerateUserRowMissing(status: number, body: unknown): boolean {
+  if (status !== 422) return false;
+  if (typeof body !== "object" || body === null) return false;
+  const error = (body as { error?: unknown }).error;
+  if (typeof error !== "object" || error === null) return false;
+  const message = (error as { message?: unknown }).message;
+  return (
+    typeof message === "string" && message.includes("只能从用户消息重新生成")
+  );
+}
+
+/**
  * POST begin (user + running assistant). Idempotent on the same message_id.
  * Returns false on HTTP / network failure — caller must not start the engine.
+ *
+ * 唯一例外：``regenerate`` 撞上「用户行已被停止删掉」的 422 时，以同一内容降级为
+ * 首次发送重发一次（``_insert_user_idempotent`` 会把同一 id 的行插回，界面与云端重新
+ * 一致，用户拿到的就是一次正常回答）。降级只改 ``regenerate`` 标记，不改走云、不记坏引擎。
  */
 export async function occupyLocalTurnBegin(
   args: LocalTurnOccupyArgs,
@@ -273,24 +295,27 @@ export async function occupyLocalTurnBegin(
       typeof m.role === "string" &&
       m.role.trim(),
   );
-  const body: Record<string, unknown> = {
-    user_message: args.userMessage,
-    user_message_id: userMessageId,
-    message_id: messageId,
-    trace_id: traceId,
+  const buildBody = (regenerate: boolean): Record<string, unknown> => {
+    const body: Record<string, unknown> = {
+      user_message: args.userMessage,
+      user_message_id: userMessageId,
+      message_id: messageId,
+      trace_id: traceId,
+    };
+    if (regenerate) body.regenerate = true;
+    if (mentions.length > 0 || (regenerate && mentionsDefined)) {
+      body.agent_mentions = mentions;
+    }
+    if (args.attachments !== undefined) {
+      body.attachments = args.attachments;
+    }
+    return body;
   };
-  if (args.regenerate) body.regenerate = true;
-  if (mentions.length > 0 || (args.regenerate && mentionsDefined)) {
-    body.agent_mentions = mentions;
-  }
-  if (args.attachments !== undefined) {
-    body.attachments = args.attachments;
-  }
   let result: { ok: boolean; status: number; body: unknown };
   try {
     result = await bearerPostJson(
       localTurnsPath(conversationId, "/begin"),
-      body,
+      buildBody(args.regenerate === true),
     );
   } catch (err) {
     logDesktop({
@@ -303,6 +328,39 @@ export async function occupyLocalTurnBegin(
       },
     });
     return false;
+  }
+  if (
+    args.regenerate &&
+    isRegenerateUserRowMissing(result.status, result.body)
+  ) {
+    // 停止已把这一对行删掉：界面留着的气泡在云端已不存在。改按首次发送重发一次，
+    // 幂等插入把同一 id 的行放回去——这次回答与一次正常发送无异。
+    logDesktop({
+      level: "warn",
+      event: "outbox.local_turn_begin_regenerate_row_missing",
+      fields: {
+        conversation_id: conversationId,
+        user_message_id: userMessageId,
+        status: result.status,
+      },
+    });
+    try {
+      result = await bearerPostJson(
+        localTurnsPath(conversationId, "/begin"),
+        buildBody(false),
+      );
+    } catch (err) {
+      logDesktop({
+        level: "error",
+        event: "outbox.local_turn_begin_failed",
+        fields: {
+          conversation_id: conversationId,
+          user_message_id: userMessageId,
+          error: err instanceof Error ? err.message : String(err),
+        },
+      });
+      return false;
+    }
   }
   if (!result.ok) {
     logDesktop({

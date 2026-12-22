@@ -264,6 +264,153 @@ describe("SidecarManager local-turn occupy", () => {
     });
   });
 
+  /**
+   * 停止会把仍在跑的占位 + 配对用户行硬删（``abort_local_turn``）——界面残留的气泡
+   * 在云端已不存在，在它上面点「重新生成」会撞 422。这一组验证客户端降级：同内容按
+   * 首次发送重发一次，把行插回去。
+   */
+  const REGENERATE_ROW_MISSING = {
+    ok: false,
+    status: 422,
+    body: {
+      error: { code: "VALIDATION_ERROR", message: "只能从用户消息重新生成" },
+    },
+  };
+
+  function regenerateStartReq() {
+    return {
+      ...START_REQ,
+      regenerate: true,
+      replaceMaterials: true,
+      attachments: [],
+      agentMentions: [],
+    };
+  }
+
+  it("regenerate 撞用户行已被停止删掉：降级为首次发送重发并启动引擎", async () => {
+    const t = capturingTransport();
+    const manager = new SidecarManager(() => t.transport);
+    h.bearerPostJson
+      .mockResolvedValueOnce(REGENERATE_ROW_MISSING)
+      .mockResolvedValue({ ok: true, status: 200, body: {} });
+
+    await manager.startTurn(
+      { isDestroyed: () => false, send: vi.fn() } as never,
+      regenerateStartReq(),
+      "/tmp/ws-occupy",
+    );
+
+    const begins = h.bearerPostJson.mock.calls.filter((c) =>
+      String(c[0]).endsWith("/local-turns/begin"),
+    );
+    expect(begins).toHaveLength(2);
+    expect(begins[0]?.[1]).toEqual(
+      expect.objectContaining({ regenerate: true }),
+    );
+    // 第二次不再带 regenerate，其余内容保持一致——服务端走幂等插入把行放回去。
+    expect(begins[1]?.[1]).not.toEqual(
+      expect.objectContaining({ regenerate: true }),
+    );
+    expect(begins[1]?.[1]).toEqual(
+      expect.objectContaining({
+        user_message: START_REQ.userMessage,
+        user_message_id: START_REQ.userMessageId,
+        message_id: START_REQ.messageId,
+        trace_id: TRACE,
+      }),
+    );
+    // 引擎真的跑起来了，用户看到的是一次正常回答。
+    expect(t.sent.some((m) => m.method === "startTurn")).toBe(true);
+  });
+
+  it("regenerate 撞 422 且降级重发仍失败：报占位失败，不启动引擎", async () => {
+    const t = capturingTransport();
+    const manager = new SidecarManager(() => t.transport);
+    h.bearerPostJson.mockResolvedValue(REGENERATE_ROW_MISSING);
+
+    await expect(
+      manager.startTurn(
+        { isDestroyed: () => false, send: vi.fn() } as never,
+        regenerateStartReq(),
+        "/tmp/ws-occupy",
+      ),
+    ).rejects.toThrow(/占位失败/);
+    expect(t.sent.some((m) => m.method === "startTurn")).toBe(false);
+  });
+
+  it("regenerate 撞非 422 失败：原样报错，不降级重发", async () => {
+    const t = capturingTransport();
+    const manager = new SidecarManager(() => t.transport);
+    h.bearerPostJson.mockResolvedValue({
+      ok: false,
+      status: 503,
+      body: {},
+    });
+
+    await expect(
+      manager.startTurn(
+        { isDestroyed: () => false, send: vi.fn() } as never,
+        regenerateStartReq(),
+        "/tmp/ws-occupy",
+      ),
+    ).rejects.toThrow(/占位失败/);
+    expect(
+      h.bearerPostJson.mock.calls.filter((c) =>
+        String(c[0]).endsWith("/local-turns/begin"),
+      ),
+    ).toHaveLength(1);
+    expect(t.sent.some((m) => m.method === "startTurn")).toBe(false);
+  });
+
+  /**
+   * SC2：本机 API 不可达（网络层抛出）是真失败，不是「这一行没了」。
+   * 即便带 regenerate 也必须照报占位失败——不降级、不改走云、不启动引擎。
+   */
+  it("regenerate 撞网络不可达：仍报占位失败，不降级重发", async () => {
+    const t = capturingTransport();
+    const manager = new SidecarManager(() => t.transport);
+    h.bearerPostJson.mockRejectedValue(new Error("connect ECONNREFUSED"));
+
+    await expect(
+      manager.startTurn(
+        { isDestroyed: () => false, send: vi.fn() } as never,
+        regenerateStartReq(),
+        "/tmp/ws-occupy",
+      ),
+    ).rejects.toThrow(/云端占位失败，本地回合未启动/);
+    expect(
+      h.bearerPostJson.mock.calls.filter((c) =>
+        String(c[0]).endsWith("/local-turns/begin"),
+      ),
+    ).toHaveLength(1);
+    // 不改走云：除 begin 外没有任何 POST（没有 /messages，也没有 /local-turns 回写）。
+    expect(
+      h.bearerPostJson.mock.calls.filter(
+        (c) => !String(c[0]).endsWith("/local-turns/begin"),
+      ),
+    ).toHaveLength(0);
+    expect(t.sent.some((m) => m.method === "startTurn")).toBe(false);
+  });
+
+  it("首次发送撞 422 同类文案：不触发降级重发", async () => {
+    const t = capturingTransport();
+    const manager = new SidecarManager(() => t.transport);
+    h.bearerPostJson.mockResolvedValue(REGENERATE_ROW_MISSING);
+
+    await expect(
+      manager.startTurn(
+        { isDestroyed: () => false, send: vi.fn() } as never,
+        START_REQ,
+        "/tmp/ws-occupy",
+      ),
+    ).rejects.toThrow(/占位失败/);
+    expect(
+      h.bearerPostJson.mock.calls.filter((c) =>
+        String(c[0]).endsWith("/local-turns/begin"),
+      ),
+    ).toHaveLength(1);
+  });
+
   it("begin failure does not send startTurn RPC", async () => {
     const t = capturingTransport();
     const manager = new SidecarManager(() => t.transport);
