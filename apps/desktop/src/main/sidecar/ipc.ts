@@ -28,6 +28,7 @@ import {
   type SidecarRunRedirectRequest,
   type SidecarRunStopRequest,
   type SidecarStartTurnRequest,
+  type SidecarSteerQueuedTurnRequest,
   type SidecarTurnFilesDiffRequest,
   type SidecarTurnFilesDiffResult,
   type SidecarTurnResult,
@@ -269,6 +270,19 @@ export function registerSidecarIpc(): void {
         ["subpath"],
       );
       return manager.deliverQueuedTurnToCaptain(req);
+    },
+  );
+
+  ipcMain.handle(
+    SIDECAR_CHANNELS.steerQueuedTurn,
+    (_e, req: SidecarSteerQueuedTurnRequest) => {
+      assertSidecarShape(
+        SIDECAR_CHANNELS.steerQueuedTurn,
+        req,
+        ["rootId", "conversationId", "queueId"],
+        ["subpath"],
+      );
+      return manager.steerQueuedTurn(req);
     },
   );
 

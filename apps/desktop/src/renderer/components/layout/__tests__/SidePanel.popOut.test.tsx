@@ -143,7 +143,6 @@ describe("SidePanel workspace navigation scope", () => {
     expect(
       screen.queryByRole("navigation", { name: "活动面板导航" }),
     ).toBeNull();
-    expect(screen.queryByTestId("activity-environment")).toBeNull();
   });
 });
 

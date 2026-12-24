@@ -238,10 +238,8 @@ export function WorkspaceModeMenu({
   const subtitle = isLocal
     ? needsRelocate
       ? "文件夹找不到"
-      : rootName
-        ? viaFolder
-          ? `本机路径 · ${rootName}`
-          : `默认容器 · ${rootName}`
+      : viaFolder
+        ? "本机工作区"
         : "本地对话"
     : borrowActive
       ? "原件尚未改动"

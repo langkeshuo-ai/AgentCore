@@ -136,8 +136,9 @@ export function ConversationPage() {
     () => (id ? "loading" : "ready"),
   );
   const [hydrateRetry, setHydrateRetry] = useState(0);
-  const [hydrateRevealPendingFor, setHydrateRevealPendingFor] =
-    useState<string | null>(null);
+  const [hydrateRevealPendingFor, setHydrateRevealPendingFor] = useState<
+    string | null
+  >(null);
 
   // 路由参数是 conversation 的真相来源（刷新/前进后退/直达链接时同步到 store），
   // 并从后端拉取最新一窗消息（含附件元信息）以恢复对话；更早的历史按需上滚加载。

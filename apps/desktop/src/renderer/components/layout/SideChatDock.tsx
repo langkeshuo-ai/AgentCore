@@ -6,7 +6,7 @@ import { useGroupedConversations } from "@/hooks/useConversations";
 import { ChatPaneProvider } from "@/lib/chatPane";
 import { notifyError } from "@/lib/toast";
 import {
-  createSideChat,
+  createSideChatForCurrentConversation,
   openSideChatView,
   restoreSideChatViews,
 } from "@/services/sideChats";
@@ -15,8 +15,7 @@ import { useAuthStore } from "@/stores/auth";
 import type { Conversation } from "@/stores/conversation";
 import { useSidePanelStore } from "@/stores/sidePanel";
 import { MessageSquare } from "lucide-react";
-import { Fragment, useEffect, useState } from "react";
-import { SideChatAutoDeliveryControls } from "./SideChatAutoDeliveryControls";
+import { useEffect, useState } from "react";
 import { SideChatAutoDeliveryBridge } from "./SideChatAutoDeliveryBridge";
 
 /** A normal chat observer, not another execution runtime or native float owner. */
@@ -79,8 +78,13 @@ export function SideChatDock({
   const activeSideId = activeSide?.kind === "side-chat" && data?.conversations.some(
     (row) => row.id === activeSide.conversationId && row.sideChatOwnerId === ownerId,
   ) ? activeSide.conversationId : null;
+  const autoDeliveryActive = Boolean(
+    data?.conversations.some(
+      (row) => row.sideChatOwnerId === ownerId && row.sideChatAutoDelivery?.enabled,
+    ),
+  );
   return <>
-    {data?.conversations.some((row) => row.sideChatOwnerId === ownerId) && (
+    {autoDeliveryActive && (
       <SideChatAutoDeliveryBridge accountId={accountId} ownerId={ownerId} activeSideId={activeSideId} />
     )}
     {tabs.map((tab) => {
@@ -100,42 +104,26 @@ export function SideChatDock({
   </>;
 }
 
-export function SideChatMenuItems({
-  accountId,
-  ownerId,
-}: { accountId: string; ownerId: string }) {
-  const { data } = useGroupedConversations();
+/** 侧面板旁聊菜单：只保留「旁聊」；普通旁聊不提供自动传递设置。 */
+export function SideChatMenuItems({ ownerId }: { ownerId: string }) {
   const verified = useAuthStore((state) => state.sessionVerified);
   const [busy, setBusy] = useState(false);
   return (
-    <>
-      <DropdownMenuItem
-        disabled={busy || !verified}
-        onSelect={() => {
-          setBusy(true);
-          void createSideChat(accountId, ownerId)
-            .catch((error: unknown) => {
-              notifyError(
-                error instanceof Error ? error.message : "创建旁聊失败",
-              );
-            })
-            .finally(() => setBusy(false));
-        }}
-      >
-        <MessageSquare size={14} />
-        新建旁聊
-      </DropdownMenuItem>
-      {data?.conversations
-        .filter((row) => row.sideChatOwnerId === ownerId)
-        .map((side) => (
-          <Fragment key={side.id}>
-            <DropdownMenuItem onSelect={() => openSideChatView(accountId, ownerId, side)}>
-              <MessageSquare size={14} />
-              打开旁聊：{side.title}
-            </DropdownMenuItem>
-            <SideChatAutoDeliveryControls accountId={accountId} conversationId={side.id} />
-          </Fragment>
-        ))}
-    </>
+    <DropdownMenuItem
+      disabled={busy || !verified}
+      onSelect={() => {
+        setBusy(true);
+        void createSideChatForCurrentConversation(ownerId)
+          .catch((error: unknown) => {
+            notifyError(
+              error instanceof Error ? error.message : "创建旁聊失败",
+            );
+          })
+          .finally(() => setBusy(false));
+      }}
+    >
+      <MessageSquare size={14} />
+      旁聊
+    </DropdownMenuItem>
   );
 }

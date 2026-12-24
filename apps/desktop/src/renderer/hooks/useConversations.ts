@@ -11,6 +11,7 @@ import { notifyError } from "@/lib/toast";
 import {
   type ConversationTrash,
   deleteConversation as apiDeleteConversation,
+  copyTurnArchive as apiCopyTurnArchive,
   duplicateConversation as apiDuplicateConversation,
   moveConversation as apiMoveConversation,
   purgeTrashedConversation as apiPurgeTrashedConversation,
@@ -21,6 +22,7 @@ import {
   listConversationTrash,
   listConversations,
   listGrouped,
+  listTurnArchives,
 } from "@/services/conversations";
 import type { FolderMeta } from "@/services/folders";
 import { cacheShellMeta } from "@/services/offlineCache";
@@ -331,6 +333,20 @@ export function useDuplicateConversation() {
       id: string;
       untilMessageId: string;
     }) => apiDuplicateConversation(id, untilMessageId),
+    onSuccess: (conv) => upsertConversationFront(conv),
+  });
+}
+
+/** Copy the newest archived rerun tail into an independent conversation. */
+export function useCopyLatestTurnArchive() {
+  return useMutation({
+    mutationFn: async ({ id, title }: { id: string; title?: string }) => {
+      const { listTurnArchives } = await import("@/services/conversations");
+      const archives = await listTurnArchives(id);
+      const latest = archives[0];
+      if (!latest) throw new Error("没有可复制的历史轮次");
+      return apiCopyTurnArchive(id, latest.id, title);
+    },
     onSuccess: (conv) => upsertConversationFront(conv),
   });
 }

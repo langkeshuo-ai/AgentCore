@@ -1,11 +1,11 @@
-"""Explicit main/side request acceptance; execution stays in existing turn drivers."""
+"""Explicit cross-conversation send (same workspace); execution stays in existing turn drivers."""
 
 import hashlib
 import json
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import func, select, text
+from sqlalchemy import and_, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.schemas.conversation_deliveries import (
@@ -13,14 +13,17 @@ from agentcore.api.schemas.conversation_deliveries import (
     ConfirmDeliveryRequest,
     DeliveryPreview,
     DeliverySelection,
+    SendDeliveryRequest,
 )
-from agentcore.conversation.common import (
-    resolve_folder_local_binding,
-    resolve_local_binding,
-    resolve_turn_file_workspace,
-)
+from agentcore.conversation.common import resolve_local_binding
 from agentcore.core.errors import AgentCoreError, AuthorizationError, ConflictError, NotFoundError
-from agentcore.db.models import Conversation, Message, TurnQueueItem, User
+from agentcore.db.models import (
+    Conversation,
+    ConversationPreference,
+    Message,
+    TurnQueueItem,
+    User,
+)
 from agentcore.db.models.conversation_deliveries import ConversationDelivery
 from agentcore.db.repositories.conversation_deliveries import (
     DELIVERY_QUEUE_PREFIX as QUEUE_PREFIX,
@@ -44,7 +47,9 @@ async def _lock(session: AsyncSession, key: str) -> None:
     )
 
 
-async def delivery_pair(session: AsyncSession, user_id: str, source_id: str, target_id: str):
+async def _conversation_pair(
+    session: AsyncSession, user_id: str, source_id: str, target_id: str
+):
     rows = (
         (
             await session.execute(
@@ -63,7 +68,11 @@ async def delivery_pair(session: AsyncSession, user_id: str, source_id: str, tar
     found = {row.id: row for row in rows}
     if source_id not in found or target_id not in found:
         raise NotFoundError("来源或目标对话不存在")
-    source, target = found[source_id], found[target_id]
+    return found[source_id], found[target_id]
+
+
+async def delivery_pair(session: AsyncSession, user_id: str, source_id: str, target_id: str):
+    source, target = await _conversation_pair(session, user_id, source_id, target_id)
     if source_id == target_id or not (
         source.side_chat_owner_id == target.id or target.side_chat_owner_id == source.id
     ):
@@ -75,20 +84,77 @@ async def delivery_pair(session: AsyncSession, user_id: str, source_id: str, tar
     return source, target
 
 
-async def _target_binding(session: AsyncSession, target: Conversation):
-    workspace_id, _ = resolve_turn_file_workspace(
-        birth_folder_id=target.folder_id,
-        auto_desk_folder_id=target.auto_desk_folder_id,
+async def explicit_delivery_pair(
+    session: AsyncSession, user_id: str, source_id: str, target_id: str
+):
+    """Explicit send: another main conversation in the same workspace.
+
+    Side-chat ↔ owner communication is automatic in the backend (owner window +
+    auto material), so it is never an explicit target. Cross-workspace sends stay
+    manual copy.
+    """
+    source, target = await _conversation_pair(session, user_id, source_id, target_id)
+    if source_id == target_id:
+        raise ConflictError("不能发送到当前对话；请选择同一工作区的其他主会话")
+    if target.side_chat_owner_id is not None:
+        raise ConflictError("只能发送到主会话；旁聊不接收显式发送")
+    if source.side_chat_owner_id == target.id:
+        raise ConflictError("旁聊与主对话的通讯自动完成，无需发送")
+    if not source.folder_id or source.folder_id != target.folder_id:
+        raise ConflictError("只能发送到同一工作区的对话；跨工作区请手动复制")
+    flags = await ConversationRepository(session).preference_flags_for(user_id, [target_id])
+    archived = flags.get(target_id, (False, False))[1] or target.archived_by_folder_delete
+    if archived:
+        raise ConflictError("目标已归档，请重新选择")
+    return source, target
+
+
+async def delivery_targets(
+    session: AsyncSession, user_id: str, source_id: str, *, limit: int = 50
+) -> list[Conversation]:
+    """Main conversations in the source's workspace that accept an explicit send."""
+    source = await session.get(Conversation, source_id)
+    if source is None or source.user_id != user_id or source.deleted_at is not None:
+        raise NotFoundError("对话不存在")
+    if not source.folder_id:
+        return []
+    pref_archived = func.coalesce(ConversationPreference.archived, False)
+    stmt = (
+        select(Conversation)
+        .outerjoin(
+            ConversationPreference,
+            and_(
+                ConversationPreference.conversation_id == Conversation.id,
+                ConversationPreference.user_id == user_id,
+            ),
+        )
+        .where(
+            Conversation.user_id == user_id,
+            Conversation.deleted_at.is_(None),
+            Conversation.folder_id == source.folder_id,
+            Conversation.side_chat_owner_id.is_(None),
+            Conversation.id != source.id,
+            Conversation.archived_by_folder_delete.is_(False),
+            pref_archived.is_(False),
+            Conversation.mode.notin_(("handoff", "standing")),
+        )
+        .order_by(Conversation.updated_at.desc())
+        .limit(limit)
     )
-    if workspace_id and not target.folder_id:
-        return await resolve_folder_local_binding(session, workspace_id)
+    if source.side_chat_owner_id:
+        stmt = stmt.where(Conversation.id != source.side_chat_owner_id)
+    return list((await session.execute(stmt)).scalars().all())
+
+
+async def _target_binding(session: AsyncSession, target: Conversation):
+    """Explicit sends only reach same-workspace (folder) chats → that folder's binding."""
     return await resolve_local_binding(session, target)
 
 
 async def preview_delivery(
     session: AsyncSession, user_id: str, source_id: str, selection: DeliverySelection
 ) -> DeliveryPreview:
-    _, target = await delivery_pair(
+    _, target = await explicit_delivery_pair(
         session, user_id, source_id, str(selection.target_conversation_id)
     )
     ids = list(dict.fromkeys(str(mid) for mid in selection.source_message_ids))
@@ -155,19 +221,20 @@ async def get_delivery(session: AsyncSession, user_id: str, source_id: str, requ
     return await reconcile_delivery(session, row)
 
 
-async def accept_delivery(
+async def _accept_delivery(
     session: AsyncSession,
     user: User,
     source_id: str,
-    body: ConfirmDeliveryRequest,
+    request_id: str,
+    selection: DeliverySelection,
     device_id: str | None,
+    *,
+    intent: dict,
+    expected_payload_hash: str | None = None,
 ):
     from agentcore.api.routes.conversations import _helpers
 
-    request_id = str(body.request_id)
-    intent_hash = _hash(
-        {"source": source_id, **body.model_dump(mode="json", exclude={"request_id"})}
-    )
+    intent_hash = _hash(intent)
     await _lock(session, f"delivery-request:{user.user_id}:{request_id}")
     prior = await session.get(ConversationDelivery, request_id)
     if prior is not None:
@@ -176,8 +243,8 @@ async def accept_delivery(
         if prior.intent_hash != intent_hash:
             raise ConflictError("相同 request ID 不能用于不同投递内容")
         return prior
-    preview = await preview_delivery(session, user.user_id, source_id, body)
-    if preview.payload_hash != body.preview_hash:
+    preview = await preview_delivery(session, user.user_id, source_id, selection)
+    if expected_payload_hash is not None and preview.payload_hash != expected_payload_hash:
         raise ConflictError("预览内容或目标已改变，请重新预览并确认")
     await _helpers._require_conversation_write(
         preview.target_conversation_id, user.user_id, session
@@ -186,6 +253,52 @@ async def accept_delivery(
         await _helpers._preflight_owned_chat_turn(preview.target_conversation_id, user, session)
     return await _persist_accepted_preview(
         session, user.user_id, preview, request_id, intent_hash, device_id
+    )
+
+
+async def accept_delivery(
+    session: AsyncSession,
+    user: User,
+    source_id: str,
+    body: ConfirmDeliveryRequest,
+    device_id: str | None,
+):
+    return await _accept_delivery(
+        session,
+        user,
+        source_id,
+        str(body.request_id),
+        body,
+        device_id,
+        intent={"source": source_id, **body.model_dump(mode="json", exclude={"request_id"})},
+        expected_payload_hash=body.preview_hash,
+    )
+
+
+async def send_delivery(
+    session: AsyncSession,
+    user: User,
+    source_id: str,
+    body: SendDeliveryRequest,
+    device_id: str | None,
+):
+    """One-call explicit send: the backend owns preview, admission and the receipt.
+
+    The caller only picks the target conversation and the message; the client
+    request id keeps a retried call idempotent.
+    """
+    selection = DeliverySelection(
+        target_conversation_id=body.target_conversation_id,
+        source_message_ids=body.source_message_ids,
+    )
+    return await _accept_delivery(
+        session,
+        user,
+        source_id,
+        str(body.request_id),
+        selection,
+        device_id,
+        intent={"source": source_id, **selection.model_dump(mode="json")},
     )
 
 
@@ -297,7 +410,7 @@ async def claim_cloud_delivery(session: AsyncSession, item) -> bool:
     ):
         return False
     try:
-        _, target = await delivery_pair(
+        _, target = await explicit_delivery_pair(
             session, row.user_id, row.source_conversation_id, row.target_conversation_id
         )
         access = await resolve_conversation_access(
@@ -358,7 +471,9 @@ async def claim_local_delivery(
     ):
         raise ConflictError("请求已领取或不是此设备确认的本地目标；不会重复执行")
     try:
-        _, target = await delivery_pair(session, user_id, source_id, row.target_conversation_id)
+        _, target = await explicit_delivery_pair(
+            session, user_id, source_id, row.target_conversation_id
+        )
         await _helpers._require_conversation_write(target.id, user_id, session)
         binding = await _target_binding(session, target)
         if (

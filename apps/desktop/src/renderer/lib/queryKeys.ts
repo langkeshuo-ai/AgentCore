@@ -16,6 +16,13 @@ export const conversationKeys = {
   trash: ["conversations", "trash"] as const,
 };
 
+/** 显式发送（同工作区其他主会话）的候选目标列表。 */
+export const deliveryKeys = {
+  all: ["delivery-targets"] as const,
+  targets: (conversationId: string) =>
+    ["delivery-targets", conversationId] as const,
+};
+
 /** 项目（folder）自有的查询面。The live folder list itself rides on
  * `conversationKeys.grouped`; recycle bin + collaboration-desk lists are extra
  * trips. */

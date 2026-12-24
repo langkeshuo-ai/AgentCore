@@ -17,6 +17,8 @@ import {
   PTY_PROCESS_NAME_PREFIX,
   PTY_STOP_REJECTED_DETAIL,
 } from "@shared/pty-contract";
+import { PTY_CHANNELS } from "@shared/pty-contract";
+import { ipcMain } from "electron";
 import { getStoredRoot } from "../fs-service";
 import {
   PTY_BUFFER_CAP,
@@ -25,6 +27,7 @@ import {
   WIN_PS_MUTE_BELL_COMMAND,
   appendRingBuffer,
   ptyService,
+  registerPtyIpc,
   resolveDefaultShell,
   resolvePtyCwd,
   setPtySpawnerForTests,
@@ -239,5 +242,86 @@ describe("pty-contract constants", () => {
   it("exposes stable stop-reject copy", () => {
     expect(PTY_STOP_REJECTED_DETAIL).toContain("仅可由用户关闭");
     expect(PTY_PROCESS_NAME_PREFIX).toBe("用户终端 #");
+  });
+});
+
+describe("PTY creation disabled at IPC boundary", () => {
+  beforeEach(() => ptyService.killAll());
+  afterEach(() => {
+    ptyService.killAll();
+    vi.mocked(getStoredRoot).mockReset();
+  });
+
+  it.each([
+    { conversation_id: "c1", root_id: "root" },
+    null,
+    { conversation_id: "", root_id: "" },
+  ])(
+    "rejects spawn without resolving cwd or launching a shell: %j",
+    async (request) => {
+      const spawn = vi.fn(() => mockPtyHandle());
+      setPtySpawnerForTests(spawn);
+      vi.mocked(getStoredRoot).mockResolvedValue({
+        id: "root",
+        name: "root",
+        absPath: process.cwd(),
+      });
+      vi.mocked(ipcMain.handle).mockClear();
+      registerPtyIpc();
+      const handler = vi
+        .mocked(ipcMain.handle)
+        .mock.calls.find(([channel]) => channel === PTY_CHANNELS.spawn)?.[1];
+      expect(handler).toBeDefined();
+      const result = await handler?.({} as never, request);
+      expect(result).toEqual({
+        ok: false,
+        error: {
+          kind: "WorkspaceIOError",
+          detail: "用户终端已停用，无法新建 PTY 会话",
+        },
+      });
+      expect(spawn).not.toHaveBeenCalled();
+      expect(getStoredRoot).not.toHaveBeenCalled();
+      expect(ptyService.list("c1").sessions).toEqual([]);
+    },
+  );
+
+  it("keeps IPC read, input, resize and close for an existing session", async () => {
+    const handle = mockPtyHandle();
+    setPtySpawnerForTests(() => handle);
+    const created = ptyService.spawn({
+      conversation_id: "legacy",
+      cwd: process.cwd(),
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const id = created.value.session_id;
+    handle.emitData("existing output");
+    vi.mocked(ipcMain.handle).mockClear();
+    registerPtyIpc();
+    const invoke = async (channel: string, request: unknown) => {
+      const handler = vi
+        .mocked(ipcMain.handle)
+        .mock.calls.find(([c]) => c === channel)?.[1];
+      expect(handler).toBeDefined();
+      return handler?.({} as never, request);
+    };
+    expect(await invoke(PTY_CHANNELS.read, { session_id: id })).toMatchObject({
+      ok: true,
+      value: { output: "existing output" },
+    });
+    expect(
+      await invoke(PTY_CHANNELS.input, { session_id: id, data: "hello" }),
+    ).toMatchObject({ ok: true });
+    expect(handle.write).toHaveBeenCalledWith("hello");
+    expect(
+      await invoke(PTY_CHANNELS.resize, { session_id: id, cols: 90, rows: 30 }),
+    ).toMatchObject({ ok: true });
+    expect(handle.resize).toHaveBeenCalledWith(90, 30);
+    expect(await invoke(PTY_CHANNELS.kill, { session_id: id })).toMatchObject({
+      ok: true,
+    });
+    expect(handle.kill).toHaveBeenCalledOnce();
+    expect(ptyService.list("legacy").sessions).toEqual([]);
   });
 });

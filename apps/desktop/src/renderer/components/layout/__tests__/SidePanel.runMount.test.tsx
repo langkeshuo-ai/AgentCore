@@ -192,7 +192,9 @@ describe("SidePanel docked run mount", () => {
     const navigation = within(
       screen.getByRole("navigation", { name: "活动面板导航" }),
     );
-    expect(navigation.getByRole("button", { name: "文件" })).toBeTruthy();
+    expect(navigation.getByRole("button", { name: "活动" })).toBeTruthy();
+    expect(navigation.getByRole("button", { name: "统计" })).toBeTruthy();
+    expect(navigation.queryByRole("button", { name: "文件" })).toBeNull();
     expect(navigation.queryByRole("button", { name: "改动" })).toBeNull();
     expect(
       useSidePanelStore.getState().tabs.some((tab) => tab.kind === "run"),
@@ -200,7 +202,7 @@ describe("SidePanel docked run mount", () => {
     expect(useSidePanelStore.getState().changesOpen).toBe(true);
   });
 
-  it("hides the owning environment on activity and keeps it in workspace destinations", () => {
+  it("shows workspace navigation without a redundant environment header", () => {
     queryClient.setQueryData(workspaceKeys.list, [
       {
         wsId: "conv:task-owner",
@@ -227,15 +229,28 @@ describe("SidePanel docked run mount", () => {
       screen.getByRole("navigation", { name: "活动面板导航" }),
     );
     expect(navigation.queryByRole("button", { name: "编排队列" })).toBeNull();
+    expect(navigation.queryByRole("button", { name: "文件" })).toBeNull();
     expect(navigation.queryByRole("button", { name: "统计" })).toBeTruthy();
     expect(screen.queryByTestId("activity-environment")).toBeNull();
     fireEvent.click(navigation.getByRole("button", { name: "统计" }));
     expect(screen.queryByTestId("activity-environment")).toBeNull();
-    fireEvent.click(navigation.getByRole("button", { name: "文件" }));
-    expect(
-      within(screen.getByTestId("activity-environment")).getByText("任务项目"),
-    ).toBeTruthy();
+    act(() => useSidePanelStore.getState().showWorkspace("task-owner"));
+    // 工作区名/路径不再作为独立头部重复显示（工作区页自己会说明）。
+    expect(screen.queryByTestId("activity-environment")).toBeNull();
+    expect(screen.queryByText("任务项目")).toBeNull();
     expect(screen.queryByText("焦点项目")).toBeNull();
+  });
+
+  it("falls back to activity instead of rendering a second file browser for legacy files section", () => {
+    renderPanel();
+    act(() => useSidePanelStore.getState().showActivity("files", "task-owner"));
+    expect(screen.getByTestId("activity-surface")).toBeTruthy();
+    expect(screen.queryByText("正在打开工作区文件…")).toBeNull();
+    expect(
+      within(
+        screen.getByRole("navigation", { name: "活动面板导航" }),
+      ).queryByRole("button", { name: "文件" }),
+    ).toBeNull();
   });
 
   it("mounts only the active run tab body", () => {

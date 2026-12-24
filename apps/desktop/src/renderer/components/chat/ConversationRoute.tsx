@@ -1,3 +1,5 @@
+import { ConversationTabBar } from "@/components/layout/ConversationTabBar";
+import { isWebClient } from "@/lib/capabilities";
 import { ConversationPage } from "@/pages/ConversationPage";
 
 /**
@@ -8,5 +10,13 @@ import { ConversationPage } from "@/pages/ConversationPage";
  * composer cleanup) when a draft promotes to a persisted conversation.
  */
 export function ConversationRoute() {
-  return <ConversationPage />;
+  const webClient = isWebClient();
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      {webClient && <ConversationTabBar />}
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        <ConversationPage />
+      </div>
+    </div>
+  );
 }

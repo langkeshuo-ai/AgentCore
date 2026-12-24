@@ -60,6 +60,7 @@ from .runs import (
 )
 from .skill_store import SkillStoreRepository
 from .stream_state import TurnStreamStateRepository
+from .turn_archives import TurnArchiveRepository
 from .users import (
     UserBlockRepository,
     UserDirectoryRepository,
@@ -95,6 +96,7 @@ __all__ = [
     "RefreshTokenRepository",
     "RunSessionRepository",
     "SkillStoreRepository",
+    "TurnArchiveRepository",
     "TurnJournalRepository",
     "TurnMetricsRepository",
     "TurnStreamStateRepository",

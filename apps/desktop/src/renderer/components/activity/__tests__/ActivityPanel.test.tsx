@@ -166,6 +166,11 @@ describe("ActivityPanel observed behavior", () => {
       screen.getByRole("button", { name: /查看文件.*执行中/ }),
     ).toBeTruthy();
     expect(screen.getByText("连接中断，等待同步")).toBeTruthy();
+    expect(
+      screen.getByRole("img", {
+        name: /Run 状态分布：执行中 1，等待 1；共 2 项/,
+      }),
+    ).toBeTruthy();
     expect(screen.queryByText("失败")).toBeNull();
     act(() => {
       useServerHealthStore.setState({ status: "online" });
@@ -612,6 +617,12 @@ describe("ActivityPanel observed behavior", () => {
 
   it("merges orchestration into the activity section with one empty state", () => {
     useExecutionStore.setState({ byId: {} });
+    useConversationStore.setState((state) => ({
+      byId: {
+        ...state.byId,
+        owner: { ...state.byId.owner, messages: [] },
+      },
+    }));
     useSidePanelStore.setState({ activitySection: "activity" });
     show();
     expect(screen.getAllByText("此会话还没有已记录的编排活动。")).toHaveLength(
@@ -619,11 +630,87 @@ describe("ActivityPanel observed behavior", () => {
     );
   });
 
+  it("shows single-agent turn charts when no execution runs are projected", () => {
+    useExecutionStore.setState({ byId: {} });
+    useConversationStore.setState((state) => ({
+      byId: {
+        ...state.byId,
+        owner: {
+          ...state.byId.owner,
+          messages: [
+            {
+              ...msg,
+              outcome: "ok",
+              durationMs: 45000,
+              ttftMs: 5000,
+              generationMs: 10000,
+              process: [
+                {
+                  kind: "tool",
+                  id: "tool-1",
+                  tool_name: "read_file",
+                  arguments: {},
+                  result: "ok",
+                  status: "success",
+                },
+                {
+                  kind: "tool",
+                  id: "tool-2",
+                  tool_name: "run_command",
+                  arguments: {},
+                  result: "failed",
+                  status: "error",
+                },
+              ],
+              usage: {
+                input: 100,
+                output: 20,
+                reasoning: 0,
+                cache_hit: 0,
+                cache_miss: 100,
+              },
+            },
+          ],
+        },
+      },
+    }));
+    useSidePanelStore.setState({ activitySection: "activity" });
+    show();
+    expect(screen.getByText("单代理回合")).toBeTruthy();
+    expect(screen.getByText("本回合为单代理，无委派 Run。")).toBeTruthy();
+    expect(screen.getByText("完成")).toBeTruthy();
+    expect(screen.getByText("45s")).toBeTruthy();
+    expect(screen.getByText("120")).toBeTruthy();
+    expect(
+      screen.getByRole("img", {
+        name: /输入 token 构成：缓存未命中 100；共 100/,
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("img", {
+        name: /输出 token 构成：输出 20；共 20/,
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("img", {
+        name: /时延分段：首字 5s，生成 10s，其他 30s；共 45s/,
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("img", {
+        name: /工具活动：成功 1，失败 1；共 2 项/,
+      }),
+    ).toBeTruthy();
+  });
+
   it("shows the merged orchestration subheading inside activity", () => {
     useSidePanelStore.setState({ activitySection: "orchestration" });
     show();
     expect(screen.getByText("编排队列")).toBeTruthy();
     expect(screen.getByRole("button", { name: /查看文件/ })).toBeTruthy();
+    expect(
+      screen.getByRole("img", { name: /编排队列状态分布：/ }),
+    ).toBeTruthy();
   });
 
   it("shows the stats destination with session and context summaries", () => {
@@ -642,5 +729,72 @@ describe("ActivityPanel observed behavior", () => {
       screen.getByRole("button", { name: /查看文件.*停止请求中/ }),
     ).toBeTruthy();
     expect(screen.queryByText("已停止")).toBeNull();
+  });
+
+  it("keeps only the current turn's batches open and folds older batches", () => {
+    const oldPlan: ExecutionPlan = {
+      ...plan,
+      id: "exec-old",
+      taskSummary: "旧回合",
+    };
+    const olderMsg: Message = {
+      ...msg,
+      id: "old-bubble",
+      serverMessageId: "old-turn",
+      executionId: "exec-old",
+      status: "complete",
+      outcome: "ok",
+    };
+    const latestMsg: Message = {
+      ...msg,
+      id: "latest-bubble",
+      serverMessageId: "latest-turn",
+      executionId: null,
+    };
+    useConversationStore.setState((state) => ({
+      byId: {
+        ...state.byId,
+        owner: {
+          ...state.byId.owner,
+          messages: [olderMsg, latestMsg],
+        },
+      },
+    }));
+    useExecutionStore.setState({ byId: {} });
+    useExecutionStore.getState().startExecution(oldPlan, "old-turn");
+    let frameT = 1;
+    for (const runId of ["a", "b"]) {
+      useExecutionStore.getState().recordFrame(
+        {
+          t: frameT++,
+          kind: "run_started",
+          runId,
+          agentId: runId,
+          runKind: "agent",
+          parentRunId: null,
+        },
+        "old-turn",
+      );
+      useExecutionStore.getState().recordFrame(
+        {
+          t: frameT++,
+          kind: "run_completed",
+          runId,
+          agentId: runId,
+          outputSummary: "ok",
+          durationMs: 1,
+        },
+        "old-turn",
+      );
+    }
+    useSidePanelStore.setState({ activitySection: "activity" });
+    show();
+    expect(screen.getByText("单代理回合")).toBeTruthy();
+    expect(screen.queryByText("编排队列")).toBeNull();
+    const history = screen.getByText(/历史编排队列（1 个回合）/);
+    expect(
+      (history.closest("details") as HTMLDetailsElement | null)?.open,
+    ).toBe(false);
+    expect(screen.queryByText("实时状态未确认，仅展示已回传状态")).toBeNull();
   });
 });

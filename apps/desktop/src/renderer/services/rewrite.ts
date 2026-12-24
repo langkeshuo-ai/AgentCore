@@ -18,6 +18,14 @@ export interface RewriteParams {
   contextBefore?: string;
   /** 选区后的上下文（只读语境，默认空）。 */
   contextAfter?: string;
+  /** 提示词增强跟随当前会话的模型；缺省走账号默认模型。 */
+  conversationId?: string;
+  /** 新建会话（无 conversationId）时跟随输入框当前选中的模型。 */
+  model?: {
+    origin: "byok" | "platform" | "magpie";
+    provider_id: string | null;
+    model: string;
+  };
 }
 
 /**
@@ -33,6 +41,8 @@ export async function rewriteSelection(p: RewriteParams): Promise<string> {
     instruction: p.instruction,
     context_before: p.contextBefore ?? "",
     context_after: p.contextAfter ?? "",
+    ...(p.conversationId ? { conversation_id: p.conversationId } : {}),
+    ...(p.model ? { model: p.model } : {}),
   } satisfies RewriteRequest);
   return res.rewritten;
 }

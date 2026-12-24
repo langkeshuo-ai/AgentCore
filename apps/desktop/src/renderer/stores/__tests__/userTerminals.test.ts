@@ -295,4 +295,38 @@ describe("useUserTerminalStore", () => {
       "\u001b[32mready\u001b[0m",
     );
   });
+
+  it("dedupes concurrent hydrateConversation list calls per conversation", async () => {
+    let resolveList!: (value: { sessions: [] }) => void;
+    const list = vi.fn(
+      () =>
+        new Promise<{ sessions: [] }>((resolve) => {
+          resolveList = resolve;
+        }),
+    );
+    vi.stubGlobal("window", { ptyApi: { list } });
+
+    const h1 = useUserTerminalStore.getState().hydrateConversation("c1");
+    const h2 = useUserTerminalStore.getState().hydrateConversation("c1");
+    expect(h2).toBe(h1);
+    expect(list).toHaveBeenCalledTimes(1);
+
+    resolveList({ sessions: [] });
+    await Promise.all([h1, h2]);
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows retry after a failed hydrateConversation", async () => {
+    const list = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("ipc down"))
+      .mockResolvedValueOnce({ sessions: [] });
+    vi.stubGlobal("window", { ptyApi: { list } });
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await useUserTerminalStore.getState().hydrateConversation("c1");
+    await useUserTerminalStore.getState().hydrateConversation("c1");
+    expect(list).toHaveBeenCalledTimes(2);
+    errorSpy.mockRestore();
+  });
 });

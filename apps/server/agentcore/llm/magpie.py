@@ -2,6 +2,11 @@
 
 Contract: https://usemagpie.ai/docs/integrate. The gateway owns suppliers and
 secrets. Only its documented settings port is read; no config is ever written.
+
+[INPUT]: Local network policy, documented settings port, loopback gateway HTTP.
+[OUTPUT]: Validated catalog, chat-model admission, opaque credentials and status.
+[POS]: Local Magpie discovery boundary shared by catalog, profiles and resolve.
+[PROTOCOL]: 变更时更新此头部，然后检查 AGENTS.md
 """
 
 from __future__ import annotations
@@ -36,10 +41,10 @@ _APPLICATION_KEY = "magpie-agentcore"  # Public attribution, not a supplier secr
 class MagpieError(LLMError):
     status_code = 424
 
-    def __init__(self, state: str, message: str | None = None):
+    def __init__(self, state: str, message: str | None = None, **kwargs):
         self.state = state if state in _MESSAGES and state != "ready" else "incompatible"
         self.code = ErrorCode(f"MAGPIE_{self.state.upper()}")
-        super().__init__(message or _MESSAGES[self.state], credential_source="magpie")
+        super().__init__(message or _MESSAGES[self.state], credential_source="magpie", **kwargs)
 
 
 def loopback_origin(value: str) -> str:
@@ -148,6 +153,21 @@ def is_chat_model(row: dict) -> bool:
     return isinstance(kind, str) and kind in {"chat", "text"}
 
 
+_NATIVE_ENDPOINTS = frozenset({"/v1/chat/completions", "/v1/responses", "/v1/messages"})
+
+
+def native_endpoints(row: dict) -> tuple[str, ...]:
+    """Return the supported native endpoints declared by one catalog row.
+
+    Only a list of strings is valid. Missing or malformed declarations fail
+    closed to an empty tuple so callers keep the legacy chat default.
+    """
+    raw = row.get("native_endpoints") if isinstance(row, dict) else None
+    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+        return ()
+    return tuple(dict.fromkeys(item for item in raw if item in _NATIVE_ENDPOINTS))
+
+
 class MagpieConnection:
     def __init__(self, *, client: httpx.AsyncClient | None = None):
         self._client = client
@@ -178,7 +198,9 @@ class MagpieConnection:
         ) as response:
             if response.status_code in (401, 403):
                 raise MagpieError("auth_required")
-            if response.status_code >= 500:
+            # Timeout/throttling does not establish a protocol/version mismatch.
+            # Reuse bounded discovery recovery; never replay inference here.
+            if response.status_code in (408, 429) or response.status_code >= 500:
                 raise MagpieError("unavailable")
             if response.status_code != 200:
                 raise MagpieError("incompatible")
@@ -260,6 +282,13 @@ class MagpieConnection:
     async def models(self) -> list[dict]:
         await self._refresh()
         return copy.deepcopy(self._rows)
+
+    def cached_native_endpoints(self, model: str) -> tuple[str, ...]:
+        """Read native endpoints from the cached catalog only; never performs I/O."""
+        for row in self._rows:
+            if isinstance(row, dict) and row.get("id") == model:
+                return native_endpoints(row)
+        return ()
 
     async def require_model(self, model: str | None) -> str:
         rows = [row for row in await self.models() if is_chat_model(row)]

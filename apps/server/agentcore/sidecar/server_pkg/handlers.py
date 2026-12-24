@@ -136,6 +136,7 @@ class HandlerMixin:
                     "listQueuedTurns": True,
                     "reorderQueuedTurns": True,
                     "deliverQueuedTurnToCaptain": True,
+                    "steerQueuedTurn": True,
                     "editQueuedTurn": True,
                 },
             },

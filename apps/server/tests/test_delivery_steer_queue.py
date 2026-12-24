@@ -718,3 +718,202 @@ async def test_to_captain_route_conflict_when_team_gone(monkeypatch):
         assert turn_queue.find_pending(cid, item.queue_id) is not None
     finally:
         turn_queue.clear(cid)
+
+
+
+async def test_steer_queued_item_parks_classic_steer_and_drops_queue(monkeypatch):
+    """排队条「引导」：经典回合 accepting → 挂进当前回合，撤出 FIFO，用户行不删。"""
+    from agentcore.conversation import midflight_persist
+    from agentcore.runtime.turn import steer as turn_steer_mod
+
+    cid = "c-steer-queued-classic"
+    turn_queue.clear(cid)
+    turn_steer_mod._reset_for_tests()
+    blocker = asyncio.create_task(_never())
+    host_sink = EventSink()
+    turn_runs.register(conversation_id=cid, task=blocker, sink=host_sink)
+    turn_steer_mod.begin_accepting(cid, execution_id="exec-classic")
+    monkeypatch.setattr(
+        "agentcore.runtime.coordination.session.active_coordination_for_conversation",
+        lambda _cid: None,
+    )
+    target = new_queued_turn(
+        content="改用另一份",
+        user_id="u",
+        user_message_id="33333333-3333-4333-8333-333333333333",
+    )
+    sibling = new_queued_turn(content="下一条", user_id="u")
+    turn_queue.enqueue(cid, target)
+    turn_queue.enqueue(cid, sibling)
+
+    from agentcore.runtime.turn.delivery import steer_queued_item
+
+    try:
+        result = await steer_queued_item(cid, target.queue_id)
+        assert result.status == "delivered"
+        assert result.interjection_id
+        assert turn_queue.depth(cid) == 1
+        assert turn_queue.find_pending(cid, target.queue_id) is None
+        assert turn_queue.find_pending(cid, sibling.queue_id) is not None
+        assert turn_steer_mod.peek_count(cid) == 1
+        assert not blocker.done()
+        midflight_persist.delete_midflight_user_message.assert_not_called()
+        kinds = [e.type for e in host_sink._history]  # noqa: SLF001
+        assert EventType.TURN_QUEUE_CANCELLED in kinds
+        received = [
+            e
+            for e in host_sink._history  # noqa: SLF001
+            if e.type is EventType.USER_INTERJECTION
+        ]
+        assert len(received) == 1
+        assert received[0].payload["status"] == "received"
+        assert received[0].payload["content"] == "改用另一份"
+        assert (
+            received[0].payload["user_message_id"]
+            == "33333333-3333-4333-8333-333333333333"
+        )
+    finally:
+        turn_steer_mod._reset_for_tests()
+        blocker.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await blocker
+        turn_queue.clear(cid)
+
+
+async def test_steer_queued_item_keeps_queue_without_accepting(monkeypatch):
+    """经典回合在跑但已过 accepting 窗口 → no_steer_window，条目仍在队。"""
+    from agentcore.runtime.turn import steer as turn_steer_mod
+
+    cid = "c-steer-queued-closed"
+    turn_queue.clear(cid)
+    turn_steer_mod._reset_for_tests()
+    blocker = asyncio.create_task(_never())
+    turn_runs.register(conversation_id=cid, task=blocker, sink=EventSink())
+    monkeypatch.setattr(
+        "agentcore.runtime.coordination.session.active_coordination_for_conversation",
+        lambda _cid: None,
+    )
+    item = new_queued_turn(content="还在队里", user_id="u")
+    turn_queue.enqueue(cid, item)
+    from agentcore.runtime.turn.delivery import steer_queued_item
+
+    try:
+        result = await steer_queued_item(cid, item.queue_id)
+        assert result.status == "no_steer_window"
+        assert turn_queue.find_pending(cid, item.queue_id) is item
+        assert turn_steer_mod.peek_count(cid) == 0
+    finally:
+        blocker.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await blocker
+        turn_queue.clear(cid)
+
+
+async def test_steer_queued_item_keeps_queue_without_live_turn(monkeypatch):
+    cid = "c-steer-queued-idle"
+    turn_queue.clear(cid)
+    monkeypatch.setattr(
+        "agentcore.runtime.coordination.session.active_coordination_for_conversation",
+        lambda _cid: None,
+    )
+    item = new_queued_turn(content="还在队里", user_id="u")
+    turn_queue.enqueue(cid, item)
+    from agentcore.runtime.turn.delivery import steer_queued_item
+
+    try:
+        result = await steer_queued_item(cid, item.queue_id)
+        assert result.status == "no_live_turn"
+        assert turn_queue.find_pending(cid, item.queue_id) is item
+        missing = await steer_queued_item(cid, "missing")
+        assert missing.status == "missing"
+    finally:
+        turn_queue.clear(cid)
+
+
+async def test_steer_queued_item_coordination_uses_captain(monkeypatch):
+    cid = "c-steer-queued-coord"
+    turn_queue.clear(cid)
+    blocker = asyncio.create_task(_never())
+    host_sink = EventSink()
+    turn_runs.register(conversation_id=cid, task=blocker, sink=host_sink)
+    coord = MagicMock()
+    coord.active = True
+    coord.execution_id = "exec-cap"
+    coord.post = MagicMock(return_value=True)
+    coord.stash_interjection = MagicMock()
+    coord.take_interjection = MagicMock()
+    monkeypatch.setattr(
+        "agentcore.runtime.coordination.session.active_coordination_for_conversation",
+        lambda _cid: coord,
+    )
+    item = new_queued_turn(content="给团队补一句", user_id="u")
+    turn_queue.enqueue(cid, item)
+    from agentcore.runtime.turn.delivery import steer_queued_item
+
+    try:
+        result = await steer_queued_item(cid, item.queue_id)
+        assert result.status == "delivered"
+        assert turn_queue.depth(cid) == 0
+        coord.post.assert_called_once()
+        coord.take_interjection.assert_not_called()
+        received = [
+            e
+            for e in host_sink._history  # noqa: SLF001
+            if e.type is EventType.USER_INTERJECTION
+        ]
+        assert len(received) == 1
+        assert received[0].payload["status"] == "received"
+    finally:
+        blocker.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await blocker
+        turn_queue.clear(cid)
+
+
+async def test_steer_queued_item_rejects_accepted_delivery(monkeypatch):
+    from agentcore.core.errors import ConflictError
+    from agentcore.runtime.turn.delivery import steer_queued_item
+
+    cid = "c-steer-queued-accepted"
+    turn_queue.clear(cid)
+    monkeypatch.setattr(
+        "agentcore.runtime.turn.durable.delete_durable_item",
+        AsyncMock(return_value=True),
+    )
+    item = new_queued_turn(content="confirmed separate user turn", user_id="fixture")
+    item.queue_id = "delivery:44444444-4444-4444-8444-444444444444"
+    turn_queue.enqueue(cid, item)
+    try:
+        with pytest.raises(ConflictError):
+            await steer_queued_item(cid, item.queue_id)
+        assert turn_queue.find_pending(cid, item.queue_id) is item
+    finally:
+        turn_queue.clear(cid)
+
+
+async def test_steer_route_conflict_when_no_live_turn(monkeypatch):
+    from agentcore.api.routes.conversations import messages as messages_mod
+    from agentcore.core.errors import ConflictError
+
+    cid = "c-steer-route-idle"
+    turn_queue.clear(cid)
+    monkeypatch.setattr(
+        messages_mod, "_require_conversation_write", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(
+        "agentcore.runtime.coordination.session.active_coordination_for_conversation",
+        lambda _cid: None,
+    )
+    item = new_queued_turn(content="留着", user_id="u")
+    turn_queue.enqueue(cid, item)
+    try:
+        with pytest.raises(ConflictError, match="没有在跑的回合"):
+            await messages_mod.steer_queued_turn(
+                conversation_id=cid,
+                queue_id=item.queue_id,
+                user=SimpleNamespace(user_id="u1"),
+                conv_repo=MagicMock(),
+            )
+        assert turn_queue.find_pending(cid, item.queue_id) is not None
+    finally:
+        turn_queue.clear(cid)

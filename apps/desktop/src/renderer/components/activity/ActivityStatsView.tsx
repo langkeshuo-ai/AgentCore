@@ -7,31 +7,16 @@ import {
   formatTtft,
 } from "@/lib/format";
 import type { ProcessStep } from "@/types/events";
+import { ContextUsageBreakdown } from "./ContextUsageBreakdown";
 import type { ActivityTurn } from "./activityProjection";
+import {
+  Metric,
+  turnOutcomeText,
+  turnUsage,
+  usageCacheRatio,
+} from "./activityVisuals";
 
 type ToolStep = Extract<ProcessStep, { kind: "tool" }>;
-
-function outcomeText(turn: ActivityTurn): string {
-  const outcome = turn.message.outcome ?? turn.message.status ?? null;
-  switch (outcome) {
-    case "ok":
-    case "complete":
-      return "完成";
-    case "partial":
-      return "部分完成";
-    case "paused":
-      return "已暂停";
-    case "error":
-    case "failed":
-      return "失败";
-    case "running":
-      return "进行中";
-    case "incomplete":
-      return "未完成";
-    default:
-      return "未回传";
-  }
-}
 
 function runStatusText(status: string): string {
   switch (status) {
@@ -55,7 +40,8 @@ function runStatusText(status: string): string {
 export function ActivityStatsView({ turns }: { turns: ActivityTurn[] }) {
   const latest = turns.at(-1);
   const hasSettledUsage = latest?.message.usage != null;
-  const usage = latest?.message.usage ?? latest?.message.accruedUsage ?? null;
+  const usage = latest ? turnUsage(latest) : null;
+  const cacheRatio = usageCacheRatio(usage);
   const tools = new Map<string, ToolStep>();
   for (const step of latest?.message.process ?? []) {
     if (step.kind === "tool") tools.set(`captain:${step.id}`, step);
@@ -68,18 +54,16 @@ export function ActivityStatsView({ turns }: { turns: ActivityTurn[] }) {
   const toolCalls = [...tools.values()];
   // Empty/synthesized process lanes do not attest that no tools were called.
   const hasProcessEvidence = toolCalls.length > 0;
-  const toolSuccess = toolCalls.filter(
-    (step) => step.status === "success",
-  ).length;
-  const toolFailed = toolCalls.filter((step) => step.status === "error").length;
-  const toolRunning = toolCalls.filter(
-    (step) => step.status === "running",
-  ).length;
-  const toolRedirect = toolCalls.filter(
-    (step) => step.status === "redirect",
-  ).length;
+  const toolCounts = { success: 0, error: 0, running: 0, redirect: 0 };
   const toolByName = new Map<string, { total: number; success: number }>();
+  let skillCalls = 0;
+  let consultCalls = 0;
+  let mcpCalls = 0;
   for (const step of toolCalls) {
+    if (step.status === "success") toolCounts.success += 1;
+    else if (step.status === "error") toolCounts.error += 1;
+    else if (step.status === "running") toolCounts.running += 1;
+    else if (step.status === "redirect") toolCounts.redirect += 1;
     const current = toolByName.get(step.tool_name) ?? {
       total: 0,
       success: 0,
@@ -87,30 +71,16 @@ export function ActivityStatsView({ turns }: { turns: ActivityTurn[] }) {
     current.total += 1;
     if (step.status === "success") current.success += 1;
     toolByName.set(step.tool_name, current);
+    if (step.tool_name === "consult_skill") skillCalls += 1;
+    if (step.tool_name === "consult") consultCalls += 1;
+    if (step.tool_name.startsWith("mcp_")) mcpCalls += 1;
   }
-  const skillCalls = toolCalls.filter(
-    (step) => step.tool_name === "consult_skill",
-  ).length;
-  const consultCalls = toolCalls.filter(
-    (step) => step.tool_name === "consult",
-  ).length;
-  const mcpCalls = toolCalls.filter((step) =>
-    step.tool_name.startsWith("mcp_"),
-  ).length;
   if (!latest) return <EmptyState />;
 
   const contextBlocks = [
     ...(latest.message.captainContext ?? []),
     ...(latest.execution?.runs.flatMap((run) => run.receivedContext) ?? []),
   ];
-  const hasContextEvidence = contextBlocks.length > 0;
-  const contextChars = contextBlocks.reduce(
-    (sum, block) => sum + (block.chars ?? 0),
-    0,
-  );
-  const contextTruncated = contextBlocks.filter(
-    (block) => block.truncated,
-  ).length;
   const durationText =
     latest.message.durationMs != null
       ? formatDuration(latest.message.durationMs)
@@ -149,33 +119,90 @@ export function ActivityStatsView({ turns }: { turns: ActivityTurn[] }) {
             ? "主管已回传用量，非团队合计。"
             : "回合用量未回传。"}
       </p>
-      {usage !== null && usage !== undefined ? (
+      <section className="space-y-1" aria-label="回合概览">
+        <SectionLabel>回合概览</SectionLabel>
         <div className="grid grid-cols-2 gap-2 text-xs">
-          <Metric label="输入 token" value={formatCompact(usage.input)} />
-          <Metric label="输出 token" value={formatCompact(usage.output)} />
-          <Metric label="推理 token" value={formatCompact(usage.reasoning)} />
-          <Metric label="缓存命中" value={formatCompact(usage.cache_hit)} />
-          <Metric label="缓存未命中" value={formatCompact(usage.cache_miss)} />
-          <Metric
-            label="合计 token"
-            value={formatCompact(usage.input + usage.output)}
-          />
+          <Metric label="回合状态" value={turnOutcomeText(latest)} />
+          <Metric label="回合用时" value={durationText} />
+          <Metric label="费用" value={costText} />
         </div>
-      ) : (
-        <p className="text-xs text-muted-foreground">Token 用量未回传</p>
-      )}
+      </section>
 
-      <div className="grid grid-cols-2 gap-2 text-xs">
-        <Metric label="回合状态" value={outcomeText(latest)} />
-        <Metric label="回合用时" value={durationText} />
-        <Metric label="首字延迟" value={ttftText} />
-        <Metric label="输出速度" value={speedText} />
-        <Metric label="轮次" value={roundsText} />
-        <Metric label="费用" value={costText} />
-      </div>
-      <p className="text-xs text-muted-foreground">
-        用时、首字延迟与输出速度仅来自回执；缺失不推算。
-      </p>
+      <section className="space-y-2" aria-label="Token 用量">
+        <SectionLabel>Token 用量</SectionLabel>
+        {usage !== null && usage !== undefined ? (
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <Metric label="输入 token" value={formatCompact(usage.input)} />
+              <Metric label="输出 token" value={formatCompact(usage.output)} />
+              <Metric
+                label="合计 token"
+                value={formatCompact(usage.input + usage.output)}
+              />
+              <Metric
+                label="推理 token"
+                value={formatCompact(usage.reasoning)}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <Metric label="缓存命中" value={formatCompact(usage.cache_hit)} />
+              <Metric
+                label="缓存未命中"
+                value={formatCompact(usage.cache_miss)}
+              />
+            </div>
+            {cacheRatio !== null ? (
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-x-2 text-xs text-muted-foreground">
+                  <span>输入缓存</span>
+                  <span className="tabular-nums">
+                    命中 {formatCompact(usage.cache_hit)} · 未命中{" "}
+                    {formatCompact(usage.cache_miss)}
+                  </span>
+                </div>
+                <div
+                  role="img"
+                  aria-label={`输入缓存：命中 ${formatCompact(usage.cache_hit)}，未命中 ${formatCompact(usage.cache_miss)}`}
+                  className="flex h-2 overflow-hidden rounded-full bg-muted"
+                >
+                  {usage.cache_hit > 0 ? (
+                    <span
+                      className="bg-primary"
+                      style={{ width: `${cacheRatio * 100}%` }}
+                    />
+                  ) : null}
+                  {usage.cache_miss > 0 ? (
+                    <span
+                      className="bg-muted-foreground/40"
+                      style={{ width: `${(1 - cacheRatio) * 100}%` }}
+                    />
+                  ) : null}
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                缓存比例未回传或与输入不匹配，不推算。
+              </p>
+            )}
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground">Token 用量未回传</p>
+        )}
+      </section>
+
+      <details className="text-xs">
+        <summary className="cursor-pointer text-muted-foreground">
+          更多回合指标（首字延迟 / 输出速度 / 轮次）
+        </summary>
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          <Metric label="首字延迟" value={ttftText} />
+          <Metric label="输出速度" value={speedText} />
+          <Metric label="轮次" value={roundsText} />
+        </div>
+        <p className="mt-2 text-muted-foreground">
+          用时、首字延迟与输出速度仅来自回执；缺失不推算。
+        </p>
+      </details>
 
       <section className="space-y-1" aria-label="会话统计">
         <SectionLabel>会话</SectionLabel>
@@ -188,17 +215,7 @@ export function ActivityStatsView({ turns }: { turns: ActivityTurn[] }) {
         </p>
       </section>
 
-      <section className="space-y-1" aria-label="上下文统计">
-        <SectionLabel>上下文</SectionLabel>
-        {hasContextEvidence ? (
-          <p className="text-xs">
-            上下文块：{contextBlocks.length} · 字符：
-            {formatCompact(contextChars)} · 截断：{contextTruncated}
-          </p>
-        ) : (
-          <p className="text-xs text-muted-foreground">上下文未回传</p>
-        )}
-      </section>
+      <ContextUsageBreakdown blocks={contextBlocks} />
 
       <div className="space-y-1 text-xs">
         <p className="text-muted-foreground">
@@ -209,19 +226,19 @@ export function ActivityStatsView({ turns }: { turns: ActivityTurn[] }) {
         </p>
         <p>
           已回传工具成功步骤：
-          {hasProcessEvidence ? toolSuccess : "未回传"}
+          {hasProcessEvidence ? toolCounts.success : "未回传"}
         </p>
         <p>
           已回传工具失败步骤：
-          {hasProcessEvidence ? toolFailed : "未回传"}
+          {hasProcessEvidence ? toolCounts.error : "未回传"}
         </p>
         <p>
           已回传工具运行中步骤：
-          {hasProcessEvidence ? toolRunning : "未回传"}
+          {hasProcessEvidence ? toolCounts.running : "未回传"}
         </p>
         <p>
           已回传工具重定向步骤：
-          {hasProcessEvidence ? toolRedirect : "未回传"}
+          {hasProcessEvidence ? toolCounts.redirect : "未回传"}
         </p>
         <p className="text-muted-foreground">
           已配置、已挂载、收到上下文不等于实际调用或成功；成功仅按 success
@@ -250,8 +267,10 @@ export function ActivityStatsView({ turns }: { turns: ActivityTurn[] }) {
           来源未完整标注）
         </p>
         {toolByName.size > 0 && (
-          <div className="space-y-0.5">
-            <p className="text-muted-foreground">按工具名称：</p>
+          <details className="space-y-0.5">
+            <summary className="cursor-pointer text-muted-foreground">
+              按工具名称 · {toolByName.size} 项
+            </summary>
             {[...toolByName.entries()]
               .sort(([left], [right]) => left.localeCompare(right))
               .map(([name, counts]) => (
@@ -259,7 +278,7 @@ export function ActivityStatsView({ turns }: { turns: ActivityTurn[] }) {
                   {name}：{counts.total} 次，成功 {counts.success}
                 </p>
               ))}
-          </div>
+          </details>
         )}
         {!latest.historyComplete && (
           <p className="text-warning">
@@ -268,39 +287,37 @@ export function ActivityStatsView({ turns }: { turns: ActivityTurn[] }) {
         )}
       </div>
 
-      {latest.execution?.runs.map((run) => {
-        const role =
-          latest.execution?.agents.find((agent) => agent.id === run.agentId)
-            ?.role ?? "任务";
-        return (
-          <div key={run.id} className="space-y-0.5">
-            <p className="text-xs text-muted-foreground">
-              {role}：
-              {run.usage
-                ? `${formatCompact(run.usage.input + run.usage.output)} token`
-                : "用量未回传"}
-              （Run 明细）
-            </p>
-            <p className="text-xs text-muted-foreground">
-              {role}：{runStatusText(run.status)} ·{" "}
-              {run.durationMs != null
-                ? formatDuration(run.durationMs)
-                : "用时未回传"}{" "}
-              · {run.model ?? "模型未回传"}
-            </p>
-          </div>
-        );
-      })}
+      {latest.execution?.runs.length ? (
+        <details className="space-y-1">
+          <summary className="cursor-pointer text-xs text-muted-foreground">
+            Run 明细 · {latest.execution.runs.length} 项
+          </summary>
+          {latest.execution.runs.map((run) => {
+            const role =
+              latest.execution?.agents.find((agent) => agent.id === run.agentId)
+                ?.role ?? "任务";
+            return (
+              <div key={run.id} className="space-y-0.5">
+                <p className="text-xs text-muted-foreground">
+                  {role}：
+                  {run.usage
+                    ? `${formatCompact(run.usage.input + run.usage.output)} token`
+                    : "用量未回传"}
+                  （Run 明细）
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {role}：{runStatusText(run.status)} ·{" "}
+                  {run.durationMs != null
+                    ? formatDuration(run.durationMs)
+                    : "用时未回传"}{" "}
+                  · {run.model ?? "模型未回传"}
+                </p>
+              </div>
+            );
+          })}
+        </details>
+      ) : null}
     </section>
-  );
-}
-
-function Metric({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="border-l-2 border-primary/50 pl-2">
-      <p className="text-muted-foreground">{label}</p>
-      <p className="font-medium tabular-nums">{value}</p>
-    </div>
   );
 }
 

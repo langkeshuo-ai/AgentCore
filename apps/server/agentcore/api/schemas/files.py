@@ -1,6 +1,16 @@
 """File assist (AI 改写) schemas."""
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
+
+
+class RewriteModelRef(BaseModel):
+    """提示词增强/改写跟随当前在用的模型（输入框模型选择器的那一档）。"""
+
+    origin: Literal["byok", "platform", "magpie"]
+    provider_id: str | None = None
+    model: str = Field(max_length=2048)
 
 
 class RewriteRequest(BaseModel):
@@ -12,6 +22,10 @@ class RewriteRequest(BaseModel):
     # 选区前/后的上下文，给模型衔接语气/术语用——只读，绝不参与改写输出。
     context_before: str = Field("", max_length=4000)
     context_after: str = Field("", max_length=4000)
+    # 提示词增强跟随当前会话的模型（缺省走账号默认模型）。
+    conversation_id: str | None = Field(default=None, max_length=64)
+    # 新建会话（尚无 conversation_id）时，跟随输入框当前选中的模型。
+    model: RewriteModelRef | None = None
 
 
 class RewriteResponse(BaseModel):

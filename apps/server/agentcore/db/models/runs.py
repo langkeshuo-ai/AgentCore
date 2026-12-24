@@ -117,6 +117,22 @@ class HandoffJob(Base):
 # (different lifecycle, 见 docs/03-AI核心/多轮编排与同人续派.md).
 
 
+class TurnArchiveRow(Base):
+    """Immutable JSON snapshot of a tail hidden by regenerate."""
+
+    __tablename__ = "conversation_turn_archives"
+    __table_args__ = (Index("ix_turn_archives_conversation_created", "conversation_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(PG_UUID(as_uuid=False), primary_key=True, default=_new_uuid)
+    conversation_id: Mapped[str] = mapped_column(
+        PG_UUID(as_uuid=False),
+        ForeignKey("conversations.id", name="fk_turn_archives_conversation_id", ondelete="CASCADE"),
+    )
+    cutoff_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    snapshot: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+
+
 class RunSessionRow(Base):
     __tablename__ = "run_sessions"
     __table_args__ = (

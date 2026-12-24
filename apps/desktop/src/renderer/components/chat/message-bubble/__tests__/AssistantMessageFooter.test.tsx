@@ -34,6 +34,7 @@ vi.mock("@/lib/toast", () => ({
 
 vi.mock("@/hooks/useConversations", () => ({
   useDuplicateConversation: () => ({ mutate: vi.fn(), isPending: false }),
+  useCopyLatestTurnArchive: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
 import { copyText } from "@/lib/clipboard";

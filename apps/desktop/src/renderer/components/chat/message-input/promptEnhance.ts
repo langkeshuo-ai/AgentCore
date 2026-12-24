@@ -11,6 +11,14 @@ export interface PromptEnhanceOptions {
   rules?: string;
   /** 当前会话最近消息的只读上下文，作为 rewriteSelection 的 contextBefore。 */
   context?: string;
+  /** 当前会话 id：增强跟随该会话的模型。 */
+  conversationId?: string;
+  /** 新建会话（无 conversationId）时跟随输入框当前选中的模型。 */
+  model?: {
+    origin: "byok" | "platform" | "magpie";
+    provider_id: string | null;
+    model: string;
+  };
 }
 
 export function buildPromptEnhanceInstruction(rules?: string): string {
@@ -52,6 +60,10 @@ export async function enhancePromptDraft(
       selection,
       instruction: buildPromptEnhanceInstruction(options.rules),
       ...(options.context ? { contextBefore: options.context } : {}),
+      ...(options.conversationId
+        ? { conversationId: options.conversationId }
+        : {}),
+      ...(options.model ? { model: options.model } : {}),
     })
   ).trim();
   if (!rewritten) return null;

@@ -3,7 +3,7 @@
 @import "katex/dist/katex.min.css";
 @import "@agentcore/design-tokens/tokens.css";
 
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark (&:is(.dark *, [data-theme="dark"] *));
 
 /* Brand display face — Latin wordmark only (Space Grotesk, OFL). Body stays system stack. */
 @font-face {
@@ -135,6 +135,44 @@
   display: none;
   width: 0;
   height: 0;
+}
+
+/* 会话标签运行中状态点：1.6s 呼吸；prefers-reduced-motion 时停。 */
+@keyframes tab-status-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+.tab-status-pulse {
+  animation: tab-status-pulse 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tab-status-pulse {
+    animation: none;
+  }
+}
+
+/* 后台标签完成：标题加粗一次 300ms，不弹窗。 */
+@keyframes tab-completed-flash {
+  0%,
+  60% {
+    font-weight: 600;
+  }
+  100% {
+    font-weight: 400;
+  }
+}
+.tab-completed-flash {
+  animation: tab-completed-flash 300ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tab-completed-flash {
+    animation: none;
+  }
 }
 
 .markdown-body {
@@ -722,32 +760,6 @@
     color: inherit;
     -webkit-text-fill-color: currentColor;
   }
-}
-
-/* 窗口环默认挂在输入卡片外（见 TurnComposer COMPOSER_ENDCAP_PLACE），不占列宽。
-   聊天列窄到右侧没有这颗 32px 按钮的空位时，收回 MessageInput 的 1rem 留白，
-   底排让出发送。容器由 ChatView / 预览列的 `@container/chat` 声明。
-   并排栏的输入列就是栏宽，没有单栏居中留白，环一律收回列内。 */
-@container chat (max-width: 50.5rem) {
-  [data-composer-endcap] {
-    left: auto;
-    right: -1rem;
-  }
-  [data-composer-shell]:has([data-testid="composer-received-context"])
-    [data-composer-actions] {
-    padding-inline-end: 1.25rem;
-  }
-}
-
-[data-chat-layout="split"] [data-composer-endcap] {
-  left: auto;
-  right: -1rem;
-}
-
-[data-chat-layout="split"]
-  [data-composer-shell]:has([data-testid="composer-received-context"])
-  [data-composer-actions] {
-  padding-inline-end: 1.25rem;
 }
 
 /* 输入框上方世界行：工作区长名截断；Git 跟在后面，空间不够先截分支名。 */

@@ -554,12 +554,12 @@ export interface SidePanelState {
     conversationId?: string | null,
   ) => void;
   /**
-   * `+` → 文件：无路径时合理空态（打开一个占位文件 tab，提示从工作区点选）。
-   * 有路径时等同 {@link showFile}。
+   * 打开 / 聚焦一个具体文件的 File content tab（等同 {@link showFile}）。
+   * 空路径忽略：不再创建无路径占位文件 tab。
    */
   openFileTab: (
-    path?: string,
-    name?: string,
+    path: string,
+    name: string,
     workspaceId?: string | null,
     conversationId?: string | null,
   ) => void;

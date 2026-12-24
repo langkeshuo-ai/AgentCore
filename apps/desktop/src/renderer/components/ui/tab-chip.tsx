@@ -27,6 +27,8 @@ export interface TabChipProps extends HTMLAttributes<HTMLDivElement> {
   onPopOut?: () => void;
   /** Unsaved edits — dot before the title (VS Code). Does not replace ×. */
   dirty?: boolean;
+  /** 双击标签关闭（隐藏 × 按钮）；默认 false = 点击 × 关闭。 */
+  closeOnDoubleClick?: boolean;
 }
 
 const overlayHiddenClass = "opacity-0 pointer-events-none";
@@ -55,6 +57,7 @@ export const TabChip = forwardRef<HTMLDivElement, TabChipProps>(
       onClose,
       onPopOut,
       dirty = false,
+      closeOnDoubleClick = false,
       className,
       onPointerDown,
       onKeyDown,
@@ -116,6 +119,15 @@ export const TabChip = forwardRef<HTMLDivElement, TabChipProps>(
           : null)}
         onPointerDown={handlePointerDown}
         onKeyDown={handleKeyDown}
+        onDoubleClick={
+          closeOnDoubleClick && onClose
+            ? (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                onClose();
+              }
+            : undefined
+        }
         className={cn(
           "group/tab relative flex min-w-0 shrink-0 items-center",
           pill &&
@@ -134,7 +146,7 @@ export const TabChip = forwardRef<HTMLDivElement, TabChipProps>(
             ),
           // Close is `size-5` + `right-1` (24px). Reserve that only while × is
           // painted — hover overlay still covers, so idle chips don't jump.
-          active && onClose && "pr-6",
+          active && onClose && !closeOnDoubleClick && "pr-6",
           className,
         )}
       >
@@ -191,7 +203,7 @@ export const TabChip = forwardRef<HTMLDivElement, TabChipProps>(
           </SimpleTooltip>
         ) : null}
 
-        {onClose ? (
+        {onClose && !closeOnDoubleClick ? (
           <IconButton
             {...{ [NO_TAB_DRAG_ATTR]: "" }}
             onPointerDown={stopActionPointer}

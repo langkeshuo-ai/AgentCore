@@ -36,7 +36,7 @@ import {
   rememberBoundarySelection,
   resolveDefaultPermissionAxes,
 } from "@/services/permissionAxes";
-import { useUIStore } from "@/stores/ui";
+import { type SidebarTabCloseMode, useUIStore } from "@/stores/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { Minus, Monitor, Moon, Plus, Sun } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
@@ -54,6 +54,19 @@ const SEND_MODE_ITEMS = [
   { value: "enter", label: "Enter 发送" },
   { value: "newline", label: "Enter 换行" },
 ] as const;
+
+const STEER_SEND_ITEMS = [
+  { value: "steer", label: "引导发送" },
+  { value: "queue", label: "排队发送" },
+] as const;
+
+const SIDEBAR_TAB_CLOSE_ITEMS: readonly {
+  value: SidebarTabCloseMode;
+  label: string;
+}[] = [
+  { value: "button", label: "点击 × 关闭" },
+  { value: "double-click", label: "双击关闭" },
+];
 
 const THEME_ITEMS: readonly {
   value: Theme;
@@ -87,7 +100,7 @@ function effectiveBoundary(boundary: WorkspaceBoundaryId): WorkspaceBoundaryId {
 
 /**
  * 通用设置（/more/general）— 标题右侧即分类胶囊：通用 / 外观 / 发送 / 增强。
- * 主题、缩放和字号同属外观；新会话的默认权限、默认能力、插话都在通用设置内。
+ * 主题、缩放和字号同属外观；新会话的默认权限、默认能力在通用设置内；发送方式与引导发送在发送页。
  *
  * 每个选项行左侧是设置名，右侧是原生尺寸的胶囊；窄屏自动换行，不靠整宽控件撑高度。
  * 主题写入 `useUIStore.theme`（本机 uiStorage），由 `lib/theme.ts` 收口。
@@ -124,6 +137,8 @@ export function GeneralSettings() {
   const setInterjectEnabled = useUIStore((s) => s.setInterjectEnabled);
   const sidebarFloatEnabled = useUIStore((s) => s.sidebarFloatEnabled);
   const setSidebarFloatEnabled = useUIStore((s) => s.setSidebarFloatEnabled);
+  const sidebarTabCloseMode = useUIStore((s) => s.sidebarTabCloseMode);
+  const setSidebarTabCloseMode = useUIStore((s) => s.setSidebarTabCloseMode);
   const promptEnhanceEnabled = useUIStore((s) => s.promptEnhanceEnabled);
   const setPromptEnhanceEnabled = useUIStore((s) => s.setPromptEnhanceEnabled);
   const promptEnhanceRules = useUIStore((s) => s.promptEnhanceRules);
@@ -248,19 +263,6 @@ export function GeneralSettings() {
                     </span>
                   )}
                 </CompactChoice>
-                <SettingRow
-                  surface="bare"
-                  className="py-3 first:pt-0 last:pb-0"
-                  label="插话"
-                  description="生成中优先插话，关闭后排队。"
-                  control={
-                    <Switch
-                      checked={interjectEnabled}
-                      label="插话"
-                      onCheckedChange={setInterjectEnabled}
-                    />
-                  }
-                />
               </div>
             </SettingsSection>
 
@@ -278,6 +280,21 @@ export function GeneralSettings() {
                   />
                 }
               />
+              <CompactChoice
+                label="关闭侧栏标签"
+                description="点击标签上的 × 关闭，或双击标签关闭。"
+              >
+                <SegmentedControl
+                  aria-label="关闭侧栏标签"
+                  size="sm"
+                  value={sidebarTabCloseMode}
+                  onChange={(value) =>
+                    setSidebarTabCloseMode(value as SidebarTabCloseMode)
+                  }
+                  items={SIDEBAR_TAB_CLOSE_ITEMS}
+                  fit
+                />
+              </CompactChoice>
             </SettingsSection>
 
             {!isNarrow && (
@@ -397,16 +414,31 @@ export function GeneralSettings() {
         )}
 
         {tab === "send" && (
-          <CompactChoice label="发送方式">
-            <SegmentedControl
-              aria-label="发送方式"
-              size="sm"
-              value={sendOnEnter ? "enter" : "newline"}
-              onChange={(v) => setSendOnEnter(v === "enter")}
-              items={SEND_MODE_ITEMS}
-              fit
-            />
-          </CompactChoice>
+          <div className="divide-y divide-border">
+            <CompactChoice label="发送方式">
+              <SegmentedControl
+                aria-label="发送方式"
+                size="sm"
+                value={sendOnEnter ? "enter" : "newline"}
+                onChange={(v) => setSendOnEnter(v === "enter")}
+                items={SEND_MODE_ITEMS}
+                fit
+              />
+            </CompactChoice>
+            <CompactChoice
+              label="引导发送"
+              description="生成中发送优先引导进当前回合；否则排队。"
+            >
+              <SegmentedControl
+                aria-label="引导发送"
+                size="sm"
+                value={interjectEnabled ? "steer" : "queue"}
+                onChange={(v) => setInterjectEnabled(v === "steer")}
+                items={STEER_SEND_ITEMS}
+                fit
+              />
+            </CompactChoice>
+          </div>
         )}
 
         {tab === "enhance" && (

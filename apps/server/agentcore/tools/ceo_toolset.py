@@ -32,6 +32,7 @@ from agentcore.tools.builtin import (
 from agentcore.tools.builtin.ask_user import AskUserTool
 from agentcore.tools.builtin.consult import ConsultTool
 from agentcore.tools.builtin.delegate import DelegateTool
+from agentcore.tools.builtin.side_chat_task import SideChatTaskTool
 from agentcore.tools.protocol import ToolContext
 from agentcore.tools.registration import register_always_ceo_tools
 from agentcore.tools.registry import ToolRegistry
@@ -141,6 +142,7 @@ def _assemble_ceo_toolset(
         include_browser="browser" in worker_tools.names,
         include_execution_tools="run" in worker_tools.names,
     )
+    chat_tools.register(SideChatTaskTool())
     from agentcore.tools.switchboard import switch_blocks
 
     mount_delegate = not switch_blocks("delegate")

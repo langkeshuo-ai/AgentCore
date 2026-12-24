@@ -348,9 +348,23 @@ async def _assistant_journals(
     return await TurnJournalRepository(session).load_map(ids)
 
 
+def _is_side_chat_material(msg: Any) -> bool:
+    """True for auto-synced side-chat material rows (``usage.side_chat_delivery``).
+
+    Those rows are backend sync artifacts, not user prose. The main conversation
+    keeps them in its model window (the side chat's answers arrive automatically);
+    a side chat's own window drops them because copied snapshots already carry the
+    main thread, and legacy side chats prepend the owner window verbatim.
+    """
+    usage = getattr(msg, "usage", None)
+    return isinstance(usage, dict) and isinstance(usage.get("side_chat_delivery"), dict)
+
+
 def _fold_history_messages(
     messages: list[Any],
     journals: dict[str, list[dict[str, Any]]] | None = None,
+    *,
+    exclude_side_chat_material: bool = False,
 ) -> list[dict]:
     """Fold ORM rows into the CEO window, merging consecutive empty failures.
 
@@ -370,6 +384,9 @@ def _fold_history_messages(
             pending_details.clear()
 
     for msg in messages:
+        if exclude_side_chat_material and _is_side_chat_material(msg):
+            # 旁聊快照/旧旁聊前置窗口已带主对话；自身窗口里的自动同步资料行不再回放。
+            continue
         role = getattr(msg, "role", None)
         content = (
             _user_content_for_history(msg)
@@ -415,6 +432,7 @@ async def load_recent_history(
     max_messages: int = 40,
     fold_failures: bool = False,
     after: datetime | None = None,
+    exclude_side_chat_material: bool = False,
 ) -> list[dict]:
     """Load the MOST RECENT ``max_messages``, in chronological order.
 
@@ -446,9 +464,13 @@ async def load_recent_history(
     )
     if fold_failures:
         journals = await _assistant_journals(session, messages)
-        return _fold_history_messages(messages, journals=journals)
+        return _fold_history_messages(
+            messages, journals=journals, exclude_side_chat_material=exclude_side_chat_material
+        )
     history = []
     for msg in messages:
+        if exclude_side_chat_material and _is_side_chat_material(msg):
+            continue
         if msg.role in ("user", "assistant") and msg.content:
             body = (
                 _user_content_for_history(msg)
@@ -514,6 +536,59 @@ def _summary_block(summary: str) -> dict:
     }
 
 
+async def _load_conversation_window(
+    session: AsyncSession,
+    conversation_id: str,
+    conv: Any,
+    *,
+    max_messages: int,
+    exclude_side_chat_material: bool = False,
+) -> list[dict]:
+    """One conversation's own CEO window: summary + un-folded tail, or recent tail."""
+    if conv is not None and conv.compaction_summary and conv.compacted_through:
+        rows = await MessageRepository(session).list_recent_after(
+            conversation_id,
+            after=conv.compacted_through,
+            limit=settings.compaction_context_max_messages,
+        )
+        history: list[dict] = [_summary_block(conv.compaction_summary)]
+        journals = await _assistant_journals(session, rows)
+        history.extend(
+            _from_first_user(
+                _fold_history_messages(
+                    rows, journals=journals,
+                    exclude_side_chat_material=exclude_side_chat_material,
+                )
+            )
+        )
+        return history
+
+    return await load_recent_history(
+        session, conversation_id, max_messages=max_messages, fold_failures=True,
+        exclude_side_chat_material=exclude_side_chat_material,
+    )
+
+
+def _side_chat_window(owner: list[dict], own: list[dict]) -> list[dict]:
+    """Legacy 旁聊窗口 = 主对话只读上下文 + 旁聊自身历史。
+
+    新建旁聊会在创建时复制主对话快照（``side_chat_context_copied``），直接读
+    自身历史；只有旧旁聊仍走这里的主对话窗口拼接。
+    """
+    return [
+        {
+            "role": "assistant",
+            "content": "（以下是主对话的上下文，供旁聊参考。）",
+        },
+        *owner,
+        {
+            "role": "assistant",
+            "content": "（以上为主对话上下文；以下为旁聊内容。）",
+        },
+        *own,
+    ]
+
+
 async def load_chat_context(
     session: AsyncSession,
     conversation_id: str,
@@ -536,27 +611,41 @@ async def load_chat_context(
     keeping the stable system prefix cached and re-caching only summary+tail when a
     re-compaction changes the summary (执行引擎架构设计 §三 长对话压缩).
 
+    A side chat (``side_chat_owner_id`` set) created with a transcript snapshot
+    (``side_chat_context_copied``) already owns the full conversation copy, so it
+    reads only its own history. Legacy side chats without a snapshot still get
+    their owner conversation's window prepended as read-only context, then their
+    own history. Both halves drop auto-synced material rows
+    (``usage.side_chat_delivery``): the owner window already carries the main
+    thread, and the side chat's own answers live in its own history. A main
+    conversation keeps its material rows — that is how side-chat answers reach
+    it automatically.
+
     NB: long-term memory consolidation deliberately still reads raw recent messages via
     :func:`load_recent_history` — it reconciles ACTUAL turns into the memory file and
     must not see a synthetic summary block.
     """
     conv = await ConversationRepository(session).get_by_id_unscoped(conversation_id)
-    if conv is not None and conv.compaction_summary and conv.compacted_through:
-        rows = await MessageRepository(session).list_recent_after(
-            conversation_id,
-            after=conv.compacted_through,
-            limit=settings.compaction_context_max_messages,
-        )
-        history: list[dict] = [_summary_block(conv.compaction_summary)]
-        journals = await _assistant_journals(session, rows)
-        history.extend(
-            _from_first_user(_fold_history_messages(rows, journals=journals))
-        )
-        return history
-
-    return await load_recent_history(
-        session, conversation_id, max_messages=max_messages, fold_failures=True
+    owner_id = getattr(conv, "side_chat_owner_id", None)
+    is_side = bool(owner_id) and owner_id != conversation_id
+    own = await _load_conversation_window(
+        session, conversation_id, conv, max_messages=max_messages,
+        exclude_side_chat_material=is_side,
     )
+    if not is_side:
+        return own
+    if getattr(conv, "side_chat_context_copied", False):
+        return own
+    owner_conv = await ConversationRepository(session).get_by_id_unscoped(owner_id)
+    if owner_conv is None or getattr(owner_conv, "deleted_at", None) is not None:
+        return own
+    owner = await _load_conversation_window(
+        session, owner_id, owner_conv, max_messages=max_messages,
+        exclude_side_chat_material=True,
+    )
+    if not owner:
+        return own
+    return _side_chat_window(owner, own)
 
 
 async def load_history_for_turn(

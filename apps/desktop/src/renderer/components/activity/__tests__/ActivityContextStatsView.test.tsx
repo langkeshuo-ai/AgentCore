@@ -9,6 +9,17 @@ vi.mock("@/components/chat/ReceivedContext", () => ({
   ReceivedContextSection: () => <span>上下文证据</span>,
 }));
 
+vi.mock("@/hooks/useModels", () => ({
+  useModels: () => ({ data: undefined }),
+}));
+vi.mock("@/hooks/useLlmModelProfiles", () => ({
+  useLlmModelProfiles: () => ({ data: undefined }),
+}));
+vi.mock("@/hooks/useConversations", () => ({
+  useConversations: () => [],
+  getConversations: () => [],
+}));
+
 function turn(): ActivityTurn {
   return {
     messageId: "message-1",

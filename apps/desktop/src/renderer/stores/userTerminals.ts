@@ -76,6 +76,13 @@ interface UserTerminalState {
 /** 缺席会话的稳定空列表——Zustand getSnapshot 不可每次 `[]` 新引用。 */
 const EMPTY_SESSIONS: UserTerminalView[] = [];
 
+/**
+ * 同会话并发 hydrate 的 in-flight 表：复用同一 Promise，避免
+ * useTerminalRegion 与 TerminalPanelBody 同时挂载时重复 list/read。
+ * 结束时（成功或失败）清除，失败后可立即重试。
+ */
+const hydrateInflight = new Map<string, Promise<void>>();
+
 const UI_OUTPUT_CAP = 1024 * 1024;
 
 function appendOutput(current: string, chunk: string): string {
@@ -127,37 +134,52 @@ export const useUserTerminalStore = create<UserTerminalState>((set, get) => ({
     api.onEvent((e) => get().applyEvent(e));
   },
 
-  hydrateConversation: async (conversationId) => {
-    get().ensureSubscribed();
-    const api = typeof window !== "undefined" ? window.ptyApi : undefined;
-    if (!api?.list) {
-      set((s) => ({
-        byConversation: { ...s.byConversation, [conversationId]: [] },
-      }));
-      return;
-    }
-    try {
-      const { sessions } = await api.list({ conversation_id: conversationId });
-      set((s) => {
-        const prev = s.byConversation[conversationId] ?? [];
-        const prevOut = new Map(prev.map((p) => [p.session_id, p.output]));
-        const next = sessions.map((item) =>
-          fromItem(item, prevOut.get(item.session_id) ?? ""),
-        );
-        let selectedId = s.selectedId;
-        if (selectedId && !next.some((p) => p.session_id === selectedId)) {
-          selectedId = next[next.length - 1]?.session_id ?? null;
-        }
-        return {
-          byConversation: { ...s.byConversation, [conversationId]: next },
-          selectedId,
-        };
-      });
-      const selected = get().selectedId;
-      if (selected) void get().loadOutput(selected);
-    } catch (e) {
-      console.error("[userTerminals] list 失败", e);
-    }
+  hydrateConversation: (conversationId) => {
+    const inflight = hydrateInflight.get(conversationId);
+    if (inflight) return inflight;
+    // Self-ref Promise：finally 比对 inflight 身份（消 TS2454）。
+    const pRef: { current: Promise<void> | null } = { current: null };
+    const p = (async () => {
+      get().ensureSubscribed();
+      const api = typeof window !== "undefined" ? window.ptyApi : undefined;
+      if (!api?.list) {
+        set((s) => ({
+          byConversation: { ...s.byConversation, [conversationId]: [] },
+        }));
+        return;
+      }
+      try {
+        const { sessions } = await api.list({
+          conversation_id: conversationId,
+        });
+        set((s) => {
+          const prev = s.byConversation[conversationId] ?? [];
+          const prevOut = new Map(prev.map((p) => [p.session_id, p.output]));
+          const next = sessions.map((item) =>
+            fromItem(item, prevOut.get(item.session_id) ?? ""),
+          );
+          let selectedId = s.selectedId;
+          if (selectedId && !next.some((p) => p.session_id === selectedId)) {
+            selectedId = next[next.length - 1]?.session_id ?? null;
+          }
+          return {
+            byConversation: { ...s.byConversation, [conversationId]: next },
+            selectedId,
+          };
+        });
+        const selected = get().selectedId;
+        if (selected) void get().loadOutput(selected);
+      } catch (e) {
+        console.error("[userTerminals] list 失败", e);
+      }
+    })().finally(() => {
+      if (hydrateInflight.get(conversationId) === pRef.current) {
+        hydrateInflight.delete(conversationId);
+      }
+    });
+    pRef.current = p;
+    hydrateInflight.set(conversationId, p);
+    return p;
   },
 
   selectSession: (sessionId) => {

@@ -1,11 +1,25 @@
 // @vitest-environment jsdom
-import type { Message } from "@/stores/conversation";
+import { type Message, useConversationStore } from "@/stores/conversation";
+import { EMPTY_RUNTIME } from "@/stores/conversation/runtime";
 import { type RunFrame, useExecutionStore } from "@/stores/execution";
 import type { ProcessStep, UsageBreakdown } from "@/types/events";
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ActivityStatsView } from "../ActivityStatsView";
 import { type ActivityTurn, activityTurns } from "../activityProjection";
+
+const mockState = vi.hoisted(() => ({ catalog: undefined as unknown }));
+
+vi.mock("@/hooks/useModels", () => ({
+  useModels: () => ({ data: mockState.catalog }),
+}));
+vi.mock("@/hooks/useLlmModelProfiles", () => ({
+  useLlmModelProfiles: () => ({ data: undefined }),
+}));
+vi.mock("@/hooks/useConversations", () => ({
+  useConversations: () => [],
+  getConversations: () => [],
+}));
 
 const message: Message = {
   id: "turn",
@@ -21,6 +35,18 @@ const usage = (input: number, output: number): UsageBreakdown => ({
   reasoning: 0,
   cache_hit: 0,
   cache_miss: input,
+});
+const usageWithCache = (
+  input: number,
+  output: number,
+  cache_hit: number,
+  cache_miss: number,
+): UsageBreakdown => ({
+  input,
+  output,
+  reasoning: 0,
+  cache_hit,
+  cache_miss,
 });
 const tool = (
   id: string,
@@ -45,6 +71,8 @@ function turn(patch: Partial<Message> = {}): ActivityTurn {
 }
 
 beforeEach(() => {
+  mockState.catalog = undefined;
+  useConversationStore.setState({ currentConversationId: null, byId: {} });
   useExecutionStore.setState({ byId: {} });
   useExecutionStore.getState().startExecution(
     {
@@ -134,8 +162,19 @@ describe("ActivityStatsView receipt evidence", () => {
     expect(screen.getByText("1.8s")).toBeTruthy();
     expect(screen.getByText("15.0 tokens/s")).toBeTruthy();
     expect(screen.getByText("上下文块：1 · 字符：42 · 截断：0")).toBeTruthy();
+    expect(screen.getByText("上下文块构成")).toBeTruthy();
+    expect(screen.getByText("任务")).toBeTruthy();
+    expect(screen.getByText(/42 字 · 100.0%/)).toBeTruthy();
+    expect(
+      screen.getByRole("img", {
+        name: /上下文块构成：任务 42 字；共 42 字/,
+      }),
+    ).toBeTruthy();
     expect(screen.getByText("read_file：2 次，成功 1")).toBeTruthy();
     expect(screen.getByText("已回传工具失败步骤：1")).toBeTruthy();
+    expect(
+      screen.getByRole("img", { name: /输入缓存：命中 0，未命中 120/ }),
+    ).toBeTruthy();
   });
 
   it("baseline: deduplicates a call per actor without merging captain and worker IDs", () => {
@@ -301,5 +340,128 @@ describe("ActivityStatsView receipt evidence", () => {
     render(<ActivityStatsView turns={[turn()]} />);
     expect(screen.getByText("工程师 A：用量未回传（Run 明细）")).toBeTruthy();
     expect(screen.getByText("工程师 B：用量未回传（Run 明细）")).toBeTruthy();
+  });
+
+  it("shows the cache ratio bar only when cache hit + miss equals input", () => {
+    const { rerender } = render(
+      <ActivityStatsView
+        turns={[turn({ usage: usageWithCache(120, 30, 20, 100) })]}
+      />,
+    );
+    expect(
+      screen.getByRole("img", { name: /输入缓存：命中 20，未命中 100/ }),
+    ).toBeTruthy();
+    rerender(
+      <ActivityStatsView
+        turns={[turn({ usage: usageWithCache(120, 30, 20, 90) })]}
+      />,
+    );
+    expect(screen.queryByRole("img", { name: /输入缓存/ })).toBeNull();
+    expect(
+      screen.getByText("缓存比例未回传或与输入不匹配，不推算。"),
+    ).toBeTruthy();
+  });
+
+  it("keeps secondary turn metrics behind an explicit more-metrics summary", () => {
+    render(
+      <ActivityStatsView
+        turns={[
+          turn({
+            usage: usage(120, 30),
+            ttftMs: 1800,
+            generationMs: 2000,
+            rounds: 3,
+            durationMs: 45000,
+          }),
+        ]}
+      />,
+    );
+    expect(screen.getByText("回合概览")).toBeTruthy();
+    expect(screen.getByText("Token 用量")).toBeTruthy();
+    expect(
+      screen.getByText("更多回合指标（首字延迟 / 输出速度 / 轮次）"),
+    ).toBeTruthy();
+  });
+
+  it("shows the context window header and bar when the model window is known", () => {
+    useConversationStore.setState({
+      currentConversationId: "c1",
+      byId: {
+        c1: {
+          ...EMPTY_RUNTIME,
+          messages: [
+            {
+              ...message,
+              usage: { ...usage(100, 20), last_prompt: 56000 },
+            },
+          ],
+          ceoWindowTokens: 56000,
+        },
+      },
+    });
+    mockState.catalog = {
+      models: [
+        {
+          id: "model-x",
+          ref: "@platform/model-x",
+          origin: "platform",
+          display_name: "Model X",
+          vendor: "v",
+          capabilities: [],
+          context_length: 272000,
+          available: true,
+        },
+      ],
+    };
+    frame({
+      t: 1,
+      kind: "run_completed",
+      runId: "a",
+      agentId: "a",
+      outputSummary: "ok",
+      durationMs: 1,
+      role: "captain",
+      model: "model-x",
+    });
+    render(<ActivityStatsView turns={[turn({ captainContext: [] })]} />);
+    expect(screen.getByText("已使用 20%")).toBeTruthy();
+    expect(screen.getByText("5.6 万 / 27.2 万")).toBeTruthy();
+    expect(
+      screen.getByRole("img", {
+        name: /上下文窗口：已使用 5\.6 万，剩余 21\.6 万；共 27\.2 万/,
+      }),
+    ).toBeTruthy();
+  });
+
+  it("groups context categories into top six plus other", () => {
+    const channels = [
+      "task",
+      "system",
+      "tools",
+      "history",
+      "request",
+      "materials",
+      "workspace",
+      "deliverable",
+    ] as const;
+    const blocks = channels.map((channel, index) => ({
+      channel,
+      heading: channel,
+      body: "x",
+      chars: 100 - index * 10,
+      truncated: false,
+      source_role: "主管",
+      source_run_id: "",
+      fidelity: "pass_through" as const,
+      files: [],
+    }));
+    render(<ActivityStatsView turns={[turn({ captainContext: blocks })]} />);
+    expect(screen.getByText("其他")).toBeTruthy();
+    expect(screen.getByText("其余 2 类")).toBeTruthy();
+    expect(
+      screen.getByRole("img", {
+        name: /上下文块构成：任务 100 字，系统提示 90 字，工具 80 字，消息 70 字，请求 60 字，材料 50 字，其他 70 字；共 520 字/,
+      }),
+    ).toBeTruthy();
   });
 });

@@ -11,21 +11,13 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DeliveryMessageAction } from "../DeliveryMessageAction";
 
-vi.mock("@/hooks/useConversations", () => ({
-  useConversations: () => [
-    { id: "main", title: "主会话" },
-    { id: "side-a", title: "准确旁聊甲", sideChatOwnerId: "main" },
-    { id: "foreign", title: "不能串台的旁聊", sideChatOwnerId: "other" },
-  ],
-}));
 vi.mock("@/services/conversationDeliveries", () => ({
-  previewDelivery: vi.fn(),
-  confirmDelivery: vi.fn(),
+  listDeliveryTargets: vi.fn(),
+  sendDelivery: vi.fn(),
   readDelivery: vi.fn(),
 }));
 
@@ -56,125 +48,147 @@ function show(id = "main") {
     </QueryClientProvider>,
   );
 }
-const preview = {
+const target = {
+  id: "peer-a",
+  title: "准确目标甲",
+  updated_at: "2026-12-21T00:00:00Z",
+};
+const receipt = {
   source_conversation_id: "main",
-  target_conversation_id: "side-a",
-  target_title: "准确旁聊甲",
+  target_conversation_id: "peer-a",
+  target_title: "准确目标甲",
   source_message_ids: ["chosen"],
   summary: null,
-  content: "服务端预览的准确内容",
+  content: "服务端组装的内容",
   payload_hash: "hash",
   engine: "cloud" as const,
   local_root_id: null,
   local_subpath: null,
   target_device_id: null,
+  request_id: "r",
+  status: "queued" as const,
+  user_message_id: "u",
+  message_id: "m",
+  trace_id: "t",
 };
 
-it("shows the actual target and selected message preview before any explicit delivery", async () => {
-  vi.mocked(delivery.previewDelivery).mockResolvedValue(preview);
+it("lists same-workspace targets from the backend and sends the chosen conversation in one call", async () => {
+  vi.mocked(delivery.listDeliveryTargets).mockResolvedValue([target]);
+  vi.mocked(delivery.sendDelivery).mockResolvedValue(receipt);
   show();
-  fireEvent.click(screen.getByRole("button", { name: "投递所选消息" }));
-  expect(screen.getByRole("option", { name: "准确旁聊甲" })).toBeTruthy();
-  expect(screen.queryByRole("option", { name: "不能串台的旁聊" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "预览投递" }));
-  await screen.findByText("服务端预览的准确内容");
-  expect(delivery.previewDelivery).toHaveBeenCalledWith(
-    "main",
-    "side-a",
-    ["chosen"],
-    null,
+  fireEvent.click(
+    await screen.findByRole("button", { name: "发送到其他对话" }),
   );
-  expect(delivery.confirmDelivery).not.toHaveBeenCalled();
-  expect(screen.getByText(/准确旁聊甲/, { selector: "p" })).toBeTruthy();
-});
-
-it("requires confirmation, keeps a failed intent retryable and never navigates the main focus", async () => {
-  vi.mocked(delivery.previewDelivery).mockResolvedValue(preview);
-  vi.mocked(delivery.confirmDelivery)
-    .mockRejectedValueOnce(new Error("回执未知"))
-    .mockResolvedValueOnce({
-      ...preview,
-      request_id: "r",
-      status: "queued",
-      user_message_id: "u",
-      message_id: "m",
-      trace_id: "t",
-      target_device_id: null,
-    });
-  show();
-  fireEvent.click(screen.getByRole("button", { name: "投递所选消息" }));
-  fireEvent.click(screen.getByRole("button", { name: "预览投递" }));
-  await screen.findByText("服务端预览的准确内容");
-  fireEvent.click(screen.getByRole("button", { name: "确认投递" }));
-  await screen.findByRole("alert");
-  fireEvent.click(screen.getByRole("button", { name: "查询并重试" }));
-  await screen.findByText("已排队");
-  expect(delivery.confirmDelivery).toHaveBeenNthCalledWith(1, "a", preview);
-  expect(delivery.confirmDelivery).toHaveBeenNthCalledWith(2, "a", preview);
+  expect(delivery.listDeliveryTargets).toHaveBeenCalledWith("main");
+  fireEvent.click(await screen.findByRole("button", { name: "准确目标甲" }));
+  await screen.findByText(/已发送到「准确目标甲」/);
+  expect(delivery.sendDelivery).toHaveBeenCalledWith("a", "main", "peer-a", [
+    "chosen",
+  ]);
   expect(useConversationStore.getState().currentConversationId).toBe(
     "wrong-focus",
   );
 });
 
-it("offers only the real owner as a side-to-main target", async () => {
-  show("side-a");
-  fireEvent.click(screen.getByRole("button", { name: "投递所选消息" }));
-  await waitFor(() =>
-    expect(screen.getByRole("option", { name: "主会话" })).toBeTruthy(),
+it("refreshes the receipt until the delivered task reaches its result state", async () => {
+  vi.mocked(delivery.listDeliveryTargets).mockResolvedValue([target]);
+  vi.mocked(delivery.sendDelivery).mockResolvedValue(receipt);
+  vi.mocked(delivery.readDelivery).mockResolvedValue({
+    ...receipt,
+    status: "completed",
+  });
+  show();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "发送到其他对话" }),
   );
-  expect(screen.queryByRole("option", { name: "准确旁聊甲" })).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "准确目标甲" }));
+  await screen.findByText(/已排队/);
+  await screen.findByText(/已完成/);
+  expect(delivery.readDelivery).toHaveBeenCalledWith("main", "r");
 });
 
-it("discards an old preview when the pane source changes during the request", async () => {
-  let release: (value: typeof preview) => void = () => {};
-  vi.mocked(delivery.previewDelivery).mockImplementationOnce(
+it("hides the action when the workspace has no other main conversation", async () => {
+  vi.mocked(delivery.listDeliveryTargets).mockResolvedValue([]);
+  show();
+  await act(async () => {});
+  expect(screen.queryByRole("button", { name: "发送到其他对话" })).toBeNull();
+});
+
+it("keeps a failed send retryable and never navigates the main focus", async () => {
+  vi.mocked(delivery.listDeliveryTargets).mockResolvedValue([target]);
+  vi.mocked(delivery.sendDelivery)
+    .mockRejectedValueOnce(new Error("发送失败，请重试"))
+    .mockResolvedValueOnce(receipt);
+  show();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "发送到其他对话" }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "准确目标甲" }));
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "准确目标甲" }));
+  await screen.findByText(/已发送到「准确目标甲」/);
+  expect(delivery.sendDelivery).toHaveBeenCalledTimes(2);
+  expect(useConversationStore.getState().currentConversationId).toBe(
+    "wrong-focus",
+  );
+});
+
+it("discards a late receipt when the pane source changes during the request", async () => {
+  vi.mocked(delivery.listDeliveryTargets).mockResolvedValue([target]);
+  let release: (value: typeof receipt) => void = () => {};
+  vi.mocked(delivery.sendDelivery).mockImplementationOnce(
     () =>
       new Promise((resolve) => {
         release = resolve;
       }),
   );
   const view = show();
-  fireEvent.click(screen.getByRole("button", { name: "投递所选消息" }));
-  fireEvent.click(screen.getByRole("button", { name: "预览投递" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "发送到其他对话" }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "准确目标甲" }));
   view.rerender(
     <QueryClientProvider client={queryClient}>
-      <ChatPaneProvider id="side-a">
+      <ChatPaneProvider id="peer-a">
         <DeliveryMessageAction messageId="chosen" />
       </ChatPaneProvider>
     </QueryClientProvider>,
   );
   await act(async () => {
-    release(preview);
+    release(receipt);
   });
-  expect(screen.queryByText("服务端预览的准确内容")).toBeNull();
-  expect(screen.queryByRole("button", { name: "确认投递" })).toBeNull();
+  expect(screen.queryByText(/已发送到「准确目标甲」/)).toBeNull();
 });
 
-it("does not show a late receipt after changing accounts during a status query", async () => {
-  vi.mocked(delivery.previewDelivery).mockResolvedValue(preview);
-  const receipt = {
-    ...preview,
-    request_id: "r",
-    status: "queued" as const,
-    user_message_id: "u",
-    message_id: "m",
-    trace_id: "t",
-  };
-  vi.mocked(delivery.confirmDelivery).mockResolvedValue(receipt);
-  let release: (value: delivery.DeliveryReceipt) => void = () => {};
-  vi.mocked(delivery.readDelivery).mockImplementationOnce(
+it("shows a status-query failure without presenting a stale receipt as current", async () => {
+  vi.mocked(delivery.listDeliveryTargets).mockResolvedValue([target]);
+  vi.mocked(delivery.sendDelivery).mockResolvedValue(receipt);
+  vi.mocked(delivery.readDelivery).mockRejectedValue(new Error("连接超时"));
+  show();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "发送到其他对话" }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "准确目标甲" }));
+  await screen.findByText(/已发送到「准确目标甲」 · 已排队/);
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  expect((await screen.findByRole("alert")).textContent).toContain("连接超时");
+  expect(screen.queryByText(/已发送到「准确目标甲」 · 已排队/)).toBeNull();
+});
+
+it("does not show a late receipt after changing accounts during the send", async () => {
+  vi.mocked(delivery.listDeliveryTargets).mockResolvedValue([target]);
+  let release: (value: typeof receipt) => void = () => {};
+  vi.mocked(delivery.sendDelivery).mockImplementationOnce(
     () =>
       new Promise((resolve) => {
         release = resolve;
       }),
   );
   show();
-  fireEvent.click(screen.getByRole("button", { name: "投递所选消息" }));
-  fireEvent.click(screen.getByRole("button", { name: "预览投递" }));
-  await screen.findByText("服务端预览的准确内容");
-  fireEvent.click(screen.getByRole("button", { name: "确认投递" }));
-  await screen.findByText("已排队");
-  fireEvent.click(screen.getByRole("button", { name: "查询状态" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "发送到其他对话" }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "准确目标甲" }));
   await act(async () => {
     useAuthStore.getState().setAuthenticated({
       id: "b",
@@ -185,8 +199,7 @@ it("does not show a late receipt after changing accounts during a status query",
       role: "user",
       avatarUrl: null,
     });
-    release({ ...receipt, status: "completed" });
+    release(receipt);
   });
-  expect(screen.queryByText("已完成")).toBeNull();
-  expect(screen.queryByText("服务端预览的准确内容")).toBeNull();
+  expect(screen.queryByText(/已发送到「准确目标甲」/)).toBeNull();
 });

@@ -121,6 +121,7 @@ const sidecarApi: SidecarApi = {
   listQueuedTurns: async () => ({ items: [] }),
   reorderQueuedTurns: async () => undefined,
   deliverQueuedTurnToCaptain: async () => ({ status: "not_found" as const }),
+  steerQueuedTurn: async () => ({ status: "not_found" as const }),
   editQueuedTurn: async () => ({ status: "not_found" as const }),
   occupancy: async () => ({ occupied: false }),
   resume: async () => {

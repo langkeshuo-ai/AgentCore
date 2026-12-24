@@ -297,3 +297,66 @@ describe("QueuedTurnsBar", () => {
     );
   });
 });
+
+describe("QueuedTurnsBar · 引导", () => {
+  it("经典回合在跑：显示引导，点击 POST /steer 并清条", async () => {
+    useConversationStore.getState().switchConversation(CID);
+    useConversationStore.getState().setTurnPhase("streaming", CID);
+    useQueuedTurnsStore.getState().upsert({
+      queueId: "q-steer",
+      conversationId: CID,
+      content: "改用另一份",
+      position: 1,
+      queueDepth: 1,
+    });
+    post.mockResolvedValue({});
+
+    render(<QueuedTurnsBar conversationId={CID} />);
+    expect(screen.getByRole("button", { name: "引导" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "送给主管" })).toBeNull();
+
+    fireEvent.click(screen.getByTestId("queued-turn-steer"));
+    await waitFor(() => {
+      expect(post).toHaveBeenCalledWith(
+        `/v1/conversations/${CID}/queued-turns/q-steer/steer`,
+        {},
+      );
+    });
+    await waitFor(() => {
+      expect(useQueuedTurnsStore.getState().list(CID)).toEqual([]);
+    });
+  });
+
+  it("回合已收口：引导失败提示，条目仍留在排队条", async () => {
+    useConversationStore.getState().switchConversation(CID);
+    useConversationStore.getState().setTurnPhase("streaming", CID);
+    useQueuedTurnsStore.getState().upsert({
+      queueId: "q-steer-stay",
+      conversationId: CID,
+      content: "还在队里",
+      position: 1,
+      queueDepth: 1,
+    });
+    post.mockRejectedValue(
+      new ApiError(
+        409,
+        JSON.stringify({
+          error: {
+            code: "conflict",
+            message: "当前回合已收口，无法引导；这句话仍在排队",
+          },
+        }),
+      ),
+    );
+
+    render(<QueuedTurnsBar conversationId={CID} />);
+    fireEvent.click(screen.getByTestId("queued-turn-steer"));
+    await waitFor(() => {
+      expect(notifyError).toHaveBeenCalledWith(
+        "当前回合已收口，无法引导；这句话仍在排队",
+        "引导失败",
+      );
+    });
+    expect(useQueuedTurnsStore.getState().list(CID)).toHaveLength(1);
+  });
+});

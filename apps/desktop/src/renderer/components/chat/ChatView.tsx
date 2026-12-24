@@ -29,6 +29,7 @@ import { ConversationOutline } from "./ConversationOutline";
 import { FindBar } from "./FindBar";
 import { MessageInput } from "./MessageInput";
 import { MessageList } from "./MessageList";
+import { SelectionSideChatAction } from "./SelectionSideChatAction";
 
 export function ChatView({
   layout = "single",
@@ -221,6 +222,7 @@ function ChatTranscriptPane({
           </IconButton>
         </SimpleTooltip>
       )}
+      <SelectionSideChatAction containerRef={scrollRef} />
     </div>
   );
 }

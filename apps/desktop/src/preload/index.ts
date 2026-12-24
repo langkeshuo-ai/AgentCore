@@ -90,7 +90,8 @@ const deviceIdentityApi: DeviceIdentityApi = {
 const githubApi: GitHubApi = {
   getAccount: () => ipcRenderer.invoke(GITHUB_CHANNELS.account),
   listRepositories: () => ipcRenderer.invoke(GITHUB_CHANNELS.repositories),
-  readRepository: (request) => ipcRenderer.invoke(GITHUB_CHANNELS.readRepository, request),
+  readRepository: (request) =>
+    ipcRenderer.invoke(GITHUB_CHANNELS.readRepository, request),
   listRepositoryCommits: (request) =>
     ipcRenderer.invoke(GITHUB_CHANNELS.listRepositoryCommits, request),
   startSignIn: () => ipcRenderer.invoke(GITHUB_CHANNELS.signIn),
@@ -291,6 +292,8 @@ const sidecarApi: SidecarApi = {
     ipcRenderer.invoke(SIDECAR_CHANNELS.reorderQueuedTurns, req),
   deliverQueuedTurnToCaptain: (req) =>
     ipcRenderer.invoke(SIDECAR_CHANNELS.deliverQueuedTurnToCaptain, req),
+  steerQueuedTurn: (req) =>
+    ipcRenderer.invoke(SIDECAR_CHANNELS.steerQueuedTurn, req),
   editQueuedTurn: (req) =>
     ipcRenderer.invoke(SIDECAR_CHANNELS.editQueuedTurn, req),
   occupancy: (req) => ipcRenderer.invoke(SIDECAR_CHANNELS.occupancy, req),

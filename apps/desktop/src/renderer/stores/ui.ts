@@ -22,6 +22,16 @@ const PROMPT_ENHANCE_RULES_KEY = "prompt-enhance-rules";
 const PROMPT_ENHANCE_REFERENCE_CONTEXT_KEY = "prompt-enhance-reference-context";
 const MESSAGE_STREAM_OPTIMIZATION_KEY = "message-stream-optimization";
 const PROMPT_ENHANCE_RULES_MAX = 4000;
+const SIDEBAR_TAB_CLOSE_MODE_KEY = "sidebar-tab-close-mode";
+
+/** 侧栏标签关闭方式：点 × 关闭（默认）或双击标签关闭。 */
+export type SidebarTabCloseMode = "button" | "double-click";
+
+export function normalizeSidebarTabCloseMode(
+  value: unknown,
+): SidebarTabCloseMode {
+  return value === "double-click" ? "double-click" : "button";
+}
 
 export type Theme = "light" | "dark" | "system";
 
@@ -115,6 +125,8 @@ interface UIState {
   promptEnhanceReferenceContext: boolean;
   /** 合并流式增量并按 60Hz 刷新；关闭后逐条刷新，便于对照排查。 */
   messageStreamOptimization: boolean;
+  /** 侧栏标签关闭方式：点 × 关闭（默认）或双击标签关闭。 */
+  sidebarTabCloseMode: SidebarTabCloseMode;
 
   openSearch: (initialQuery?: string) => void;
   closeSearch: () => void;
@@ -133,6 +145,7 @@ interface UIState {
   setPromptEnhanceRules: (rules: string) => void;
   setPromptEnhanceReferenceContext: (on: boolean) => void;
   setMessageStreamOptimization: (on: boolean) => void;
+  setSidebarTabCloseMode: (mode: SidebarTabCloseMode) => void;
 }
 
 /** Full-screen turn detail view (`#/conversations/:id/turn/:turnId?view=`). */
@@ -170,6 +183,9 @@ export const useUIStore = create<UIState>((set, get) => ({
     false,
   ),
   messageStreamOptimization: loadBool(MESSAGE_STREAM_OPTIMIZATION_KEY, true),
+  sidebarTabCloseMode: normalizeSidebarTabCloseMode(
+    uiGet<unknown>(SIDEBAR_TAB_CLOSE_MODE_KEY),
+  ),
 
   // Default "" is required: Sidebar SearchTrigger calls openSearch() with no args.
   // Without it, searchInitialQuery becomes undefined and CommandPalette crashes
@@ -242,5 +258,9 @@ export const useUIStore = create<UIState>((set, get) => ({
   setMessageStreamOptimization: (messageStreamOptimization) => {
     uiSet(MESSAGE_STREAM_OPTIMIZATION_KEY, messageStreamOptimization);
     set({ messageStreamOptimization });
+  },
+  setSidebarTabCloseMode: (sidebarTabCloseMode) => {
+    uiSet(SIDEBAR_TAB_CLOSE_MODE_KEY, sidebarTabCloseMode);
+    set({ sidebarTabCloseMode });
   },
 }));

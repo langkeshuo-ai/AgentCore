@@ -243,8 +243,9 @@ async def test_explicit_magpie_selection_is_never_overwritten(local_wiring):
     _assert_no_writes(local_wiring.writes)
 
 
-async def test_magpie_unavailable_keeps_empty_state_and_no_writes(local_wiring):
-    local_wiring.install_gateway([], status=503)
+@pytest.mark.parametrize("gateway_status", [503, 408, 429])
+async def test_magpie_unavailable_keeps_empty_state_and_no_writes(local_wiring, gateway_status):
+    local_wiring.install_gateway([], status=gateway_status)
 
     status = (await _get("/v1/users/me/magpie")).json()
     assert status["state"] == "unavailable"

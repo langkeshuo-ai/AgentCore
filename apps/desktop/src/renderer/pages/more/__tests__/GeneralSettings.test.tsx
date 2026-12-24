@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * Tests for 设置·通用 — 标题内胶囊分类、紧凑选项卡、默认权限/能力、插话、通知、开发者模式。
+ * Tests for 设置·通用 — 标题内胶囊分类、紧凑选项卡、默认权限/能力、引导发送、通知、开发者模式。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -321,12 +321,16 @@ describe("GeneralSettings · 新会话默认权限", () => {
   });
 });
 
-describe("GeneralSettings · 插话", () => {
-  it("starts on and writes the switch", async () => {
+describe("GeneralSettings · 引导发送", () => {
+  it("uses the capsule switch in the send tab and writes the store", async () => {
     await renderSettings();
-    const toggle = screen.getByRole("switch", { name: "插话" });
-    expect(toggle.getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(toggle);
+    openTab("发送");
+    expect(
+      screen
+        .getByRole("tab", { name: "引导发送" })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    fireEvent.click(screen.getByRole("tab", { name: "排队发送" }));
     expect(useUIStore.getState().interjectEnabled).toBe(false);
   });
 });
@@ -463,7 +467,8 @@ describe("GeneralSettings · 窄屏", () => {
     expect(screen.getByRole("tab", { name: "通用" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "发送" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "外观" })).toBeTruthy();
-    expect(screen.getByRole("switch", { name: "插话" })).toBeTruthy();
+    openTab("发送");
+    expect(screen.getByRole("tablist", { name: "引导发送" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "联网搜索" })).toBeNull();
     openTab("外观");
     const notice = screen.getByRole("note");

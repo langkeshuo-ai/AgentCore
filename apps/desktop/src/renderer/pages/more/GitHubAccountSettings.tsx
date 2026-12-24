@@ -7,6 +7,7 @@ import { Button, Card, ConfirmDialog, PageHeader } from "@/components/ui";
 import { Switch } from "@/components/ui/Switch";
 import {
   configureGitHubGit,
+  githubAvatarSrc,
   githubKeys,
   signOutGitHub,
   useGitHubRepositories,
@@ -60,6 +61,9 @@ export function GitHubAccountSettings() {
   const { accountQuery, waiting, signInError, startSignIn, cancelSignIn } =
     useGitHubSession(autoRefresh);
   const result = accountQuery.data;
+  const avatarSrc = result?.ok
+    ? githubAvatarSrc(result.data.avatarUrl, accountQuery.dataUpdatedAt)
+    : null;
   const repositories = useGitHubRepositories(result?.ok === true, autoRefresh);
   const count = repositories.data?.ok ? repositories.data.data.length : null;
   const [accountAction, setAccountAction] = useState<AccountAction | null>(
@@ -123,9 +127,9 @@ export function GitHubAccountSettings() {
             <>
               <Card className="flex flex-wrap items-center gap-4 p-4">
                 <span className="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted">
-                  {result.data.avatarUrl ? (
+                  {avatarSrc ? (
                     <img
-                      src={result.data.avatarUrl}
+                      src={avatarSrc}
                       alt=""
                       className="size-14 object-cover"
                     />

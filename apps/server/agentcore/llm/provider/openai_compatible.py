@@ -1369,10 +1369,14 @@ class OpenAICompatibleProvider:
             from agentcore.llm.magpie import MagpieError
 
             if status_code in (401, 403):
-                raise MagpieError("auth_required")
-            if status_code >= 500 or status_code == 429:
-                raise MagpieError("unavailable")
-            raise MagpieError("incompatible", "Magpie 拒绝了模型请求，请在 Magpie 中检查所选模型。")
+                raise MagpieError("auth_required", upstream_status=status_code)
+            if status_code in (408, 429) or status_code >= 500:
+                raise MagpieError("unavailable", upstream_status=status_code)
+            raise MagpieError(
+                "incompatible",
+                "Magpie 拒绝了模型请求，请在 Magpie 中检查所选模型。",
+                upstream_status=status_code,
+            )
         # Sidecar→cloud hop: our own error envelope is the first truth source, and
         # the status-based classification below is the fallback for answers we did
         # not phrase (gateway pages, bare 401 on the JWT). The proxy flattens every

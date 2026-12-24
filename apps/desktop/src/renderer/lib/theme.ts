@@ -25,7 +25,9 @@ export function resolveDark(theme: Theme): boolean {
  * idempotent, so the {@link useApplyTheme} effect can re-run it freely. */
 export function applyTheme(theme: Theme): void {
   if (typeof document === "undefined") return;
-  document.documentElement.classList.toggle("dark", resolveDark(theme));
+  const dark = resolveDark(theme);
+  document.documentElement.classList.toggle("dark", dark);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
   window.windowApi?.setThemeSource?.(theme);
 }
 

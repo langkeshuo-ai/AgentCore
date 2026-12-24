@@ -110,7 +110,7 @@ function verify() {
       "print('ISOLATED_RELOCATION_OK python=' + str(sys.executable))",
       "env_file.unlink()",
     ].join("\n");
-    run(python, ["-I", "-B", "-c", code, relocated], { cwd: temporary, env, timeout: 120_000 });
+    run(python, ["-I", "-B", "-c", code, relocated], { cwd: temporary, env, timeout: 600_000 });
     const rejected = spawnSync(python, ["-I", "-B", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import agentcore.config", site], { cwd: temporary, env, encoding: "utf8", windowsHide: true, timeout: 30_000 });
     assert.equal(rejected.status, 1, "Local config must refuse a missing protected env file");
     assert.match(rejected.stderr, /Local mode requires AGENTCORE_LOCAL_ENV_FILE/);

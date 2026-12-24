@@ -2815,6 +2815,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations/{conversation_id}/queued-turns/{queue_id}/steer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Steer Queued Turn
+         * @description Steer one queued line into the live turn (DSH-style queue steer).
+         *
+         *     Classic live turn → parked for the next ReAct step (``user_interjection``
+         *     received); coordination live turn → captain interjection. No live turn /
+         *     closed steer window → 409 and the item stays queued.
+         */
+        post: operations["steer_queued_turn_v1_conversations__conversation_id__queued_turns__queue_id__steer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/conversations/{conversation_id}/queued-turns/{queue_id}/to-captain": {
         parameters: {
             query?: never;
@@ -3218,6 +3242,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations/{conversation_id}/turn-archives": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Turn Archives */
+        get: operations["list_turn_archives_v1_conversations__conversation_id__turn_archives_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{conversation_id}/turn-archives/{archive_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Turn Archive */
+        get: operations["get_turn_archive_v1_conversations__conversation_id__turn_archives__archive_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{conversation_id}/turn-archives/{archive_id}/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Copy Turn Archive */
+        post: operations["copy_turn_archive_v1_conversations__conversation_id__turn_archives__archive_id__copy_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/conversations/{conversation_id}/workspace/archive/{path}": {
         parameters: {
             query?: never;
@@ -3577,6 +3652,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations/{source_id}/automatic-delivery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Automatic Delivery State */
+        get: operations["automatic_delivery_state_v1_conversations__source_id__automatic_delivery_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{source_id}/automatic-material-revision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Automatic Material Revision
+         * @description A bounded visible-pane refresh hint, never conversation content/history.
+         */
+        get: operations["automatic_material_revision_v1_conversations__source_id__automatic_material_revision_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/conversations/{source_id}/deliveries": {
         parameters: {
             query?: never;
@@ -3611,6 +3723,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations/{source_id}/deliveries/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send
+         * @description One-call send to another main conversation in the same workspace.
+         */
+        post: operations["send_v1_conversations__source_id__deliveries_send_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/conversations/{source_id}/deliveries/{request_id}": {
         parameters: {
             query?: never;
@@ -3639,6 +3771,26 @@ export interface paths {
         put?: never;
         /** Claim */
         post: operations["claim_v1_conversations__source_id__deliveries__request_id__claim_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{source_id}/delivery-targets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Targets
+         * @description Main conversations in the source's workspace; cross-workspace stays manual copy.
+         */
+        get: operations["targets_v1_conversations__source_id__delivery_targets_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8529,6 +8681,7 @@ export interface components {
              * @default false
              */
             pinned: boolean;
+            side_chat_auto_delivery?: components["schemas"]["SideChatAutoDeliveryPolicy"] | null;
             /** Side Chat Owner Id */
             side_chat_owner_id?: string | null;
             /**
@@ -8614,6 +8767,11 @@ export interface components {
             suggested_filename: string;
             /** Warnings */
             warnings?: string[];
+        };
+        /** CopyTurnArchiveRequest */
+        CopyTurnArchiveRequest: {
+            /** Title */
+            title?: string | null;
         };
         /**
          * CostBreakdown
@@ -9101,6 +9259,18 @@ export interface components {
              * Format: uuid
              */
             target_conversation_id: string;
+        };
+        /** DeliveryTarget */
+        DeliveryTarget: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /**
          * DemoTapeCatalogResponse
@@ -12202,6 +12372,21 @@ export interface components {
             selected?: string[];
         };
         /**
+         * RewriteModelRef
+         * @description 提示词增强/改写跟随当前在用的模型（输入框模型选择器的那一档）。
+         */
+        RewriteModelRef: {
+            /** Model */
+            model: string;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "byok" | "platform" | "magpie";
+            /** Provider Id */
+            provider_id?: string | null;
+        };
+        /**
          * RewriteRequest
          * @description 选区改写入参（无状态、无路径）：把选中文本按指令改写，前后文仅作语境只读。
          */
@@ -12216,8 +12401,11 @@ export interface components {
              * @default
              */
             context_before: string;
+            /** Conversation Id */
+            conversation_id?: string | null;
             /** Instruction */
             instruction: string;
+            model?: components["schemas"]["RewriteModelRef"] | null;
             /** Selection */
             selection: string;
         };
@@ -12518,6 +12706,24 @@ export interface components {
             reply_to_message_id?: string | null;
         };
         /**
+         * SendDeliveryRequest
+         * @description One-call send: the client picks the target conversation and the message.
+         */
+        SendDeliveryRequest: {
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /** Source Message Ids */
+            source_message_ids: string[];
+            /**
+             * Target Conversation Id
+             * Format: uuid
+             */
+            target_conversation_id: string;
+        };
+        /**
          * SendMessageRequest
          * @description POST a user turn: text, attachments, or both.
          *
@@ -12615,6 +12821,23 @@ export interface components {
             title: string;
             /** Url */
             url: string;
+        };
+        /**
+         * SideChatAutoDeliveryPolicy
+         * @description One direct peer, forward-only material sharing; never a model trigger.
+         */
+        SideChatAutoDeliveryPolicy: {
+            /**
+             * Direction
+             * @default both
+             * @enum {string}
+             */
+            direction: "both" | "main-to-side" | "side-to-main";
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
         };
         /** SkillCatalogView */
         SkillCatalogView: {
@@ -13224,6 +13447,60 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** TurnArchiveDetail */
+        TurnArchiveDetail: {
+            /** Conversation Id */
+            conversation_id: string;
+            /** Created At */
+            created_at: string;
+            /** Cutoff At */
+            cutoff_at: string;
+            /** Id */
+            id: string;
+            /** Journal */
+            journal?: {
+                [key: string]: unknown;
+            }[];
+            /** Leases */
+            leases?: {
+                [key: string]: unknown;
+            }[];
+            /** Message Count */
+            message_count: number;
+            /** Messages */
+            messages: {
+                [key: string]: unknown;
+            }[];
+            /** Metrics */
+            metrics?: {
+                [key: string]: unknown;
+            }[];
+            /** Paused */
+            paused?: {
+                [key: string]: unknown;
+            }[];
+            /** Paused Outcomes */
+            paused_outcomes?: {
+                [key: string]: unknown;
+            }[];
+            /** Stream State */
+            stream_state?: {
+                [key: string]: unknown;
+            }[];
+        };
+        /** TurnArchiveSummary */
+        TurnArchiveSummary: {
+            /** Conversation Id */
+            conversation_id: string;
+            /** Created At */
+            created_at: string;
+            /** Cutoff At */
+            cutoff_at: string;
+            /** Id */
+            id: string;
+            /** Message Count */
+            message_count: number;
+        };
         /**
          * TurnCollabMetrics
          * @description Per-turn orchestration signals (学·度量 §2.5) — the user-facing slice of turn_metrics.
@@ -13494,11 +13771,14 @@ export interface components {
             deep_research_auto?: boolean | null;
             /** Delegate Mode */
             delegate_mode?: boolean | null;
+            /** Folder Id */
+            folder_id?: string | null;
             model_override?: components["schemas"]["ConversationModelOverride"] | null;
             /** Parent Conversation Id */
             parent_conversation_id?: string | null;
             /** Pinned */
             pinned?: boolean | null;
+            side_chat_auto_delivery?: components["schemas"]["SideChatAutoDeliveryPolicy"] | null;
             /** Title */
             title?: string | null;
         };
@@ -19076,6 +19356,42 @@ export interface operations {
             };
         };
     };
+    steer_queued_turn_v1_conversations__conversation_id__queued_turns__queue_id__steer_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                conversation_id: string;
+                queue_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     deliver_queued_turn_to_captain_v1_conversations__conversation_id__queued_turns__queue_id__to_captain_post: {
         parameters: {
             query?: never;
@@ -19722,6 +20038,117 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StatusResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_turn_archives_v1_conversations__conversation_id__turn_archives_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                conversation_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TurnArchiveSummary"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_turn_archive_v1_conversations__conversation_id__turn_archives__archive_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                conversation_id: string;
+                archive_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TurnArchiveDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    copy_turn_archive_v1_conversations__conversation_id__turn_archives__archive_id__copy_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                conversation_id: string;
+                archive_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CopyTurnArchiveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationSummary"];
                 };
             };
             /** @description Validation Error */
@@ -20523,6 +20950,76 @@ export interface operations {
             };
         };
     };
+    automatic_delivery_state_v1_conversations__source_id__automatic_delivery_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    automatic_material_revision_v1_conversations__source_id__automatic_material_revision_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     accept_v1_conversations__source_id__deliveries_post: {
         parameters: {
             query?: never;
@@ -20602,6 +21099,46 @@ export interface operations {
             };
         };
     };
+    send_v1_conversations__source_id__deliveries_send_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-client-device"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendDeliveryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryReceipt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     receipt_v1_conversations__source_id__deliveries__request_id__get: {
         parameters: {
             query?: never;
@@ -20666,6 +21203,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeliveryReceipt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    targets_v1_conversations__source_id__delivery_targets_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryTarget"][];
                 };
             };
             /** @description Validation Error */

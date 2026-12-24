@@ -1,4 +1,3 @@
-import { ActivityEnvironment } from "@/components/activity/ActivityEnvironment";
 import { ActivityNavigation } from "@/components/activity/ActivityNavigation";
 import { TurnTracePanel } from "@/components/chat/detail/TurnTracePanel";
 import { FileTypeIcon } from "@/components/files/FileTypeIcon";
@@ -28,14 +27,12 @@ import {
 import { SimpleTooltip } from "@/components/ui/tooltip";
 import { useBrowserRegion } from "@/components/workspace/BrowserLivePanel";
 import { BrowserPanel } from "@/components/workspace/BrowserPanel";
-import { ChatPaneProvider } from "@/lib/chatPaneContext";
 import {
   shouldBounceChangesTabToWorkspace,
   shouldPinChangesTab,
 } from "@/lib/conversationFileChanges";
 import { useNarrowLayoutState } from "@/lib/narrowLayout";
 import { notifyError } from "@/lib/toast";
-import { resolveConversationLocalTarget } from "@/services/sidecarRouting";
 import { useAuthStore } from "@/stores/auth";
 import { useConversationStore } from "@/stores/conversation";
 import {
@@ -64,7 +61,6 @@ import {
   useUserTerminalStore,
 } from "@/stores/userTerminals";
 import {
-  FileText,
   FolderOpen,
   ListTree,
   MessageSquare,
@@ -121,6 +117,7 @@ export function SidePanel() {
   // 窄屏 / Capacitor 不上弹出（与 AppShell 浮窗宿主同一判断，勿引 isNativeRuntime）。
   const floatsDisabled = isNarrow || window.__NATIVE__ === true;
   const sidebarFloatEnabled = useUIStore((s) => s.sidebarFloatEnabled);
+  const sidebarTabCloseMode = useUIStore((s) => s.sidebarTabCloseMode);
   const open = useSidePanelStore((s) => s.open);
   const width = useSidePanelStore((s) => s.width);
   const setWidth = useSidePanelStore((s) => s.setWidth);
@@ -140,8 +137,6 @@ export function SidePanel() {
     (s) => s.closeConversationScopedTabs,
   );
   const openTerminalTab = useSidePanelStore((s) => s.openTerminalTab);
-  const bindTerminalSession = useSidePanelStore((s) => s.bindTerminalSession);
-  const openFileTab = useSidePanelStore((s) => s.openFileTab);
   const showBrowser = useSidePanelStore((s) => s.showBrowser);
   const closeChanges = useSidePanelStore((s) => s.closeChanges);
   const changesOpen = useSidePanelStore((s) => s.changesOpen);
@@ -153,6 +148,7 @@ export function SidePanel() {
       state.activeTabId,
       currentConversationId,
     );
+    // 旧「文件」导航已从活动导航移除；遗留调用统一定位当前工作区，不再开第二套浏览面。
     if (section === "files") state.showWorkspace(owner);
     else if (section === "changes") state.showChanges(null, owner);
     else state.showActivity(section, owner);
@@ -173,14 +169,10 @@ export function SidePanel() {
   const currentConversationId = useConversationStore(
     (s) => s.currentConversationId,
   );
-  const environmentConversationId = useSidePanelStore((state) =>
-    sidePanelConversationId(state, state.activeTabId, currentConversationId),
-  );
   const sideChatAccountId = useAuthStore((state) =>
     state.status === "authenticated" ? (state.user?.id ?? null) : null,
   );
   const prevConversationIdRef = useRef<string | null | undefined>(undefined);
-  const spawnSession = useUserTerminalStore((s) => s.spawnSession);
 
   // 流式性能 (白屏卡死修复·Stage 3 收窄订阅): gate this dock on the SET of live tabs, not on
   // the whole `byId`. Subscribing to `byId` re-ran the panel (tab strip + RunDetailBody) on
@@ -388,26 +380,6 @@ export function SidePanel() {
     window.addEventListener("pointerup", onUp);
   };
 
-  const onNewTerminal = useCallback(async () => {
-    const tabId = openTerminalTab();
-    if (!currentConversationId) return;
-    const target = await resolveConversationLocalTarget(currentConversationId);
-    if (!target) return;
-    const result = await spawnSession({
-      conversationId: currentConversationId,
-      rootId: target.rootId,
-      subpath: target.subpath,
-    });
-    if (result.ok) {
-      bindTerminalSession(tabId, result.session_id);
-    }
-  }, [
-    openTerminalTab,
-    currentConversationId,
-    spawnSession,
-    bindTerminalSession,
-  ]);
-
   const [terminalCloseBusyCount, setTerminalCloseBusyCount] = useState<
     number | null
   >(null);
@@ -503,6 +475,7 @@ export function SidePanel() {
                 dirty={Boolean(fileTabChrome[tab.id]?.dirty)}
                 onSelect={() => setActiveTab(tab.id)}
                 onClose={() => onCloseContentTab(tab.id)}
+                closeOnDoubleClick={sidebarTabCloseMode === "double-click"}
                 onPopOut={
                   !floatsDisabled &&
                   sidebarFloatEnabled &&
@@ -536,19 +509,8 @@ export function SidePanel() {
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             {sideChatAccountId && currentConversationId && (
-              <SideChatMenuItems
-                accountId={sideChatAccountId}
-                ownerId={currentConversationId}
-              />
+              <SideChatMenuItems ownerId={currentConversationId} />
             )}
-            <DropdownMenuItem onSelect={() => openFileTab()}>
-              <FileText size={14} />
-              文件
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => void onNewTerminal()}>
-              <Terminal size={14} />
-              终端
-            </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => showBrowser()}>
               <Radio size={14} />
               浏览器
@@ -563,25 +525,18 @@ export function SidePanel() {
       </div>
 
       {showWorkspacePanelChrome && (
-        <>
-          {activeTabId !== ACTIVITY_TAB_ID && (
-            <ChatPaneProvider id={environmentConversationId}>
-              <ActivityEnvironment key={environmentConversationId ?? "empty"} />
-            </ChatPaneProvider>
-          )}
-          <ActivityNavigation
-            selected={
-              activeTabId === ACTIVITY_TAB_ID
-                ? activitySection
-                : workspaceActive
-                  ? "files"
-                  : changesActive
-                    ? "changes"
-                    : null
-            }
-            onSelect={selectActivitySection}
-          />
-        </>
+        <ActivityNavigation
+          selected={
+            activeTabId === ACTIVITY_TAB_ID
+              ? activitySection
+              : workspaceActive
+                ? "files"
+                : changesActive
+                  ? "changes"
+                  : null
+          }
+          onSelect={selectActivitySection}
+        />
       )}
       <div className="relative min-h-0 flex-1">
         {activeTabId === ACTIVITY_TAB_ID && (

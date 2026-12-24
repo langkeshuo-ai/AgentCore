@@ -20,6 +20,8 @@ type BackendConversation = Schemas["ConversationSummary"] & {
   model_override?: Conversation["modelOverride"];
   /** Present once OpenAPI includes the field; older generated types omit it. */
   delegate_mode?: boolean;
+  /** Present once OpenAPI includes the field; older generated types omit it. */
+  side_chat_auto_delivery?: Conversation["sideChatAutoDelivery"];
 };
 /** Paginated conversation list (`GET /v1/conversations`). */
 type ConversationListResponse = Schemas["ConversationListResponse"];
@@ -53,6 +55,7 @@ function toConversation(c: BackendConversation): Conversation {
     parentConversationId: c.parent_conversation_id ?? null,
     sideChatOwnerId: c.side_chat_owner_id ?? null,
     sideChatSaved: c.side_chat_saved ?? false,
+    sideChatAutoDelivery: c.side_chat_auto_delivery ?? null,
     localContainerRootId: c.local_container_root_id ?? null,
     pinned: c.pinned ?? false,
     archived: c.archived ?? false,
@@ -304,6 +307,36 @@ export async function duplicateConversation(
   const res = await api.post<BackendConversation>(
     `/v1/conversations/${id}/duplicate`,
     { until_message_id: untilMessageId },
+  );
+  return toConversation(res);
+}
+
+export interface TurnArchiveSummary {
+  id: string;
+  conversation_id: string;
+  cutoff_at: string;
+  created_at: string;
+  message_count: number;
+}
+
+/** Read immutable tails saved before regenerate. */
+export async function listTurnArchives(
+  conversationId: string,
+): Promise<TurnArchiveSummary[]> {
+  return api.get<TurnArchiveSummary[]>(
+    `/v1/conversations/${conversationId}/turn-archives`,
+  );
+}
+
+/** Copy one saved tail into an independent conversation. */
+export async function copyTurnArchive(
+  conversationId: string,
+  archiveId: string,
+  title?: string,
+): Promise<Conversation> {
+  const res = await api.post<BackendConversation>(
+    `/v1/conversations/${conversationId}/turn-archives/${archiveId}/copy`,
+    title ? { title } : {},
   );
   return toConversation(res);
 }
