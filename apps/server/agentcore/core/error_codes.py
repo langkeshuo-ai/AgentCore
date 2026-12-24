@@ -57,6 +57,11 @@ class ErrorCode(StrEnum):
     QUOTA_EXCEEDED = "QUOTA_EXCEEDED"
 
     # ── LLM provider (DeepSeek / BYOK) ───────────────────────────────────
+    MAGPIE_UNAVAILABLE = "MAGPIE_UNAVAILABLE"
+    MAGPIE_INCOMPATIBLE = "MAGPIE_INCOMPATIBLE"
+    MAGPIE_AUTH_REQUIRED = "MAGPIE_AUTH_REQUIRED"
+    MAGPIE_EMPTY_CATALOG = "MAGPIE_EMPTY_CATALOG"
+    MAGPIE_POLICY_BLOCKED = "MAGPIE_POLICY_BLOCKED"
     LLM_ERROR = "LLM_ERROR"
     # Empty-response ladder → finish_reason=degraded; dedicated code so clients
     # do not treat it as transport failure (Base URL / API Key escalation).

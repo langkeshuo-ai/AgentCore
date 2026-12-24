@@ -20,6 +20,7 @@ from .agent_audit import AgentAuditEvent
 from .auth import Credentials, RefreshToken, UserGitCredential, UserLlmProvider
 from .billing import CostCall, CostEvent, CostLedgerOutbox
 from .chat import Chat, ChatMember, ChatMessage
+from .conversation_deliveries import ConversationDelivery
 from .conversations import (
     Conversation,
     ConversationExternalGrant,
@@ -30,7 +31,7 @@ from .conversations import (
     MemoryUpdateRow,
     Message,
 )
-from .devices import PushDeviceRow
+from .devices import PushDeviceRow, WorkspaceRootDevice
 from .documents import DisputedLine, Document
 from .email_auth import EmailChallenge, PendingRegistration
 from .llm_profiles import AssemblySkill, LlmModelProfile
@@ -46,6 +47,7 @@ from .runs import (
     PausedTurnOutcomeRow,
     PausedTurnRow,
     RunSessionRow,
+    TurnArchiveRow,
     TurnJournalRow,
     TurnLeaseRow,
     TurnMetricsRow,
@@ -76,6 +78,7 @@ __all__ = [
     "ChatMember",
     "ChatMessage",
     "Conversation",
+    "ConversationDelivery",
     "ConversationExternalGrant",
     "ConversationPreference",
     "ConversationShare",
@@ -105,9 +108,11 @@ __all__ = [
     "ProductNoticeDismissalRow",
     "ProductNoticeRow",
     "PushDeviceRow",
+    "WorkspaceRootDevice",
     "RedemptionCode",
     "RefreshToken",
     "RunSessionRow",
+    "TurnArchiveRow",
     "SkillStoreInstall",
     "SkillStoreListing",
     "SkillStoreReport",

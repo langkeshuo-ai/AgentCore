@@ -395,6 +395,28 @@ async def test_register_overlap_warning_is_the_old_grey_zone_behaviour():
                 t.cancel()
 
 
+async def test_cloud_queue_dispatch_preserves_the_accepted_identity_triple(monkeypatch):
+    from agentcore.runtime.turn.queue import _start_queued_turn
+
+    called = asyncio.get_running_loop().create_future()
+
+    class Driver:
+        async def start_turn(self, **kwargs):
+            called.set_result(kwargs)
+
+    monkeypatch.setattr("agentcore.runtime.turn.driver.get_turn_driver", lambda: Driver())
+    item = new_queued_turn(
+        content="selected source text", user_id="delivery-user", user_message_id="accepted-user",
+        message_id="accepted-assistant", trace_id="a" * 32,
+    )
+    await _start_queued_turn("delivery-target", item)
+    actual = await called
+    assert actual["conversation_id"] == "delivery-target"
+    assert actual["existing_user_message_id"] == "accepted-user"
+    assert actual.get("message_id") == "accepted-assistant"
+    assert actual.get("trace_id") == "a" * 32
+
+
 def test_module_singleton_clear():
     turn_queue.clear("t-clear")
     turn_queue.enqueue("t-clear", new_queued_turn(content="x", user_id="u"))

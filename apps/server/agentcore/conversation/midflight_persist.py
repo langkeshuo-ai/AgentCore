@@ -48,9 +48,11 @@ async def persist_midflight_user_message(
             existing = await MessageRepository(session).get_by_id(
                 pinned, conversation_id=conversation_id
             )
-        if existing is not None and getattr(existing, "role", None) == "user":
-            return pinned
-        raise
+        if existing is None or getattr(existing, "role", None) != "user":
+            raise
+    from agentcore.conversation.auto_delivery import relay_safely
+
+    await relay_safely(conversation_id, pinned, "task", session_factory=async_session_factory)
     return pinned
 
 
@@ -132,4 +134,9 @@ async def load_or_create_turn_user_message(
             attachments=stored_atts,
             agent_mentions=stored_mentions or None,
         )
+    from agentcore.conversation.auto_delivery import relay_safely
+
+    await relay_safely(
+        conversation_id, user_msg.id, "task", session_factory=async_session_factory
+    )
     return user_msg

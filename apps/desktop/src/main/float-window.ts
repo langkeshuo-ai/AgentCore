@@ -60,6 +60,7 @@ const pendingReasons = new Map<string, FloatWindowCloseReason>();
 
 let deps: FloatWindowDeps | null = null;
 let ipcRegistered = false;
+let floatsEnabled = true;
 /** 应用退出中：关窗不向主窗发 closed（主窗可能已毁）。 */
 let silencingClosed = false;
 
@@ -208,7 +209,7 @@ function closeByTabId(
  * 打开或聚焦同 tabId 真窗。满 {@link FLOAT_WINDOW_MAX} 且非复用 → false。
  */
 export function openFloatWindow(input: FloatWindowOpenInput): boolean {
-  if (!deps) return false;
+  if (!deps || !floatsEnabled) return false;
   const tabId = input.tabId.trim();
   const conversationId = input.conversationId.trim();
   const title = input.title.trim();
@@ -216,6 +217,10 @@ export function openFloatWindow(input: FloatWindowOpenInput): boolean {
 
   const existing = floats.get(tabId);
   if (existing && !existing.win.isDestroyed()) {
+    if (existing.conversationId !== conversationId) {
+      existing.conversationId = conversationId;
+      void existing.win.loadURL(deps.buildFloatUrl(conversationId, tabId));
+    }
     if (existing.win.isMinimized()) existing.win.restore();
     if (!existing.win.isVisible()) existing.win.show();
     existing.win.setTitle(title);
@@ -357,9 +362,14 @@ export function resetFloatWindowsForTests(): void {
     floats.clear();
     pendingReasons.clear();
     silencingClosed = false;
+    floatsEnabled = true;
     deps = null;
     ipcRegistered = false;
   }
+}
+
+export function setFloatWindowsEnabled(enabled: boolean): void {
+  floatsEnabled = enabled;
 }
 
 export function configureFloatWindows(next: FloatWindowDeps): void {
@@ -373,8 +383,12 @@ export function registerFloatWindowIpc(next: FloatWindowDeps): void {
 
   ipcMain.handle(FLOAT_WINDOW_CHANNELS.open, (_e, raw: unknown): boolean => {
     const input = parseOpenInput(raw);
-    if (!input) return false;
+    if (!input || !floatsEnabled) return false;
     return openFloatWindow(input);
+  });
+
+  ipcMain.handle(FLOAT_WINDOW_CHANNELS.setEnabled, (_e, raw: unknown): void => {
+    if (typeof raw === "boolean") floatsEnabled = raw;
   });
 
   ipcMain.handle(FLOAT_WINDOW_CHANNELS.dock, (_e, raw: unknown): void => {

@@ -54,6 +54,11 @@ describe("shouldRunGlobalShortcut", () => {
     expect(shouldRunGlobalShortcut("zoom-reset", input)).toBe(true);
   });
 
+  it("allows the new-side-chat chord even in an editable", () => {
+    const input = document.createElement("input");
+    expect(shouldRunGlobalShortcut("new-side-chat", input)).toBe(true);
+  });
+
   it("blocks navigation / sidebar chords while editing", () => {
     const input = document.createElement("input");
     expect(shouldRunGlobalShortcut("new-conversation", input)).toBe(false);
@@ -105,5 +110,13 @@ describe("shortcutChords", () => {
     const chords = shortcutChords(rail);
     expect(chords).toHaveLength(1);
     expect(chords[0]).toMatch(/1 … .*9/);
+  });
+
+  it("shows Shift for the new-side-chat chord", () => {
+    const side = GLOBAL_SHORTCUTS.find((s) => s.id === "new-side-chat");
+    expect(side).toBeDefined();
+    if (!side) return;
+    expect(side.shift).toBe(true);
+    expect(shortcutChords(side)[0]).toMatch(/Ctrl\+Shift\+S|⇧.*S/);
   });
 });

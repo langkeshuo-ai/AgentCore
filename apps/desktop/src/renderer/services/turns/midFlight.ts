@@ -100,11 +100,13 @@ async function deliverViaSidecar(
   delivery: MessageDelivery,
   agentMentions: OutgoingAgentMention[] | undefined,
   reuseUserMessageId?: string,
+  reuseMessageId?: string,
+  reuseTraceId?: string,
 ): Promise<MidFlightSendResult> {
   try {
     const userMessageId = reuseUserMessageId?.trim() || crypto.randomUUID();
-    const messageId = crypto.randomUUID();
-    const traceId = crypto.randomUUID().replace(/-/g, "");
+    const messageId = reuseMessageId ?? crypto.randomUUID();
+    const traceId = reuseTraceId ?? crypto.randomUUID().replace(/-/g, "");
     const ack = await window.sidecarApi.deliverMessage({
       rootId: target.rootId,
       subpath: target.subpath,
@@ -189,6 +191,8 @@ export async function sendMidFlightMessage(
     sidecarTarget?: SidecarTarget;
     /** 已入场的乐观用户泡 id，ack 绑同一条，不双泡。 */
     userMessageId?: string;
+    messageId?: string;
+    traceId?: string;
   },
 ): Promise<MidFlightSendResult> {
   const sidecarTarget =
@@ -202,6 +206,8 @@ export async function sendMidFlightMessage(
       delivery,
       agentMentions,
       opts?.userMessageId,
+      opts?.messageId,
+      opts?.traceId,
     );
   }
 

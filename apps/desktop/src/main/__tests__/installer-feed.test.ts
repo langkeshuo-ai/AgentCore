@@ -124,4 +124,15 @@ describe("installer-feed", () => {
       filename: "AgentCore-1.2.3-beta.1-mac-arm64.dmg",
     });
   });
+
+  it("rejects unsafe feed versions before building filenames or URLs", () => {
+    expect(installerFilename("../evil", "win32")).toBeNull();
+    expect(installerFilename("1.2.3/../../evil", "win32")).toBeNull();
+    expect(installerFilename("1.2.3\\evil", "darwin")).toBeNull();
+    expect(resolveInstallerArtifact("../../evil", "win32", null)).toBeNull();
+    expect(
+      resolveInstallerArtifact("1.2.3/../../evil", "darwin", null),
+    ).toBeNull();
+    expect(resolveInstallerArtifact("1.2.3", "win32", null)).not.toBeNull();
+  });
 });

@@ -8,6 +8,7 @@ import {
   withFloatFocused,
 } from "./helpers";
 import {
+  ACTIVITY_TAB_ID,
   CHANGES_TAB_ID,
   type DetailTab,
   type FileTabChrome,
@@ -233,6 +234,7 @@ export function createTabsActions(
         const floats = s.floats.filter((f) => !droppedIds.has(f.tabId));
         const activeStillThere =
           s.activeTabId === WORKSPACE_TAB_ID ||
+          s.activeTabId === ACTIVITY_TAB_ID ||
           s.activeTabId === CHANGES_TAB_ID ||
           tabs.some((t) => t.id === s.activeTabId);
         const activeTabId = activeStillThere

@@ -147,6 +147,7 @@ async def test_resolve_assist_credentials_platform_fills_key(monkeypatch):
         session=object(),  # unused by fakes
         user=_User(),  # type: ignore[arg-type]
         cost_repo=object(),  # type: ignore[arg-type]
+        data=RewriteInput(selection="原文", instruction="改"),
     )
     assert creds is platform_creds
 
@@ -177,7 +178,44 @@ async def test_resolve_assist_credentials_platform_missing_key_raises(monkeypatc
             session=object(),  # type: ignore[arg-type]
             user=_User(),  # type: ignore[arg-type]
             cost_repo=object(),  # type: ignore[arg-type]
+            data=RewriteInput(selection="原文", instruction="改"),
         )
+
+
+async def test_resolve_assist_credentials_byok_forwards_selected_model(monkeypatch):
+    """Local BYOK preflight requires the selected model, not just its provider."""
+    from agentcore.llm.resolve import ModelSelection
+
+    async def _fake_selection(session, user_id):
+        return ModelSelection(
+            model="local-byok-model", origin="byok", provider_id="provider-1"
+        )
+
+    sentinel = object()
+    seen = {}
+
+    async def _fake_preflight(**kwargs):
+        seen.update(kwargs)
+        return sentinel
+
+    monkeypatch.setattr(
+        "agentcore.llm.resolve.resolve_account_default_model", _fake_selection
+    )
+    monkeypatch.setattr(rewrite_mod, "preflight_llm_credentials", _fake_preflight)
+
+    class _User:
+        user_id = "u-byok"
+
+    creds = await rewrite_mod._resolve_assist_credentials(
+        session=object(),  # unused by fakes
+        user=_User(),  # type: ignore[arg-type]
+        cost_repo=object(),  # type: ignore[arg-type]
+        data=RewriteInput(selection="原文", instruction="改"),
+    )
+    assert creds is sentinel
+    assert seen["model_origin"] == "byok"
+    assert seen["provider_id"] == "provider-1"
+    assert seen["model"] == "local-byok-model"
 
 
 # --- log context (per-call quota gate reads user_id off contextvars) ---

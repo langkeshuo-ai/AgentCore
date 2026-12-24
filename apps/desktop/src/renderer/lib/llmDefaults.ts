@@ -27,7 +27,7 @@ export type DefaultModelOption = {
   model: string;
   /** 品牌显示名。查不到目录时回落裸 id。接入行可被账号改名。 */
   label: string;
-  origin?: "platform" | "byok";
+  origin?: ModelCatalogItem["origin"];
   /** curated SKU 徽章（如「免费额度」）。平台 origin 不另标「平台」。 */
   badge?: string | null;
   vendor?: string | null;
@@ -73,6 +73,8 @@ const SEP = "::";
  * Select-value / optgroup id for platform-catalog pointers (not a real provider UUID).
  */
 export const PLATFORM_POINTER_ID = "__platform__";
+/** UI group only; never serialized as a backend provider_id. */
+export const MAGPIE_POINTER_ID = "__magpie__";
 /** Settings-page section title for catalog `origin=platform` rows. */
 export const PLATFORM_GROUP_LABEL = "平台";
 /** Leftover chip/row mark; new catalog rows no longer stamp this. */
@@ -88,15 +90,17 @@ export function originBadge(
 
 const PLATFORM_REF_PREFIX = "@platform/";
 const BYOK_REF_PREFIX = "@byok/";
+const MAGPIE_REF_PREFIX = "@magpie/";
 
 /** Encode a catalog identity (`@platform/{id}` / `@byok/{provider_id}/{id}`). */
 export function formatModelRef(
-  origin: "platform" | "byok",
+  origin: ModelCatalogItem["origin"],
   model: string,
   providerId?: string | null,
 ): string {
   const mid = model.trim();
   if (!mid) return "";
+  if (origin === "magpie") return `${MAGPIE_REF_PREFIX}${mid}`;
   if (origin === "platform" || !providerId) {
     return `${PLATFORM_REF_PREFIX}${mid}`;
   }
@@ -109,16 +113,27 @@ export function encodePointer(
   model?: string,
 ): string {
   if (typeof providerIdOrSlot === "string") {
+    if (providerIdOrSlot === MAGPIE_POINTER_ID) {
+      return formatModelRef("magpie", model ?? "");
+    }
     if (isPlatformGroupId(providerIdOrSlot) || !providerIdOrSlot) {
       return formatModelRef("platform", model ?? "");
     }
     return formatModelRef("byok", model ?? "", providerIdOrSlot);
   }
   const p = providerIdOrSlot;
+  if (p.origin === "magpie") return formatModelRef("magpie", p.model);
   if (p.origin === "platform" || !p.provider_id) {
     return formatModelRef("platform", p.model);
   }
   return formatModelRef("byok", p.model, p.provider_id);
+}
+
+export function slotGroupId(slot: ModelProfileSlot): string {
+  if (slot.origin === "magpie") return MAGPIE_POINTER_ID;
+  if (slot.origin === "platform" || !slot.provider_id)
+    return PLATFORM_POINTER_ID;
+  return slot.provider_id;
 }
 
 /** The `<select>` value for a slot (empty string = 未设置 / 跟随). */
@@ -134,6 +149,10 @@ export function decodePointer(value: string): ModelProfileSlot | null {
   const text = value.trim();
   if (!text) return null;
   const lower = text.toLowerCase();
+  if (lower.startsWith(MAGPIE_REF_PREFIX)) {
+    const model = text.slice(MAGPIE_REF_PREFIX.length).trim();
+    return model ? { origin: "magpie", provider_id: null, model } : null;
+  }
   if (lower.startsWith(PLATFORM_REF_PREFIX)) {
     const model = text.slice(PLATFORM_REF_PREFIX.length).trim();
     if (!model) return null;
@@ -160,6 +179,15 @@ export function decodePointer(value: string): ModelProfileSlot | null {
   return { origin: "byok", provider_id, model };
 }
 
+/** Only real BYOK channels accept unknown/manual model IDs. */
+export function isByokGroupId(providerId: string): boolean {
+  return (
+    Boolean(providerId) &&
+    providerId !== MAGPIE_POINTER_ID &&
+    !isPlatformGroupId(providerId)
+  );
+}
+
 export function isPlatformGroupId(providerId: string): boolean {
   return providerId === PLATFORM_POINTER_ID;
 }
@@ -180,7 +208,7 @@ export function catalogItemHandFilled(
 }
 
 function optionFromCatalogItem(item: ModelCatalogItem): DefaultModelOption {
-  const origin = item.origin === "platform" ? "platform" : "byok";
+  const origin = item.origin;
   return {
     model: item.id.trim(),
     origin,
@@ -209,13 +237,14 @@ function resolveSlotOption(
   if (item) {
     return optionFromCatalogItem(item);
   }
-  const origin = slot.origin === "platform" ? "platform" : "byok";
+  const origin = slot.origin;
   return {
     model: slot.model,
     origin,
     label: slot.model,
     badge: originBadge(origin),
     custom: true,
+    available: origin === "magpie" ? false : undefined,
   };
 }
 
@@ -270,10 +299,37 @@ export function buildDefaultProviderGroups(
     });
   }
 
+  const magpieModels = (catalog?.models ?? [])
+    .filter((item) => item.origin === "magpie")
+    .map(optionFromCatalogItem);
+  if (magpieModels.length > 0) {
+    groups.unshift({
+      providerId: MAGPIE_POINTER_ID,
+      providerLabel: "Magpie",
+      models: magpieModels,
+    });
+  }
+
   const knownProviderIds = new Set(providers.map((p) => p.id));
 
   for (const slot of slots) {
     if (!slot?.model) continue;
+    if (slot.origin === "magpie") {
+      let group = groups.find((g) => g.providerId === MAGPIE_POINTER_ID);
+      if (!group) {
+        group = {
+          providerId: MAGPIE_POINTER_ID,
+          providerLabel: "Magpie",
+          models: [],
+          orphan: true,
+        };
+        groups.unshift(group);
+      }
+      if (!group.models.some((m) => m.model === slot.model)) {
+        group.models.unshift(resolveSlotOption(slot, catalog));
+      }
+      continue;
+    }
     if (slot.origin === "platform" || !slot.provider_id) {
       let leftover = groups.find((g) => g.providerId === PLATFORM_POINTER_ID);
       if (!leftover) {

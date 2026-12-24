@@ -60,7 +60,7 @@ async def enforce_call_quota(
     """
     if scenario == PROXY_LLM_SCENARIO:
         return
-    if resolve_credential_source(provider_name=provider_name, model=model) == "user":
+    if resolve_credential_source(provider_name=provider_name, model=model) in ("user", "magpie"):
         return
     user_id = get_log_value("user_id")
     if not user_id:

@@ -370,10 +370,10 @@ class FulfillerHub:
             if live is not None and live.can_fulfil:
                 return True
             seen = self._last_seen.get((user_id, device_id))
-            return seen is not None and (now - seen) <= limit
+            return seen is not None and 0 < limit and (now - seen) <= limit
         if any(s.can_fulfil for s in self._by_user.get(user_id, ())):
             return True
-        return any(
+        return limit > 0 and any(
             (now - seen) <= limit
             for (uid, _device), seen in self._last_seen.items()
             if uid == user_id

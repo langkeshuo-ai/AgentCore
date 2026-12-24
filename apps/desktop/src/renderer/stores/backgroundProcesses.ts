@@ -50,6 +50,13 @@ interface BackgroundProcessState {
 /** 缺席会话的稳定空列表——Zustand getSnapshot 不可每次 `[]` 新引用。 */
 const EMPTY_PROCESSES: BackgroundProcessView[] = [];
 
+/**
+ * 同会话并发 hydrate 的 in-flight 表：复用同一 Promise，避免
+ * useTerminalRegion / BackgroundProcessSection / TerminalPanelBody 同时挂载时重复 list/read。
+ * 结束时（成功或失败）清除，失败后可立即重试。
+ */
+const hydrateInflight = new Map<string, Promise<void>>();
+
 function upsert(
   list: BackgroundProcessView[],
   next: BackgroundProcessView,
@@ -96,45 +103,59 @@ export const useBackgroundProcessStore = create<BackgroundProcessState>(
       api.onEvent((e) => get().applyEvent(e));
     },
 
-    hydrateConversation: async (conversationId) => {
-      get().ensureSubscribed();
-      const api = typeof window !== "undefined" ? window.processApi : undefined;
-      if (!api?.list) {
-        set((s) => ({
-          byConversation: { ...s.byConversation, [conversationId]: [] },
-        }));
-        return;
-      }
-      try {
-        const { processes } = await api.list({
-          conversation_id: conversationId,
-        });
-        set((s) => {
-          const prev = s.byConversation[conversationId] ?? [];
-          const prevOut = new Map(prev.map((p) => [p.process_id, p.output]));
-          const next = processes.map((item) =>
-            fromListItem(
-              item,
-              conversationId,
-              prevOut.get(item.process_id) ?? "",
-            ),
-          );
-          let selectedId = s.selectedId;
-          if (selectedId && !next.some((p) => p.process_id === selectedId)) {
-            selectedId = next[next.length - 1]?.process_id ?? null;
-          } else if (!selectedId && next.length > 0) {
-            selectedId = next[next.length - 1]?.process_id ?? null;
-          }
-          return {
-            byConversation: { ...s.byConversation, [conversationId]: next },
-            selectedId,
-          };
-        });
-        const selected = get().selectedId;
-        if (selected) void get().loadOutput(selected);
-      } catch (e) {
-        console.error("[backgroundProcesses] list 失败", e);
-      }
+    hydrateConversation: (conversationId) => {
+      const inflight = hydrateInflight.get(conversationId);
+      if (inflight) return inflight;
+      // Self-ref Promise：finally 比对 inflight 身份（消 TS2454）。
+      const pRef: { current: Promise<void> | null } = { current: null };
+      const p = (async () => {
+        get().ensureSubscribed();
+        const api =
+          typeof window !== "undefined" ? window.processApi : undefined;
+        if (!api?.list) {
+          set((s) => ({
+            byConversation: { ...s.byConversation, [conversationId]: [] },
+          }));
+          return;
+        }
+        try {
+          const { processes } = await api.list({
+            conversation_id: conversationId,
+          });
+          set((s) => {
+            const prev = s.byConversation[conversationId] ?? [];
+            const prevOut = new Map(prev.map((p) => [p.process_id, p.output]));
+            const next = processes.map((item) =>
+              fromListItem(
+                item,
+                conversationId,
+                prevOut.get(item.process_id) ?? "",
+              ),
+            );
+            let selectedId = s.selectedId;
+            if (selectedId && !next.some((p) => p.process_id === selectedId)) {
+              selectedId = next[next.length - 1]?.process_id ?? null;
+            } else if (!selectedId && next.length > 0) {
+              selectedId = next[next.length - 1]?.process_id ?? null;
+            }
+            return {
+              byConversation: { ...s.byConversation, [conversationId]: next },
+              selectedId,
+            };
+          });
+          const selected = get().selectedId;
+          if (selected) void get().loadOutput(selected);
+        } catch (e) {
+          console.error("[backgroundProcesses] list 失败", e);
+        }
+      })().finally(() => {
+        if (hydrateInflight.get(conversationId) === pRef.current) {
+          hydrateInflight.delete(conversationId);
+        }
+      });
+      pRef.current = p;
+      hydrateInflight.set(conversationId, p);
+      return p;
     },
 
     selectProcess: (processId) => {

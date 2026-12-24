@@ -23,11 +23,12 @@ if TYPE_CHECKING:
     from agentcore.db.models import UserLlmProvider
 
 from agentcore.config import settings
+from agentcore.config.local import is_local_mode
 from agentcore.config.platform import parse_platform_model_credentials
 from agentcore.core.logging import get_logger
 from agentcore.llm.byok_provider_presets import (
     canonicalize_byok_api_root,
-    seed_model_for_vendor,
+    seed_model_for_provider,
 )
 from agentcore.llm.credentials import LLMCredentials, derive_platform_credential_id
 
@@ -35,7 +36,7 @@ logger = get_logger(__name__)
 
 ProviderPurpose = Literal["user_facing", "platform_internal"]
 ModelPurpose = str  # chat | title | compaction | file.rewrite | ...
-ModelOrigin = Literal["byok", "platform"]
+ModelOrigin = Literal["byok", "platform", "magpie"]
 
 __all__ = [
     "ModelConfig",
@@ -72,12 +73,13 @@ class ModelConfig:
     model: str
     base_url: str
     api_key: str
-    source: Literal["platform", "byok"]
+    source: Literal["platform", "byok", "magpie"]
     purpose: str
     background_model: str | None = None
     provider_id: str | None = None
     # BYOK ``user_llm_providers.label`` — preserved across ModelConfig ↔ credentials hops.
     label: str | None = None
+    vendor_id: str = "custom"
 
 
 def _encryptor():
@@ -109,6 +111,8 @@ def platform_llm_credentials(model: str | None = None) -> LLMCredentials | None:
     uses ``default_model=platform_model``. Returns ``None`` when no usable key
     resolves for this model.
     """
+    if is_local_mode():
+        return None
     entry: dict[str, str] = {}
     if model:
         entry = parse_platform_model_credentials(settings.platform_model_credentials).get(
@@ -178,6 +182,10 @@ def platform_wire_model(model: str) -> str:
 
 
 def _credentials_from_provider(row: UserLlmProvider, api_key: str) -> LLMCredentials:
+    if is_local_mode() and not (row.base_url or "").strip():
+        from agentcore.core.errors import ValidationError
+
+        raise ValidationError("所选服务商未配置 Base URL，请重新配置。")
     label = (row.label or "").strip() or None
     vendor_id = (getattr(row, "vendor_id", None) or "").strip() or "custom"
     return LLMCredentials(
@@ -185,7 +193,7 @@ def _credentials_from_provider(row: UserLlmProvider, api_key: str) -> LLMCredent
         base_url=canonicalize_byok_api_root(
             row.base_url or settings.platform_base_url
         ),
-        default_model=seed_model_for_vendor(vendor_id),
+        default_model=seed_model_for_provider(vendor_id, row.base_url or ""),
         source="user",
         provider_id=row.id,
         label=label,
@@ -299,12 +307,38 @@ async def resolve_user_llm_credentials(
     Kept as the general「the user's BYOK credentials」entry point: callers that pin a
     provider pass ``provider_id``; callers that just want the account default omit it.
     """
+    if is_local_mode():
+        if provider_id is None:
+            selection = await resolve_account_default_model(session, user_id)
+            return await resolve_selection_credentials(session, user_id, selection)
+        return await resolve_provider_credentials(session, user_id, provider_id)
     if provider_id:
         return await resolve_provider_credentials(session, user_id, provider_id)
     row = await _default_chat_provider_row(session, user_id)
     if row is None:
         return None
     return _decrypt_provider(row, user_id)
+
+
+async def resolve_selection_credentials(
+    session: AsyncSession, user_id: str, selection: ModelSelection
+) -> LLMCredentials:
+    """Resolve an exact source; missing keys must never change the payer."""
+    from dataclasses import replace
+
+    from agentcore.core.errors import BYOKKeyMissingError, ValidationError
+    from agentcore.llm.magpie import magpie_connection, require_local_egress
+
+    if selection.origin == "magpie" and selection.provider_id is None:
+        return await magpie_connection.credentials(selection.model)
+    if selection.origin != "byok" or not selection.provider_id or not selection.model.strip():
+        raise ValidationError("请选择完整的服务商和模型，不使用平台凭据。")
+    creds = await resolve_provider_credentials(session, user_id, selection.provider_id)
+    if creds is None:
+        raise BYOKKeyMissingError("所选服务商不存在或 Key 不可用，请重新配置。")
+    require_local_egress(name=creds.source, base_url=creds.base_url,
+                         api_key=creds.api_key, provider_id=creds.provider_id)
+    return replace(creds, default_model=selection.model)
 
 
 async def resolve_account_default_model(session: AsyncSession, user_id: str) -> ModelSelection:
@@ -357,10 +391,11 @@ def _model_config_from_creds(creds: LLMCredentials, model: str, purpose: str) ->
         model=model,
         base_url=creds.base_url,
         api_key=creds.api_key,
-        source="byok" if creds.source != "platform" else "platform",
+        source="byok" if creds.source == "user" else creds.source,
         purpose=purpose,
         provider_id=creds.provider_id,
         label=creds.label,
+        vendor_id=creds.vendor_id,
     )
 
 
@@ -385,6 +420,9 @@ async def resolve_background_user_fallback(
         user_id, conversation_id
     )
     main = expanded.main
+    if is_local_mode():
+        creds = await resolve_selection_credentials(session, user_id, main)
+        return _model_config_from_creds(creds, main.model, purpose)
     if main.origin == "byok" and main.provider_id:
         row = await _load_provider(session, user_id, main.provider_id)
         if row is not None:
@@ -428,9 +466,10 @@ async def resolve_credentials(
         api_key=cfg.api_key,
         base_url=cfg.base_url,
         default_model=cfg.model,
-        source="platform" if cfg.source == "platform" else "user",
+        source="user" if cfg.source == "byok" else cfg.source,
         provider_id=cfg.provider_id,
         label=cfg.label,
+        vendor_id=cfg.vendor_id,
     )
 
 

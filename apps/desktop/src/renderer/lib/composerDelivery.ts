@@ -10,6 +10,7 @@ import {
   isConversationExecutionLive,
   useExecutionStore,
 } from "@/stores/execution";
+import { useUIStore } from "@/stores/ui";
 
 export type MessageDelivery = "steer" | "queue";
 
@@ -96,26 +97,28 @@ export function useClassicToolStepOpen(): boolean {
 
 /**
  * 生成中 Ctrl/Cmd+Enter：
+ * - 设置关闭「优先插话」→ queue（排队）
  * - 队还在，或经典回合有正在执行的工具步 → steer
- * - 其余（含经典散文）→ queue，与 Enter 相同
+ * - 其余（含经典散文）→ steer（优先插话；服务端赶不上下一步会降级排队）
  */
 export function resolveOccupiedShortcutDelivery(
   conversationId: string | null | undefined,
 ): MessageDelivery {
+  if (!useUIStore.getState().interjectEnabled) return "queue";
   if (isLiveCoordinatingTurn(conversationId)) return "steer";
   if (classicToolStepOpen(conversationId)) return "steer";
-  return "queue";
+  return "steer";
 }
 
 /**
  * 默认 delivery：
  * - 空闲 → steer（开新回合）
- * - 生成中（含团队还在听）→ queue（Enter / 发送钮；挂在输入框上方）
+ * - 生成中（含团队还在听）→ 设置「优先插话」开：steer；关：queue
  */
 export function resolveDefaultDelivery(
   isGenerating: boolean,
   _conversationId?: string | null,
 ): MessageDelivery {
   if (!isGenerating) return "steer";
-  return "queue";
+  return useUIStore.getState().interjectEnabled ? "steer" : "queue";
 }

@@ -63,14 +63,17 @@ function stubApi(
   });
 }
 
-function renderPage(path: string = APP_PATHS.toolbox.mcp) {
+function renderPage(
+  path: string = APP_PATHS.toolbox.mcp,
+  props: Parameters<typeof McpPage>[0] = {},
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]}>
-        <McpPage />
+        <McpPage {...props} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -125,6 +128,38 @@ describe("MCP 栏", () => {
     expect(within(list).getByText("需登录")).toBeTruthy();
     fireEvent.click(within(list).getByRole("button", { name: "Linear" }));
     const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText("地址")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "登录" })).toBeTruthy();
+  });
+
+  it("locked official plans keep the editor CRUD but hide the fake enable switch", async () => {
+    vi.mocked(listMcpServers).mockResolvedValue({
+      data: [
+        {
+          id: "linear",
+          name: "Linear",
+          url: "https://mcp.linear.app/mcp",
+          auth_kind: "oauth",
+          status: "needs_auth",
+          has_token: false,
+          last_error: "",
+          created_at: "2026-01-01T00:00:00.000Z",
+          updated_at: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+      total: 1,
+    });
+    renderPage(APP_PATHS.toolbox.mcp, {
+      assemblyLocked: true,
+      plugEnabled: () => true,
+    });
+    const list = await screen.findByTestId("mcp-list");
+    fireEvent.click(within(list).getByRole("button", { name: "Linear" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByRole("switch", { name: "启用" })).toBeNull();
+    expect(
+      within(dialog).getByText(/当前是只读官方模板，启用状态固定/),
+    ).toBeTruthy();
     expect(within(dialog).getByLabelText("地址")).toBeTruthy();
     expect(within(dialog).getByRole("button", { name: "登录" })).toBeTruthy();
   });

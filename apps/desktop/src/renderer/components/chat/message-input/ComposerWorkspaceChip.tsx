@@ -13,6 +13,7 @@ import {
 import { useGroupedConversations } from "@/hooks/useConversations";
 import { useExternalGrants } from "@/hooks/useExternalGrants";
 import { useSharedWithMeFolders } from "@/hooks/useFolderSharing";
+import { useLocalDeployment } from "@/hooks/useLocalDeployment";
 import {
   notifyLocalPickerFailure,
   pickLocalFolderRoot,
@@ -65,6 +66,7 @@ export function ComposerWorkspaceChip({
 function BoundChip({ conversationId }: { conversationId: string }) {
   const plus = useComposerPlusRow("workspace");
   const state = useWorkspaceModeState(conversationId);
+  const localDeployment = useLocalDeployment();
   const [pop, setPop] = useState(false);
   const grouped = useGroupedConversations().data;
   const grants = useExternalGrants(conversationId);
@@ -87,7 +89,7 @@ function BoundChip({ conversationId }: { conversationId: string }) {
 
   const boundTitle = working
     ? `正在用 ${working.label}`
-    : formatWorkspaceChipTitle(state.effective);
+    : formatWorkspaceChipTitle(state.effective, localDeployment);
   const title = borrowActive ? `${boundTitle} · 原件尚未改动` : boundTitle;
 
   const trigger = (
@@ -157,9 +159,13 @@ function BoundChip({ conversationId }: { conversationId: string }) {
 function draftLabel(
   intent: DraftWorkspaceIntent,
   folders: FolderMeta[],
+  localDeployment: boolean,
 ): { icon: "local" | "cloud" | "folder"; text: string } {
   if (intent.kind === "quick_cloud") {
-    return { icon: "cloud", text: "云端对话" };
+    return {
+      icon: "cloud",
+      text: localDeployment ? "应用工作区" : "云端对话",
+    };
   }
   if (intent.kind === "quick_local") {
     return { icon: "local", text: "本地对话" };
@@ -210,6 +216,7 @@ function DraftChip() {
   const intent = useFoldersStore((s) => s.draftWorkspaceIntent);
   const setIntent = useFoldersStore((s) => s.setDraftWorkspaceIntent);
   const isDesktop = hasLocalFiles();
+  const localDeployment = useLocalDeployment();
 
   const grouped = useGroupedConversations().data;
   const sharedWithMe = useSharedWithMeFolders().data ?? [];
@@ -265,7 +272,7 @@ function DraftChip() {
     [sharedFolders, grouped?.conversations, query, selectedFolderId],
   );
 
-  const { icon, text } = draftLabel(intent, folders);
+  const { icon, text } = draftLabel(intent, folders, localDeployment);
   const borrowActiveDraft =
     intent.kind === "folder" && isBorrowActive(intent.folderId);
   const draftTitle = borrowActiveDraft ? `${text} · 原件尚未改动` : text;
@@ -482,8 +489,10 @@ function DraftChip() {
         ) : null}
         <DraftRow
           icon={<Cloud size={14} />}
-          label="云端对话"
-          hint="关电脑、手机网页也能接着改"
+          label={localDeployment ? "应用工作区" : "云端对话"}
+          hint={
+            localDeployment ? "不选工作文件夹" : "关电脑、手机网页也能接着改"
+          }
           selected={intent.kind === "quick_cloud"}
           onClick={pickQuickCloud}
         />

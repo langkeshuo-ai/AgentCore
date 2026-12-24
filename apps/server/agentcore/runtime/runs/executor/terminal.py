@@ -8,7 +8,7 @@ from typing import Any
 
 from agentcore.core.logging import get_logger
 from agentcore.llm.pricing import calculate_cost
-from agentcore.llm.provider.protocol import LLMMessage, TokenUsage
+from agentcore.llm.provider.protocol import LLMMessage, TokenUsage, llm_content_text
 from agentcore.runtime.events import (
     FinishReason,
     run_cancelled,
@@ -327,8 +327,15 @@ def handle_agent_node_cancel(
         # A timeout kill salvages exactly like a redirect: the partial 现场 is what
         # the CEO 续派s from — only the recorded cause differs.
         draft = "".join(streamed_content).strip()
-        salvage_msgs = list(messages)
-        if draft and not any(m.role in ("assistant", "tool") for m in salvage_msgs):
+        # Close an unfinished tool turn before adding prose, or the added draft
+        # would hide that open call from try_salvage_session's trailing-call guard.
+        salvage_msgs = freeze_partial_transcript(messages)
+        draft_already_saved = bool(
+            salvage_msgs
+            and salvage_msgs[-1].role == "assistant"
+            and llm_content_text(salvage_msgs[-1].content).strip() == draft
+        )
+        if draft and not draft_already_saved:
             salvage_msgs.append(LLMMessage(role="assistant", content=draft))
         session = try_salvage_session(spec=spec, messages=salvage_msgs)
         salvage_fields = {

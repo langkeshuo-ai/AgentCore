@@ -101,7 +101,13 @@ vi.mock("@/components/layout/SidePanelFloatHost", () => ({
   SidePanelFloatHost: () => null,
 }));
 
+const deployment = vi.hoisted(() => ({ local: false }));
+vi.mock("@/hooks/useLocalDeployment", () => ({
+  useLocalDeployment: () => deployment.local,
+}));
 import { AppShell } from "@/components/layout/AppShell";
+import { startFulfillStream } from "@/services/fulfillStream";
+import { startRealtime } from "@/services/realtime";
 
 function stubMatchMedia(matches: boolean): void {
   Object.defineProperty(window, "matchMedia", {
@@ -125,7 +131,20 @@ afterEach(() => {
 
 describe("AppShell narrow chrome", () => {
   beforeEach(() => {
+    vi.clearAllMocks();
+    deployment.local = false;
     stubMatchMedia(true);
+  });
+
+  it("does not start IM in a local build but keeps device tools connected", () => {
+    deployment.local = true;
+    render(
+      <MemoryRouter>
+        <AppShell />
+      </MemoryRouter>,
+    );
+    expect(startRealtime).not.toHaveBeenCalled();
+    expect(startFulfillStream).toHaveBeenCalledTimes(1);
   });
 
   it("opens the desktop sidebar as an overlay and hides the tab bar", () => {

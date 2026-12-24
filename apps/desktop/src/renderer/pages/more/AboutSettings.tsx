@@ -6,6 +6,7 @@ import {
   SettingsStack,
 } from "@/components/settings";
 import { Button, Card, PageHeader } from "@/components/ui";
+import { useLocalDeployment } from "@/hooks/useLocalDeployment";
 import {
   checkAndroidUpdate,
   openAndroidDownload,
@@ -28,7 +29,7 @@ import {
 } from "@/lib/releaseChannel";
 import { APP_PATHS } from "@/pages/toolbox/manual/paths";
 import { type VersionInfo, fetchVersion } from "@/services/system";
-import { useUpdatesStore } from "@/stores/updates";
+import { useUpdatesStore, usesAutoInstall } from "@/stores/updates";
 import type { UpdaterStatus } from "@shared/updater-contract";
 import { Loader2, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -46,16 +47,24 @@ function updateStatusText(status: UpdaterStatus): string | undefined {
     case "not-available":
       return "已是最新版本。";
     case "available":
-      return `发现新版本 ${status.version}，确认后下载安装包。`;
+      return `发现新版本 ${status.version}，确认后${
+        usesAutoInstall(status) ? "下载更新" : "下载安装包"
+      }。`;
     case "downloading":
-      return `正在下载安装包 ${status.version}…（${formatDownloadProgress({
-        percent: status.percent,
-        transferred: status.transferred,
-        total: status.total,
-        bytesPerSecond: status.bytesPerSecond,
-      })}）`;
+      return `正在下载${usesAutoInstall(status) ? "更新" : "安装包"} ${status.version}…（${formatDownloadProgress(
+        {
+          percent: status.percent,
+          transferred: status.transferred,
+          total: status.total,
+          bytesPerSecond: status.bytesPerSecond,
+        },
+      )}）`;
     case "downloaded":
-      return `安装包 ${status.version} 已下载，打开后按向导完成安装。`;
+      return usesAutoInstall(status)
+        ? `更新 ${status.version} 已下载，重启应用即可自动安装。`
+        : `安装包 ${status.version} 已下载，打开后按向导完成安装。`;
+    case "installing":
+      return `正在安装更新 ${status.version}，应用即将重启…`;
     case "error":
       return `更新失败：${status.message}`;
   }
@@ -107,9 +116,14 @@ function UpdateSection() {
   const status = useUpdatesStore((s) => s.status);
   const check = useUpdatesStore((s) => s.check);
   const install = useUpdatesStore((s) => s.install);
+  const installNow = useUpdatesStore((s) => s.installNow);
   const openUpdateDialog = useUpdatesStore((s) => s.openUpdateDialog);
 
-  const busy = status.phase === "checking" || status.phase === "downloading";
+  const auto = usesAutoInstall(status);
+  const busy =
+    status.phase === "checking" ||
+    status.phase === "downloading" ||
+    status.phase === "installing";
   const showDownloadPageLink = status.phase === "error";
   const downloadPageUrl = desktopDownloadUrlForChannel(clientReleaseChannel());
 
@@ -119,28 +133,36 @@ function UpdateSection() {
       description={updateStatusText(status)}
       divider
     >
-      {status.phase === "downloading" ? (
+      {status.phase === "downloading" || status.phase === "installing" ? (
         <div className="space-y-2">
-          <progress
-            className="h-2 w-full overflow-hidden rounded-full bg-muted [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary [&::-moz-progress-bar]:bg-primary"
-            value={Math.min(100, status.percent)}
-            max={100}
-          />
+          {status.phase === "downloading" ? (
+            <progress
+              className="h-2 w-full overflow-hidden rounded-full bg-muted [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary [&::-moz-progress-bar]:bg-primary"
+              value={Math.min(100, status.percent)}
+              max={100}
+            />
+          ) : null}
           <Button
             variant="neutral"
             size="md"
             disabled
             icon={<Loader2 size={14} className="animate-spin" />}
           >
-            下载中…
+            {status.phase === "downloading" ? "下载中…" : "正在安装…"}
           </Button>
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
           {status.phase === "downloaded" ? (
-            <Button size="md" onClick={() => void install()}>
-              打开安装包
-            </Button>
+            auto ? (
+              <Button size="md" onClick={() => void installNow()}>
+                立即重启并安装
+              </Button>
+            ) : (
+              <Button size="md" onClick={() => void install()}>
+                打开安装包
+              </Button>
+            )
           ) : null}
           {showDownloadPageLink ? (
             <a
@@ -323,6 +345,7 @@ function VersionSection() {
  * 购买入口与兑换码在「订阅」子页。
  */
 export function AboutSettings() {
+  const local = useLocalDeployment();
   const navigate = useNavigate();
   const { isNarrow } = useNarrowLayoutState();
 
@@ -344,50 +367,52 @@ export function AboutSettings() {
         <VersionSection />
 
         {/* 自动更新仅桌面外壳；web 客户端随刷新拿到新版，故 web 不挂「软件更新」。 */}
-        {hasAutoUpdater() && <UpdateSection />}
+        {hasAutoUpdater() && !local && <UpdateSection />}
         {typeof window !== "undefined" && window.__NATIVE__ === true && (
           <AndroidUpdateSection />
         )}
 
-        <SettingsSection
-          title="法律与合规"
-          divider
-          contentClassName="space-y-3"
-        >
-          <p className="text-sm text-muted-foreground">
-            讨论请去{" "}
-            <Link
-              to="/messages"
-              className="text-foreground underline-offset-2 hover:underline"
-            >
-              消息页内测群
-            </Link>
-            ；意见与投诉请走官网{" "}
-            <a
-              href="https://fashitianxia.xyz"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-foreground underline-offset-2 hover:underline"
-            >
-              https://fashitianxia.xyz
-            </a>
-            。
-          </p>
-          <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
-            <Link
-              to={APP_PATHS.more.legal.terms}
-              className="text-foreground underline-offset-2 hover:underline"
-            >
-              用户协议
-            </Link>
-            <Link
-              to={APP_PATHS.more.legal.privacy}
-              className="text-foreground underline-offset-2 hover:underline"
-            >
-              隐私政策
-            </Link>
-          </div>
-        </SettingsSection>
+        {!local && (
+          <SettingsSection
+            title="法律与合规"
+            divider
+            contentClassName="space-y-3"
+          >
+            <p className="text-sm text-muted-foreground">
+              讨论请去{" "}
+              <Link
+                to="/messages"
+                className="text-foreground underline-offset-2 hover:underline"
+              >
+                消息页内测群
+              </Link>
+              ；意见与投诉请走官网{" "}
+              <a
+                href="https://fashitianxia.xyz"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-foreground underline-offset-2 hover:underline"
+              >
+                https://fashitianxia.xyz
+              </a>
+              。
+            </p>
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
+              <Link
+                to={APP_PATHS.more.legal.terms}
+                className="text-foreground underline-offset-2 hover:underline"
+              >
+                用户协议
+              </Link>
+              <Link
+                to={APP_PATHS.more.legal.privacy}
+                className="text-foreground underline-offset-2 hover:underline"
+              >
+                隐私政策
+              </Link>
+            </div>
+          </SettingsSection>
+        )}
       </SettingsStack>
     </div>
   );

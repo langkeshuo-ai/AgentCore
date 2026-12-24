@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.billing.preference import platform_catalog_visible
 from agentcore.config import settings
+from agentcore.config.local import is_local_mode
 from agentcore.core.errors import NotFoundError, ValidationError
 from agentcore.db.models import LlmModelProfile
 from agentcore.db.repositories import (
@@ -32,8 +33,12 @@ from agentcore.db.repositories import (
     UserRepository,
 )
 from agentcore.db.repositories._base import _UNSET
-from agentcore.llm.byok_provider_presets import seed_model_for_vendor
+from agentcore.llm.byok_provider_presets import (
+    seed_model_for_provider,
+    seed_model_for_vendor,
+)
 from agentcore.llm.context_budget import normalize_context_budget, snap_context_budget
+from agentcore.llm.credentials import LLMCredentials
 from agentcore.llm.profiles import PLATFORM_MODEL_FLASH
 from agentcore.llm.resolve import ModelOrigin, ModelSelection
 
@@ -207,22 +212,57 @@ def _snap_reasoning_effort(main_model: str, stored: str | None) -> str | None:
     return raw
 
 
+async def _local_model_knobs(
+    model: str, effort: str | None, budget: int | None, *, validate: bool = False
+) -> tuple[str | None, int | None]:
+    """Validate/snap local knobs against live catalog facts, never ID heuristics."""
+    from agentcore.llm.catalog import magpie_model_entry
+    from agentcore.llm.context_budget import context_budget_steps
+    from agentcore.llm.magpie import magpie_connection
+
+    rows = await magpie_connection.models()
+    row = next((row for row in rows if row["id"] == model), None)
+    if row is None:
+        await magpie_connection.require_model(model)  # Raise the gateway's selection error.
+        return None, None
+    entry = magpie_model_entry(row)
+    options = entry.reasoning_effort.options if entry.reasoning_effort else ()
+    value = (effort or "").strip() or None
+    if value is not None and value not in options:
+        if validate:
+            raise ValidationError("当前 Magpie 模型不支持所选思考强度")
+        value = None
+    steps = context_budget_steps(entry.context_length)
+    if budget is not None:
+        if isinstance(budget, bool) or steps is None or budget not in steps:
+            if validate:
+                raise ValidationError("当前 Magpie 模型不支持所选上下文长度")
+            budget = None
+        elif budget == steps[-1]:
+            budget = None
+    return value, budget
+
+
 def _slot_from_row(
     origin: str | None, model: str | None, provider_id: str | None
 ) -> ProfileSlot | None:
     model_s = (model or "").strip() or None
     if not model_s:
         return None
-    origin_s: ModelOrigin = "platform" if origin == "platform" else "byok"
+    origin_s: ModelOrigin = (
+        "magpie" if origin == "magpie" else "platform" if origin == "platform" else "byok"
+    )
     return ProfileSlot(
         origin=origin_s,
         model=model_s,
-        provider_id=provider_id if origin_s == "byok" else None,
+        provider_id=provider_id if origin_s != "platform" else None,
     )
 
 
 def _slot_from_mapping(raw: object) -> ProfileSlot | None:
     if not isinstance(raw, dict):
+        return None
+    if is_local_mode() and raw.get("origin") not in ("byok", "magpie"):
         return None
     return _slot_from_row(
         raw.get("origin") if isinstance(raw.get("origin"), str) else None,
@@ -231,13 +271,87 @@ def _slot_from_mapping(raw: object) -> ProfileSlot | None:
     )
 
 
-async def _provider_first_fallback(session: AsyncSession, user_id: str) -> ModelSelection:
+def _is_empty_local_magpie_main(row: object) -> bool:
+    """Newly copied local recipes carry origin=magpie with no selected model."""
+    return (
+        is_local_mode()
+        and getattr(row, "main_origin", None) == "magpie"
+        and not (getattr(row, "main_model", None) or "").strip()
+        and getattr(row, "main_provider_id", None) is None
+    )
+
+
+async def _repair_stale_deepseek_seed(
+    session: AsyncSession, row: object, model: str, creds: LLMCredentials
+) -> str:
+    """Use the relay's advertised first model when an old official seed was pinned."""
+    from agentcore.llm.byok_provider_presets import (
+        seed_model_for_provider,
+        seed_model_for_vendor,
+    )
+
+    if (
+        getattr(row, "vendor_id", "") != "deepseek"
+        or model != seed_model_for_vendor("deepseek")
+        or seed_model_for_provider("deepseek", getattr(row, "base_url", "") or "")
+    ):
+        return model
+    from agentcore.llm.catalog import _discover_provider_models
+
+    model_ids = await _discover_provider_models(row, creds)
+    if model_ids:
+        if model in model_ids:
+            return model
+        return model_ids[0]
+    return model
+
+
+async def _provider_first_fallback(
+    session: AsyncSession,
+    user_id: str,
+    *,
+    allow_first_magpie: bool = False,
+) -> ModelSelection:
     """BYOK first provider / keyless platform — no profile expand (avoids recursion)."""
     from agentcore.llm.resolve import _default_chat_provider_row
 
+    if is_local_mode():
+        from agentcore.llm.magpie import default_chat_model, magpie_connection
+        from agentcore.llm.resolve import _decrypt_provider
+
+        row = await _default_chat_provider_row(session, user_id)
+        if row is not None:
+            creds = _decrypt_provider(row, user_id)
+            if creds is None:
+                raise ValidationError("所选服务商 Key 不可解密，请重新配置；不会替换来源")
+            model = (creds.default_model or "").strip()
+            if model:
+                return ModelSelection(model=model, origin="byok", provider_id=row.id)
+            if not allow_first_magpie:
+                raise ValidationError("请为直连服务商明确选择模型")
+        if allow_first_magpie:
+            # Fresh local default assemblies have no stored main; take the
+            # stable first catalog chat model without persisting anything.
+            return ModelSelection(model=await default_chat_model(), origin="magpie")
+        return ModelSelection(model=await magpie_connection.require_model(None), origin="magpie")
     row = await _default_chat_provider_row(session, user_id)
     if row is not None:
-        model = seed_model_for_vendor(row.vendor_id or "") or PLATFORM_MODEL_FLASH
+        from agentcore.llm.resolve import _decrypt_provider
+
+        creds = _decrypt_provider(row, user_id)
+        if creds is None:
+            raise ValidationError("所选服务商 Key 不可解密，请重新配置；不会替换来源")
+        model = (creds.default_model or "").strip()
+        if (
+            not model
+            and row.vendor_id == "deepseek"
+            and not seed_model_for_provider("deepseek", row.base_url or "")
+        ):
+            model = await _repair_stale_deepseek_seed(
+                session, row, seed_model_for_vendor("deepseek"), creds
+            )
+        if not model:
+            raise ValidationError("当前 API 地址没有默认模型，请从该服务商模型目录选择")
         return ModelSelection(model=model, origin="byok", provider_id=row.id)
     platform_model = (settings.platform_model or "").strip() or PLATFORM_MODEL_FLASH
     origin: ModelOrigin = "platform" if platform_catalog_visible() else "byok"
@@ -249,9 +363,34 @@ async def _live_selection(
     user_id: str,
     slot: ProfileSlot,
 ) -> ModelSelection:
-    """Validate a stored slot against live providers / platform gate; silent fallback."""
+    """Validate a stored slot; local explicit identities never fall back."""
     from agentcore.llm.resolve import _default_chat_provider_row, _load_provider
 
+    if is_local_mode():
+        if not slot.model.strip():
+            raise ValidationError("所选模型为空，请重新选择；不会替换来源")
+        if slot.origin == "byok" and slot.provider_id:
+            from agentcore.llm.resolve import _decrypt_provider
+
+            row = await _load_provider(session, user_id, slot.provider_id)
+            if row is None:
+                raise ValidationError("所选服务商不存在或不属于你，请重新选择；不会替换来源")
+            creds = _decrypt_provider(row, user_id)
+            if creds is None:
+                raise ValidationError("所选服务商 Key 不可解密，请重新配置；不会替换来源")
+            resolved_model = await _repair_stale_deepseek_seed(
+                session, row, slot.model, creds
+            )
+            return ModelSelection(model=resolved_model, origin="byok", provider_id=row.id)
+        if slot.origin != "magpie" or slot.provider_id is not None:
+            raise ValidationError("本地模式请选择明确的直连服务商或 Magpie 模型")
+        from agentcore.llm.magpie import magpie_connection
+
+        return ModelSelection(
+            model=await magpie_connection.require_model(slot.model), origin="magpie"
+        )
+    if slot.origin == "magpie":
+        raise ValidationError("Magpie 模型仅适用于本地模式")
     if slot.origin == "platform":
         if not platform_catalog_visible():
             return await _provider_first_fallback(session, user_id)
@@ -260,7 +399,15 @@ async def _live_selection(
     if slot.provider_id:
         row = await _load_provider(session, user_id, slot.provider_id)
         if row is not None:
-            return ModelSelection(model=slot.model, origin="byok", provider_id=row.id)
+            from agentcore.llm.resolve import _decrypt_provider
+
+            creds = _decrypt_provider(row, user_id)
+            if creds is None:
+                raise ValidationError("所选服务商 Key 不可解密，请重新配置；不会替换来源")
+            resolved_model = await _repair_stale_deepseek_seed(
+                session, row, slot.model, creds
+            )
+            return ModelSelection(model=resolved_model, origin="byok", provider_id=row.id)
         return await _provider_first_fallback(session, user_id)
 
     row = await _default_chat_provider_row(session, user_id)
@@ -284,7 +431,31 @@ class LlmModelProfileService:
             return None
         return getattr(user, "default_assembly_id", None)
 
-    def _view_system(self, profile_id: str, *, is_default: bool) -> ModelProfileView:
+    async def _local_default_slot(self, user_id: str) -> ProfileSlot | None:
+        """Computed main for a local default assembly with no stored main.
+
+        Derived view state only: never persists, never replaces explicit
+        choices, and collapses Magpie/BYOK faults back to the empty state.
+        """
+        if not is_local_mode():
+            return None
+        from agentcore.llm.magpie import MagpieError
+
+        try:
+            selection = await _provider_first_fallback(
+                self._session, user_id, allow_first_magpie=True
+            )
+        except (ValidationError, MagpieError):
+            return None
+        return ProfileSlot(selection.origin, selection.model, selection.provider_id)
+
+    def _view_system(
+        self,
+        profile_id: str,
+        *,
+        is_default: bool,
+        local_main: ProfileSlot | None = None,
+    ) -> ModelProfileView:
         from agentcore.assembly.recipes import (
             capability_recipe_for_id,
             surface_from_recipe,
@@ -293,10 +464,15 @@ class LlmModelProfileService:
         recipe = capability_recipe_for_id(profile_id)
         assert recipe is not None
         surface = surface_from_recipe(recipe)
-        model_id = _capability_main_model_id()
-        main = (
-            ProfileSlot(origin="platform", model=model_id, provider_id=None) if model_id else None
-        )
+        if is_local_mode():
+            main = local_main
+        else:
+            model_id = _capability_main_model_id()
+            main = (
+                ProfileSlot(origin="platform", model=model_id, provider_id=None)
+                if model_id
+                else None
+            )
         return ModelProfileView(
             id=profile_id,
             name=recipe.name,
@@ -326,6 +502,20 @@ class LlmModelProfileService:
             getattr(row, "main_model", None),
             getattr(row, "main_provider_id", None),
         )
+        worker = _slot_from_row(
+            getattr(row, "worker_origin", None),
+            getattr(row, "worker_model", None),
+            getattr(row, "worker_provider_id", None),
+        )
+        if is_local_mode():
+            main = main if main and (
+                (main.origin == "magpie" and main.provider_id is None)
+                or (main.origin == "byok" and bool(main.provider_id))
+            ) else None
+            worker = worker if worker and (
+                (worker.origin == "magpie" and worker.provider_id is None)
+                or (worker.origin == "byok" and bool(worker.provider_id))
+            ) else None
         return ModelProfileView(
             id=row.id,
             name=row.name,
@@ -339,15 +529,17 @@ class LlmModelProfileService:
             omit_desk_rules=surface.omit_desk_rules,
             skill_membership=dict(skills),
             main=main,
-            worker=_slot_from_row(
-                getattr(row, "worker_origin", None),
-                getattr(row, "worker_model", None),
-                getattr(row, "worker_provider_id", None),
+            worker=worker,
+            reasoning_effort=(
+                None if is_local_mode() and main is None else getattr(row, "reasoning_effort", None)
             ),
-            reasoning_effort=getattr(row, "reasoning_effort", None),
-            context_budget=snap_context_budget(
-                main.model if main is not None else "",
-                getattr(row, "context_budget", None),
+            context_budget=(
+                (getattr(row, "context_budget", None) if main is not None else None)
+                if is_local_mode() and (main is None or main.origin == "magpie")
+                else snap_context_budget(
+                    main.model if main is not None else "",
+                    getattr(row, "context_budget", None),
+                )
             ),
         )
 
@@ -358,6 +550,8 @@ class LlmModelProfileService:
         self, views: list[ModelProfileView], default_id: str | None
     ) -> list[ModelProfileView]:
         known = {v.id for v in views}
+        if is_local_mode() and default_id and default_id not in known:
+            return [replace(v, is_default=False) for v in views]
         # Invisible pin (e.g. system preset while platform dormant) → logical
         # default only; never rewrite DB.
         effective = default_id if default_id in known else None
@@ -376,21 +570,54 @@ class LlmModelProfileService:
 
         return await skill_maps(self._session, assembly_ids)
 
-    async def _owned_view(self, row: LlmModelProfile, *, is_default: bool) -> ModelProfileView:
+    async def _owned_view(
+        self, user_id: str, row: LlmModelProfile, *, is_default: bool
+    ) -> ModelProfileView:
         maps = await self._skill_maps([row.id])
-        return self._view_row(row, is_default=is_default, skills=maps.get(row.id, {}))
+        view = self._view_row(row, is_default=is_default, skills=maps.get(row.id, {}))
+        if is_default and view.main is None and _is_empty_local_magpie_main(row):
+            slot = await self._local_default_slot(user_id)
+            if slot is not None:
+                view = replace(view, main=slot)
+        return view
 
     async def list_profiles(self, user_id: str) -> list[ModelProfileView]:
         default_id = await self._default_id(user_id)
-        views = [
-            self._view_system(pid, is_default=False) for pid in self._visible_system_ids()
-        ]
         rows = await self._repo.list_for_user(user_id, include_implicit=False)
+        system_default = bool(default_id and is_system_profile_id(default_id))
+        owned_default_empty = bool(
+            default_id
+            and any(
+                row.id == default_id and _is_empty_local_magpie_main(row)
+                for row in rows
+            )
+        )
+        local_main = (
+            await self._local_default_slot(user_id)
+            if is_local_mode() and (system_default or owned_default_empty)
+            else None
+        )
+        views = [
+            self._view_system(
+                pid,
+                is_default=False,
+                local_main=local_main if system_default else None,
+            )
+            for pid in self._visible_system_ids()
+        ]
         maps = await self._skill_maps([row.id for row in rows])
         for row in rows:
-            views.append(
-                self._view_row(row, is_default=False, skills=maps.get(row.id, {}))
+            view = self._view_row(
+                row, is_default=False, skills=maps.get(row.id, {})
             )
+            if (
+                row.id == default_id
+                and owned_default_empty
+                and view.main is None
+                and local_main is not None
+            ):
+                view = replace(view, main=local_main)
+            views.append(view)
         return self._mark_default(views, default_id)
 
     async def snapshot_default_profile_id(self, user_id: str) -> str | None:
@@ -400,6 +627,8 @@ class LlmModelProfileService:
             row = await self._repo.get(default_id, user_id=user_id)
             if row is not None:
                 return row.id
+            if is_local_mode():
+                raise ValidationError("默认能力不存在或不属于你，请重新选择；不会替换来源")
         if default_id and is_system_profile_id(default_id):
             return default_id
         visible = self._preferred_visible_preset_ids()
@@ -447,11 +676,16 @@ class LlmModelProfileService:
         row = await self._repo.get(profile_id, user_id=user_id)
         if row is None:
             raise NotFoundError("模型组合不存在")
-        return await self._owned_view(row, is_default=(row.id == default_id))
+        return await self._owned_view(
+            user_id, row, is_default=(row.id == default_id)
+        )
 
     async def _validate_slot(self, user_id: str, slot: ProfileSlot, *, label: str) -> None:
         if not (slot.model or "").strip():
             raise ValidationError(f"{label} 模型不能为空")
+        if is_local_mode() or slot.origin == "magpie":
+            await _live_selection(self._session, user_id, slot)
+            return
         if slot.origin == "platform":
             if slot.provider_id:
                 raise ValidationError(f"{label} 平台模型不能指定服务商")
@@ -543,7 +777,7 @@ class LlmModelProfileService:
             raise ValidationError("能力名称不能为空")
         if origin != "standard":
             raise ValidationError("新建从标准复制")
-        model_id = _capability_main_model_id() or PLATFORM_MODEL_FLASH
+        model_id = "" if is_local_mode() else (_capability_main_model_id() or PLATFORM_MODEL_FLASH)
         from agentcore.assembly.recipes import (
             STANDARD,
             capability_recipe_for_key,
@@ -557,7 +791,7 @@ class LlmModelProfileService:
             user_id=user_id,
             name=name_s,
             kind=kind,
-            main_origin="platform",
+            main_origin="magpie" if is_local_mode() else "platform",
             main_model=model_id,
             disabled_tools=list(surface.disabled_tools),
         )
@@ -566,7 +800,7 @@ class LlmModelProfileService:
         await seed_assembly_skills_from_account(self._session, user_id, row.id)
         if set_as_default:
             await self._users.set_default_model_profile(user_id, row.id)
-        return await self._owned_view(row, is_default=set_as_default)
+        return await self._owned_view(user_id, row, is_default=set_as_default)
 
     async def update_profile(
         self,
@@ -631,34 +865,61 @@ class LlmModelProfileService:
                 )
                 kwargs["worker_model"] = worker.model.strip()
         main_model_for_effort = kwargs.get("main_model") or getattr(row, "main_model", "")
-        if "reasoning_effort" in fields_set:
-            raw = None if reasoning_effort is None else str(reasoning_effort)
-            kwargs["reasoning_effort"] = _normalize_reasoning_effort(
-                str(main_model_for_effort), raw
-            )
-        elif "main" in fields_set:
-            snapped = _snap_reasoning_effort(
-                str(main_model_for_effort), getattr(row, "reasoning_effort", None)
-            )
-            if snapped != (getattr(row, "reasoning_effort", None) or None):
-                kwargs["reasoning_effort"] = snapped
-        if "context_budget" in fields_set:
-            raw_budget = context_budget if isinstance(context_budget, int) else None
-            kwargs["context_budget"] = normalize_context_budget(
-                str(main_model_for_effort), raw_budget
-            )
-        elif "main" in fields_set:
-            snapped_budget = snap_context_budget(
-                str(main_model_for_effort), getattr(row, "context_budget", None)
-            )
-            stored_budget = getattr(row, "context_budget", None) or None
-            if snapped_budget != stored_budget:
-                kwargs["context_budget"] = snapped_budget
+        main_origin_for_effort = kwargs.get("main_origin") or getattr(row, "main_origin", None)
+        if is_local_mode() and main_origin_for_effort == "magpie":
+            if fields_set & {"main", "reasoning_effort", "context_budget"}:
+                # Snap stored knobs when the model changes; validate only values
+                # explicitly submitted for this live gateway model.
+                effort, budget = await _local_model_knobs(
+                    str(main_model_for_effort),
+                    getattr(row, "reasoning_effort", None),
+                    getattr(row, "context_budget", None),
+                )
+                if "reasoning_effort" in fields_set:
+                    raw = None if reasoning_effort is None else str(reasoning_effort)
+                    effort, _ = await _local_model_knobs(
+                        str(main_model_for_effort), raw, None, validate=True
+                    )
+                if "context_budget" in fields_set:
+                    raw_budget = context_budget if isinstance(context_budget, int) else None
+                    _, budget = await _local_model_knobs(
+                        str(main_model_for_effort), None, raw_budget, validate=True
+                    )
+                if "reasoning_effort" in fields_set or effort != row.reasoning_effort:
+                    kwargs["reasoning_effort"] = effort
+                if "context_budget" in fields_set or budget != row.context_budget:
+                    kwargs["context_budget"] = budget
+        else:
+            if "reasoning_effort" in fields_set:
+                raw = None if reasoning_effort is None else str(reasoning_effort)
+                kwargs["reasoning_effort"] = _normalize_reasoning_effort(
+                    str(main_model_for_effort), raw
+                )
+            elif "main" in fields_set:
+                snapped = _snap_reasoning_effort(
+                    str(main_model_for_effort), getattr(row, "reasoning_effort", None)
+                )
+                if snapped != (getattr(row, "reasoning_effort", None) or None):
+                    kwargs["reasoning_effort"] = snapped
+            if "context_budget" in fields_set:
+                raw_budget = context_budget if isinstance(context_budget, int) else None
+                kwargs["context_budget"] = normalize_context_budget(
+                    str(main_model_for_effort), raw_budget
+                )
+            elif "main" in fields_set:
+                snapped_budget = snap_context_budget(
+                    str(main_model_for_effort), getattr(row, "context_budget", None)
+                )
+                stored_budget = getattr(row, "context_budget", None) or None
+                if snapped_budget != stored_budget:
+                    kwargs["context_budget"] = snapped_budget
 
         updated = await self._repo.update(profile_id, user_id=user_id, **kwargs)
         assert updated is not None
         default_id = await self._default_id(user_id)
-        view = await self._owned_view(updated, is_default=(updated.id == default_id))
+        view = await self._owned_view(
+            user_id, updated, is_default=(updated.id == default_id)
+        )
         if fields_set & {"main", "worker"}:
             from agentcore.llm.model_visibility import byok_refs_from_slots
 
@@ -668,7 +929,9 @@ class LlmModelProfileService:
             )
             if inspect.isawaitable(maybe):
                 await maybe
-        if not (fields_set & {"main", "worker"}):
+        if is_local_mode() or not (fields_set & {"main", "worker"}):
+            # Local writes never perform reachability probes (some protocols bill
+            # them); explicit connectivity tests remain a separate user action.
             return view
         warn_slots: list[tuple[str, ProfileSlot]] = []
         if view.main is not None:
@@ -728,14 +991,21 @@ class LlmModelProfileService:
     async def set_default(self, user_id: str, profile_id: str) -> ModelProfileView:
         if is_system_profile_id(profile_id):
             await self._users.set_default_model_profile(user_id, profile_id)
-            return self._view_system(profile_id, is_default=True)
+            local_main = (
+                await self._local_default_slot(user_id) if is_local_mode() else None
+            )
+            return self._view_system(
+                profile_id, is_default=True, local_main=local_main
+            )
         row = await self._repo.get(profile_id, user_id=user_id)
         if row is None:
             raise NotFoundError("模型组合不存在")
         if row.kind == "implicit":
             raise ValidationError("不能将隐式组合设为账号默认")
+        if is_local_mode():
+            await self._expand_row(user_id, row)
         await self._users.set_default_model_profile(user_id, profile_id)
-        return await self._owned_view(row, is_default=True)
+        return await self._owned_view(user_id, row, is_default=True)
 
     async def ensure_profile_usable(self, user_id: str, profile_id: str) -> str:
         """Return an assembly id that this account may pin. Official recipes stay virtual."""
@@ -744,14 +1014,41 @@ class LlmModelProfileService:
         row = await self._repo.get(profile_id, user_id=user_id)
         if row is None:
             raise ValidationError("所选能力不存在或不属于你")
+        if is_local_mode():
+            await self._expand_row(user_id, row)
         return profile_id
 
     async def _expand_row(self, user_id: str, row: LlmModelProfile) -> ExpandedProfile:
         main_slot = _slot_from_row(row.main_origin, row.main_model, row.main_provider_id)
+        if is_local_mode():
+            if row.main_origin not in ("byok", "magpie"):
+                raise ValidationError("请选择直连或 Magpie 主模型；不会替换旧来源")
+            if main_slot is None:
+                if row.main_origin != "magpie" or row.main_provider_id is not None:
+                    raise ValidationError("所选主模型为空，请重新选择；不会替换来源")
+                # Newly copied local recipes have no model selection yet.
+                initial = await _provider_first_fallback(
+                    self._session, user_id, allow_first_magpie=True
+                )
+                main_slot = ProfileSlot(initial.origin, initial.model, initial.provider_id)
         assert main_slot is not None
         main = await _live_selection(self._session, user_id, main_slot)
         worker_slot = _slot_from_row(row.worker_origin, row.worker_model, row.worker_provider_id)
+        if is_local_mode() and (
+            row.worker_origin not in (None, "byok", "magpie")
+            or (worker_slot is None and (row.worker_origin or row.worker_provider_id))
+        ):
+            raise ValidationError("请重新选择 worker 模型，或设为跟随主模型；不会替换来源")
         worker = await _live_selection(self._session, user_id, worker_slot) if worker_slot else None
+        if is_local_mode() and main.origin == "magpie":
+            effort, budget = await _local_model_knobs(
+                main.model,
+                getattr(row, "reasoning_effort", None),
+                getattr(row, "context_budget", None),
+            )
+        else:
+            effort = _snap_reasoning_effort(main.model, getattr(row, "reasoning_effort", None))
+            budget = snap_context_budget(main.model, getattr(row, "context_budget", None))
         kind: ProfileKind = "implicit" if row.kind == "implicit" else "user"
         return ExpandedProfile(
             profile_id=row.id,
@@ -759,15 +1056,27 @@ class LlmModelProfileService:
             kind=kind,
             main=main,
             worker=worker,
-            reasoning_effort=_snap_reasoning_effort(
-                main.model, getattr(row, "reasoning_effort", None)
-            ),
-            context_budget=snap_context_budget(main.model, getattr(row, "context_budget", None)),
+            reasoning_effort=effort,
+            context_budget=budget,
         )
 
     async def _expand_platform_default(
         self, user_id: str, profile_id: str | None
     ) -> ExpandedProfile:
+        if is_local_mode():
+            from agentcore.assembly.recipes import capability_recipe_for_id
+
+            effective = profile_id or system_profile_default_id()
+            recipe = capability_recipe_for_id(effective)
+            return ExpandedProfile(
+                profile_id=effective,
+                name=recipe.name if recipe is not None else "本地模型", kind="system",
+                main=await _provider_first_fallback(
+                    self._session,
+                    user_id,
+                    allow_first_magpie=is_system_profile_id(profile_id),
+                ),
+            )
         model_id = _capability_main_model_id()
         if model_id is None or not platform_catalog_visible():
             return await self._expand_logical_fallback(user_id)
@@ -806,13 +1115,29 @@ class LlmModelProfileService:
         effective = profile_id or await self._default_id(user_id)
         if effective and not is_system_profile_id(effective):
             row = await self._repo.get(effective, user_id=user_id)
-            if row is not None and (getattr(row, "main_model", None) or "").strip():
+            if row is not None and (
+                is_local_mode() or (getattr(row, "main_model", None) or "").strip()
+            ):
                 return await self._expand_row(user_id, row)
+            if is_local_mode():
+                raise ValidationError("所选能力不存在或不属于你，请重新选择；不会替换来源")
         return await self._expand_platform_default(user_id, effective)
 
     async def expand_for_conversation(self, user_id: str, conv) -> ExpandedProfile:
         assembly_id = getattr(conv, "assembly_id", None) or None
-        base = await self.expand(user_id, assembly_id)
+        raw = getattr(conv, "model_override", None)
+        if is_local_mode() and raw is not None:
+            slot = _slot_from_mapping(raw.get("main") if isinstance(raw, dict) else None)
+            if slot is None:
+                raise ValidationError("请选择明确的直连或 Magpie 会话模型；不会替换旧来源")
+            # A new explicit override may replace an old profile without expanding its payer.
+            base = ExpandedProfile(
+                profile_id=assembly_id or await self._default_id(user_id) or "",
+                name="会话模型", kind="implicit",
+                main=ModelSelection(slot.model, slot.origin, slot.provider_id),
+            )
+        else:
+            base = await self.expand(user_id, assembly_id)
         return await self._overlay_conversation_model(user_id, base, conv)
 
     async def normalize_conversation_override(self, user_id: str, override) -> dict:
@@ -831,8 +1156,13 @@ class LlmModelProfileService:
                 provider_id=override.worker.provider_id,
             )
             await self._validate_slot(user_id, worker, label="worker")
-        effort = _normalize_reasoning_effort(main.model, override.reasoning_effort)
-        budget = normalize_context_budget(main.model, override.context_budget)
+        if is_local_mode() and main.origin == "magpie":
+            effort, budget = await _local_model_knobs(
+                main.model, override.reasoning_effort, override.context_budget, validate=True
+            )
+        else:
+            effort = _normalize_reasoning_effort(main.model, override.reasoning_effort)
+            budget = normalize_context_budget(main.model, override.context_budget)
         return {
             "main": {
                 "origin": main.origin,
@@ -860,7 +1190,10 @@ class LlmModelProfileService:
         if main_slot is None:
             return base
         main = await _live_selection(self._session, user_id, main_slot)
-        worker_slot = _slot_from_mapping(raw.get("worker") if isinstance(raw, dict) else None)
+        worker_raw = raw.get("worker") if isinstance(raw, dict) else None
+        worker_slot = _slot_from_mapping(worker_raw)
+        if is_local_mode() and worker_raw is not None and worker_slot is None:
+            raise ValidationError("请重新选择会话 worker 模型，或设为跟随主模型")
         worker = (
             await _live_selection(self._session, user_id, worker_slot)
             if worker_slot is not None
@@ -868,12 +1201,18 @@ class LlmModelProfileService:
         )
         effort_raw = raw.get("reasoning_effort") if isinstance(raw, dict) else None
         budget_raw = raw.get("context_budget") if isinstance(raw, dict) else None
-        effort = _snap_reasoning_effort(
-            main.model, effort_raw if isinstance(effort_raw, str) else None
-        )
-        budget = snap_context_budget(
-            main.model, budget_raw if isinstance(budget_raw, int) else None
-        )
+        if is_local_mode() and main.origin == "magpie":
+            effort, budget = await _local_model_knobs(
+                main.model, effort_raw if isinstance(effort_raw, str) else None,
+                budget_raw if isinstance(budget_raw, int) else None,
+            )
+        else:
+            effort = _snap_reasoning_effort(
+                main.model, effort_raw if isinstance(effort_raw, str) else None
+            )
+            budget = snap_context_budget(
+                main.model, budget_raw if isinstance(budget_raw, int) else None
+            )
         return replace(
             base,
             main=main,

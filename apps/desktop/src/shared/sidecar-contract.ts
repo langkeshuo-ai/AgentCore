@@ -959,6 +959,24 @@ export type SidecarDeliverQueuedToCaptainAck =
   | { status: "no_captain" }
   | { status: "not_found" };
 
+/** 把已排队的这句话引导进当前回合（经典 steer / 协调插话）。 */
+export interface SidecarSteerQueuedTurnRequest {
+  rootId: string;
+  subpath?: string;
+  conversationId: string;
+  queueId: string;
+}
+
+/**
+ * ``no_live_turn`` = 当前没有在跑的回合；``no_steer_window`` = 当前回合已收口；
+ * 两者条目仍在队里。``not_found`` = 已不在队。
+ */
+export type SidecarSteerQueuedTurnAck =
+  | { status: "delivered" }
+  | { status: "no_live_turn" }
+  | { status: "no_steer_window" }
+  | { status: "not_found" };
+
 /** 本机 outbox 未同步回合的投影自足摘要（recovery → renderer D5，不透传 journal）。 */
 export interface SidecarUnsyncedTurnSummary {
   user_message_id: string;
@@ -1056,6 +1074,7 @@ export const SIDECAR_CHANNELS = {
   listQueuedTurns: "sidecar:listQueuedTurns",
   reorderQueuedTurns: "sidecar:reorderQueuedTurns",
   deliverQueuedTurnToCaptain: "sidecar:deliverQueuedTurnToCaptain",
+  steerQueuedTurn: "sidecar:steerQueuedTurn",
   editQueuedTurn: "sidecar:editQueuedTurn",
   occupancy: "sidecar:occupancy",
   resume: "sidecar:resume",
@@ -1117,6 +1136,13 @@ export interface SidecarApi {
   deliverQueuedTurnToCaptain(
     req: SidecarDeliverQueuedToCaptainRequest,
   ): Promise<SidecarDeliverQueuedToCaptainAck>;
+  /**
+   * 把已排队的话引导进当前回合。``no_live_turn`` / ``no_steer_window`` 时条目仍在队里。
+   * ``not_found`` = 已不在队。无进程须 reject。
+   */
+  steerQueuedTurn(
+    req: SidecarSteerQueuedTurnRequest,
+  ): Promise<SidecarSteerQueuedTurnAck>;
   /** 就地改正文 / 附件 / @。``not_found`` = 已开跑。 */
   editQueuedTurn(
     req: SidecarEditQueuedTurnRequest,

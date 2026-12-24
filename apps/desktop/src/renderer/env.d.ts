@@ -3,8 +3,10 @@
 import type { BrowserApi } from "@shared/browser-contract";
 import type { DeviceIdentityApi } from "@shared/device-identity-contract";
 import type { FloatWindowApi } from "@shared/float-window-contract";
+import type { GitHubApi } from "@shared/github-contract";
 import type { HostApi } from "@shared/host-contract";
 import type { FsApi } from "@shared/ipc-contract";
+import type { LocalSkillsApi } from "@shared/local-skills-contract";
 import type { LocalStoreApi } from "@shared/local-store-contract";
 import type { LogApi } from "@shared/log-contract";
 import type { McpApi } from "@shared/mcp-contract";
@@ -18,6 +20,8 @@ import type { UpdaterApi } from "@shared/updater-contract";
 import type { WindowApi } from "@shared/window-contract";
 
 declare global {
+  const __LOCAL_RUNTIME__: boolean;
+
   interface ImportMetaEnv {
     readonly VITE_API_URL?: string;
     /** Capacitor 发版才为 true；缺 google-services.json 时不得 register 推送。 */
@@ -30,6 +34,10 @@ declare global {
   interface Window {
     /** 履约通道 device_id（userData 持久化）；仅 Electron。 */
     deviceIdentityApi?: DeviceIdentityApi;
+    /** 自用桌面构建的 GitHub CLI 桥；浏览器 / 测试环境可能缺失。 */
+    githubApi?: GitHubApi;
+    /** 只读扫描本机 SKILL.md 元数据；仅 Electron。 */
+    localSkillsApi?: LocalSkillsApi;
     fsApi: FsApi;
     sidecarApi: SidecarApi;
     /** Main-process outbox writeback + auth refresh (Electron only). */

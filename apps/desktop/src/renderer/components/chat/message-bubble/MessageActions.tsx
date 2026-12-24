@@ -1,6 +1,9 @@
 import { IconButton } from "@/components/ui";
 import { SimpleTooltip } from "@/components/ui/tooltip";
-import { useDuplicateConversation } from "@/hooks/useConversations";
+import {
+  useCopyLatestTurnArchive,
+  useDuplicateConversation,
+} from "@/hooks/useConversations";
 import { useChatPaneId } from "@/lib/chatPane";
 import { formatMessageTime } from "@/lib/format";
 import { notifyError } from "@/lib/toast";
@@ -64,6 +67,38 @@ export function RegenerateMessageAction({
  * Assistant footer clone — copy through this message into a new conversation.
  * Non-destructive (original unchanged); cutoff is this bubble.
  */
+export function CopyArchivedTurnAction() {
+  const conversationId = useChatPaneId();
+  const switchConversation = useConversationStore((s) => s.switchConversation);
+  const navigate = useNavigate();
+  const copyMutation = useCopyLatestTurnArchive();
+
+  if (!conversationId) return null;
+  return (
+    <SimpleTooltip label="复制最近历史轮次为新对话">
+      <IconButton
+        size="sm"
+        aria-label="复制历史轮次"
+        disabled={copyMutation.isPending}
+        onClick={() =>
+          copyMutation.mutate(
+            { id: conversationId },
+            {
+              onSuccess: (conv) => {
+                switchConversation(conv.id);
+                navigate(`/conversations/${conv.id}`);
+              },
+              onError: (err) => notifyError(err, "复制历史轮次失败"),
+            },
+          )
+        }
+      >
+        <GitFork size={14} />
+      </IconButton>
+    </SimpleTooltip>
+  );
+}
+
 export function CloneMessageAction({ messageId }: { messageId: string }) {
   const conversationId = useChatPaneId();
   const switchConversation = useConversationStore((s) => s.switchConversation);

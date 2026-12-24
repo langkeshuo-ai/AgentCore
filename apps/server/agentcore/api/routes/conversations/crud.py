@@ -163,6 +163,7 @@ async def create_conversation(
     user: AuthUser,
     repo: ConversationRepository = Depends(get_conversation_repo),
     folder_repo: FolderRepository = Depends(get_folder_repo),
+    msg_repo: MessageRepository = Depends(get_message_repo),
 ):
     """Create a conversation; optionally idempotent on ``client_request_id``.
 
@@ -188,15 +189,24 @@ async def create_conversation(
         created = conv is None
 
     if conv is None:
-        # A non-null target folder must be one of the user's own live folders (else
-        # 404), mirroring the move endpoint so a chat can never be born in someone
-        # else's or a deleted folder.
-        if body.folder_id is not None:
-            folder = await folder_repo.get_accessible(body.folder_id, user_id=user.user_id)
+        parent_id = str(body.parent_conversation_id) if body.parent_conversation_id else None
+        side_owner_id = str(body.side_chat_owner_id) if body.side_chat_owner_id else None
+        folder_id = body.folder_id
+        if parent_id is not None or side_owner_id is not None:
+            folder_id = await repo.relationship_folder(
+                user_id=user.user_id,
+                folder_id=folder_id,
+                parent_conversation_id=parent_id,
+                side_chat_owner_id=side_owner_id,
+                inherit_folder="folder_id" not in body.model_fields_set,
+            )
+        # Resolve the inherited birth project before its normal write-access gate.
+        if folder_id is not None:
+            folder = await folder_repo.get_accessible(folder_id, user_id=user.user_id)
             if not folder:
                 raise NotFoundError("文件夹不存在")
             access = await resolve_desk_access(
-                folder_repo._session, folder_id=body.folder_id, user_id=user.user_id
+                folder_repo._session, folder_id=folder_id, user_id=user.user_id
             )
             if access is None or not access.can_write:
                 raise AuthorizationError("只读成员不能在此文件夹新建对话")
@@ -226,12 +236,18 @@ async def create_conversation(
             )
         # Project chats inherit the project's workspace — never write session-level
         # local_* / container columns. 裸聊 keeps desktop local-first intent.
-        container_root = body.local_container_root_id if body.folder_id is None else None
+        container_root = body.local_container_root_id if folder_id is None else None
+        if container_root:
+            from agentcore.workspace.root_device import register_root_device
+
+            await register_root_device(repo._session, user.user_id, container_root)
         if client_request_id is None:
             conv = await repo.create(
                 user_id=user.user_id,
                 title=body.title,
-                folder_id=body.folder_id,
+                folder_id=folder_id,
+                parent_conversation_id=parent_id,
+                side_chat_owner_id=side_owner_id,
                 local_container_root_id=container_root,
                 permission_axes=axes,
                 assembly_id=pin,
@@ -243,13 +259,39 @@ async def create_conversation(
                 user_id=user.user_id,
                 client_request_id=client_request_id,
                 title=body.title,
-                folder_id=body.folder_id,
+                folder_id=folder_id,
+                parent_conversation_id=parent_id,
+                side_chat_owner_id=side_owner_id,
                 local_container_root_id=container_root,
                 permission_axes=axes,
                 assembly_id=pin,
                 model_override=override_payload,
                 delegate_mode=body.delegate_mode,
             )
+
+    # Capy-style side chat: start with a snapshot of the owner transcript so the
+    # side pane shows the same conversation and the model no longer needs the
+    # live owner window. Legacy side chats keep the live-window fallback.
+    if conv.side_chat_owner_id and not getattr(conv, "side_chat_context_copied", False):
+        conv_id = conv.id
+        owner_id = conv.side_chat_owner_id
+        try:
+            if await msg_repo.count_by_conversation(conv_id) == 0:
+                conv.side_chat_context_copied = True
+                await msg_repo.copy_side_chat_history(
+                    owner_id, conv_id, commit=False
+                )
+                await repo._session.commit()
+        except Exception:
+            logger.exception(
+                "side_chat.copy_history_failed",
+                conversation_id=conv_id,
+                owner_id=owner_id,
+            )
+            await repo._session.rollback()
+            conv = await repo.get_by_id(conv_id, user_id=user.user_id)
+            if conv is None:
+                raise
 
     # The create itself was invisible in production: the 8 duplicate-conversation
     # reports over 7 days could only be reconstructed from what the chats later
@@ -263,6 +305,14 @@ async def create_conversation(
         client_request_id=client_request_id,
         idempotent_hit=not created,
     )
+    if conv.side_chat_owner_id:
+        count = await msg_repo.count_by_conversation(conv.id)
+        previews = await msg_repo.previews_for_conversations([conv.id])
+        return conversation_summary_from_orm(
+            conv,
+            message_count=count,
+            last_message_preview=previews.get(conv.id),
+        )
     return conversation_summary_from_orm(conv)
 
 
@@ -615,6 +665,26 @@ async def get_conversation(
     return await _orm_summary(repo, user.user_id, conv, first_user_message=first_user)
 
 
+@router.post("/{conversation_id}/save-to-sidebar", response_model=ConversationSummary)
+async def save_side_chat_to_sidebar(
+    conversation_id: str,
+    user: AuthUser,
+    repo: ConversationRepository = Depends(get_conversation_repo),
+):
+    conv = await repo.save_side_chat(conversation_id, user_id=user.user_id)
+    return await _orm_summary(repo, user.user_id, conv)
+
+
+@router.post("/{conversation_id}/detach-side-chat", response_model=ConversationSummary)
+async def detach_side_chat(
+    conversation_id: str,
+    user: AuthUser,
+    repo: ConversationRepository = Depends(get_conversation_repo),
+):
+    conv = await repo.detach_side_chat(conversation_id, user_id=user.user_id)
+    return await _orm_summary(repo, user.user_id, conv)
+
+
 @router.post("/{conversation_id}/auto-title", response_model=AutoTitleResponse)
 async def auto_title_conversation(
     conversation_id: str,
@@ -699,6 +769,7 @@ async def update_conversation(
     body: UpdateConversationRequest,
     user: AuthUser,
     repo: ConversationRepository = Depends(get_conversation_repo),
+    folder_repo: FolderRepository = Depends(get_folder_repo),
 ):
     # Patch only the fields the client sent: an omitted field is left untouched.
     fields = body.model_fields_set
@@ -707,13 +778,52 @@ async def update_conversation(
         raise NotFoundError("对话不存在")
     shared_write = fields & {
         "title",
+        "folder_id",
         "deep_research_auto",
         "assembly_id",
         "model_override",
         "delegate_mode",
+        "side_chat_auto_delivery",
     }
     if shared_write:
         await _require_conversation_write(conversation_id, user.user_id, repo._session)
+    if "side_chat_auto_delivery" in fields:
+        if fields != {"side_chat_auto_delivery"}:
+            raise ConflictError("自动传递设置请单独提交")
+        from agentcore.conversation.auto_delivery import set_policy
+
+        await set_policy(
+            repo._session, conv, user.user_id,
+            body.side_chat_auto_delivery.model_dump() if body.side_chat_auto_delivery else None,
+        )
+    if "folder_id" in fields:
+        # Validate the destination before any other setter can commit, so a refused
+        # move never leaves a half-applied PATCH behind. Same write gate as create.
+        target_folder_id = str(body.folder_id) if body.folder_id is not None else None
+        if target_folder_id is not None:
+            folder = await folder_repo.get_accessible(
+                target_folder_id, user_id=user.user_id
+            )
+            if not folder:
+                raise NotFoundError("文件夹不存在")
+            access = await resolve_desk_access(
+                repo._session, folder_id=target_folder_id, user_id=user.user_id
+            )
+            if access is None or not access.can_write:
+                raise AuthorizationError("只读成员不能把对话移入此文件夹")
+        updated = await repo.set_folder(
+            conversation_id, target_folder_id, user_id=user.user_id
+        )
+        conv = updated
+    if "parent_conversation_id" in fields:
+        # Validate before any title/config setter can commit. The graph lock and
+        # edge write share this transaction; a parent-only PATCH commits below.
+        conv = await repo.set_parent(
+            conversation_id,
+            str(body.parent_conversation_id) if body.parent_conversation_id else None,
+            user_id=user.user_id,
+            commit=False,
+        )
     if "title" in fields and body.title is not None:
         conv = await repo.update_title(conversation_id, body.title, user_id=user.user_id)
     # Sidebar housekeeping toggles (对话基础功能补齐): pin floats the row to the top,
@@ -769,6 +879,9 @@ async def update_conversation(
         )
         if updated:
             conv = updated
+    if "parent_conversation_id" in fields:
+        await repo._session.commit()
+        await repo._session.refresh(conv)
     return await _orm_summary(repo, user.user_id, conv)
 
 

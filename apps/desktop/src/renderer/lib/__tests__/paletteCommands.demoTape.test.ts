@@ -177,7 +177,7 @@ describe("paletteCommands · 前往发现性", () => {
     expect(baseCtx.navigate).toHaveBeenCalledWith("/toolbox/mine/skills");
   });
 
-  it("搜 MCP 落到 MCP，搜官方落到官方", () => {
+  it("搜 MCP 落到 MCP，不再保留指向工具区的假「官方」入口", () => {
     const cmds = buildPaletteCommands(baseCtx);
     expect(cmds.find((c) => c.id === "nav-tools")).toBeUndefined();
     const guidelines = cmds.find((c) => c.id === "nav-guidelines");
@@ -193,13 +193,18 @@ describe("paletteCommands · 前往发现性", () => {
     expect(commandMatches(mcp, "MCP")).toBe(true);
     mcp.run();
     expect(baseCtx.navigate).toHaveBeenCalledWith("/toolbox/mcp");
-    const official = cmds.find((c) => c.id === "nav-official");
-    expect(official).toBeTruthy();
-    if (!official) return;
-    expect(commandMatches(official, "官方")).toBe(true);
-    expect(commandMatches(official, "开场工具")).toBe(true);
-    official.run();
-    expect(baseCtx.navigate).toHaveBeenCalledWith("/toolbox#tools");
+    expect(cmds.some((c) => c.id === "nav-official")).toBe(false);
+  });
+
+  it("keeps 能力 only where the toolbox is unavailable", () => {
+    expect(
+      buildPaletteCommands(baseCtx).some((c) => c.id === "nav-settings-model"),
+    ).toBe(false);
+    expect(
+      buildPaletteCommands({ ...baseCtx, restrictNarrow: true }).some(
+        (c) => c.id === "nav-settings-model",
+      ),
+    ).toBe(true);
   });
 
   it("不再有自动化 / 收件箱 / 工作流命令", () => {
@@ -232,29 +237,18 @@ describe("paletteCommands · 设置深链", () => {
     expect(cmds.some((c) => c.id === "nav-settings-appearance")).toBe(false);
   });
 
-  it("opens 设置 · 联网搜索", () => {
+  it("hides the retired cloud search and store commands", () => {
     const cmds = buildPaletteCommands(baseCtx);
-    const search = cmds.find((c) => c.id === "nav-settings-search");
-    expect(search).toBeTruthy();
-    if (!search) return;
-    expect(search.title).toBe("设置 · 联网搜索");
-    search.run();
-    expect(baseCtx.navigate).toHaveBeenCalledWith("/more/search");
-    expect(commandMatches(search, "联网搜索")).toBe(true);
-    expect(commandMatches(search, "DeepSeek")).toBe(true);
-    expect(commandMatches(search, "SearXNG")).toBe(false);
+    expect(cmds.some((c) => c.id === "nav-settings-search")).toBe(false);
+    expect(cmds.some((c) => c.id === "nav-store")).toBe(false);
+    expect(cmds.find((c) => c.id === "nav-settings-account")?.title).toBe(
+      "设置 · GitHub",
+    );
   });
 
-  it("opens 设置 · 订阅", () => {
+  it("hides 设置 · 订阅 from the private local palette", () => {
     const cmds = buildPaletteCommands(baseCtx);
-    const subscription = cmds.find((c) => c.id === "nav-settings-subscription");
-    expect(subscription).toBeTruthy();
-    if (!subscription) return;
-    expect(subscription.title).toBe("设置 · 订阅");
-    expect(commandMatches(subscription, "订阅")).toBe(true);
-    expect(commandMatches(subscription, "赞助")).toBe(true);
-    subscription.run();
-    expect(baseCtx.navigate).toHaveBeenCalledWith("/more/subscription");
+    expect(cmds.some((c) => c.id === "nav-settings-subscription")).toBe(false);
   });
 });
 

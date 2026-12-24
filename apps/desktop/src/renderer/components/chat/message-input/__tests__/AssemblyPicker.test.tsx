@@ -5,13 +5,25 @@
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useComposerProfileDraftStore } from "@/lib/composerModelProfile";
-import type { LlmModelProfileView } from "@/services/llmModelProfiles";
+import { notifyError } from "@/lib/toast";
+import {
+  type LlmModelProfileView,
+  rememberAssemblySelection,
+} from "@/services/llmModelProfiles";
 import { useConversationStore } from "@/stores/conversation";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AssemblyPicker } from "../AssemblyPicker";
+
+vi.mock("@/lib/toast", () => ({ notifyError: vi.fn() }));
 
 const conversations = vi.hoisted(() => ({
   rows: [] as { id: string; assemblyId: string | null }[],
@@ -105,6 +117,20 @@ describe("AssemblyPicker", () => {
 
   afterEach(() => {
     cleanup();
+  });
+
+  it("retains the draft selection if saving the default fails", async () => {
+    useConversationStore.setState({ currentConversationId: null });
+    vi.mocked(rememberAssemblySelection).mockRejectedValueOnce(
+      new Error("denied"),
+    );
+    vi.mocked(notifyError).mockClear();
+    renderPicker();
+    fireEvent.click(screen.getByRole("button", { name: "能力：写稿" }));
+    fireEvent.click(screen.getByRole("button", { name: "完整" }));
+    await waitFor(() => expect(notifyError).toHaveBeenCalled());
+    expect(useComposerProfileDraftStore.getState().assemblyId).toBeNull();
+    expect(screen.getByRole("button", { name: "能力：写稿" })).toBeTruthy();
   });
 
   it("标准完整极简在前，官方带一行说明，不标默认", () => {

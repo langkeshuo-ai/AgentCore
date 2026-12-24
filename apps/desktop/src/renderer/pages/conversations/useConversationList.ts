@@ -10,6 +10,7 @@ import {
   type FolderMeta,
   dedupeFoldersByLocalBinding,
 } from "@/services/folders";
+import { isSidebarConversation } from "@/lib/sidebarRailVisibility";
 import { UNGROUPED_KEY } from "@/stores/folders";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "react-router-dom";
@@ -96,13 +97,15 @@ export function useConversationList(
   selected: string,
   folders: readonly FolderMeta[],
 ) {
-  const conversations = useConversations();
+  const allConversations = useConversations();
+  const conversations = useMemo(() => allConversations.filter(isSidebarConversation), [allConversations]);
   const [query, setQuery] = useState("");
   const [staleOnly, setStaleOnly] = useState(false);
 
   const isArchivedView = selected === ARCHIVED_KEY;
   const archivedQuery = useArchivedConversations(true);
-  const archived = archivedQuery.data ?? EMPTY_CONVERSATIONS;
+  const archivedRows = archivedQuery.data ?? EMPTY_CONVERSATIONS;
+  const archived = useMemo(() => archivedRows.filter(isSidebarConversation), [archivedRows]);
 
   // Fetched unconditionally like the archived list — the left rail shows a count
   // badge for「最近删除」whether or not that view is the selected one. Deleted chats

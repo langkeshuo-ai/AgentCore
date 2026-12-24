@@ -1,78 +1,35 @@
-"""FastAPI application entry point."""
+"""API entry point with a lightweight security preflight.
+
+Uvicorn and callers still load ``agentcore.main:app``. Only accessing ``app``
+assembles the HTTP application; importing startup guards must not load routes,
+workers or database repositories before configuration can be validated.
+"""
+
+from __future__ import annotations
 
 import asyncio
 import contextlib
-import logging
 import math
 import os
 from contextlib import asynccontextmanager
+from threading import Lock
+from typing import TYPE_CHECKING
 
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-
-from agentcore.api.routes import (
-    account,
-    admin,
-    auth,
-    autonomy,
-    capabilities,
-    conversations,
-    demo_tape,
-    devices,
-    documents,
-    envelope_switches,
-    favicon,
-    files,
-    folders,
-    fulfill,
-    git_credentials,
-    inference,
-    llm_model_profiles,
-    llm_providers,
-    mcp_servers,
-    messages,
-    model_catalog,
-    notices,
-    preview,
-    realtime,
-    search,
-    search_providers,
-    seats,
-    sharing,
-    skill_catalog,
-    skill_store,
-    system,
-    tool_switches,
-    usage,
-    users,
-    workspaces,
-)
-from agentcore.auth.retention import refresh_token_retention_loop
 from agentcore.config import settings
-from agentcore.config.auth import dev_cors_origin_regex
-from agentcore.conversation.compaction import shutdown_compaction
+from agentcore.config.local import is_local_mode
 from agentcore.core.errors import AgentCoreError, wire_moments
 from agentcore.core.logging import get_logger, setup_logging
-from agentcore.db.migration_check import check_migrations
 from agentcore.mail.sender import is_smtp_configured
-from agentcore.middleware.client_version import ClientMinVersionMiddleware
-from agentcore.middleware.csrf import CsrfMiddleware
-from agentcore.middleware.errors import JSONErrorMiddleware
-from agentcore.middleware.origin_device import OriginDeviceMiddleware
-from agentcore.middleware.rate_limit import AuthRateLimitMiddleware
-from agentcore.middleware.request_attribution import RequestAttributionMiddleware
-from agentcore.runtime.audit_retention import audit_retention_loop
-from agentcore.runtime.session_retention import session_retention_loop
-from agentcore.runtime.stream_state_retention import stream_state_retention_loop
-from agentcore.runtime.suspension.retention import paused_turn_retention_loop
 from agentcore.security.keys import KeyEncryptor
-from agentcore.tools.builtin.web.search_backend import (
-    aclose_search_backend,
-    probe_search_at_startup,
-)
-from agentcore.workspace.retention import retention_loop
 
-logger = logging.getLogger(__name__)
+if TYPE_CHECKING:
+    from fastapi import FastAPI
+
+    app: FastAPI
+
+_app_lock = Lock()
+
+logger = get_logger(__name__)
 
 # Known placeholder secrets that must never reach production.
 _INSECURE_SECRETS = {
@@ -301,6 +258,27 @@ def _validate_production_security() -> None:
 async def lifespan(app: FastAPI):
     setup_logging()
     _validate_production_security()
+    # These services belong to the running API, not security/launcher preflight.
+    from agentcore.api.routes import magpie, system
+    from agentcore.auth.retention import refresh_token_retention_loop
+    from agentcore.conversation.compaction import shutdown_compaction
+    from agentcore.db.migration_check import check_migrations
+    from agentcore.runtime.audit_retention import audit_retention_loop
+    from agentcore.runtime.session_retention import session_retention_loop
+    from agentcore.runtime.stream_state_retention import stream_state_retention_loop
+    from agentcore.runtime.suspension.retention import paused_turn_retention_loop
+    from agentcore.tools.builtin.web.search_backend import (
+        aclose_search_backend,
+        probe_search_at_startup,
+    )
+    from agentcore.workspace.retention import retention_loop
+
+    if is_local_mode():
+        if settings.host != "127.0.0.1" or settings.debug:
+            raise RuntimeError("Local API requires 127.0.0.1 binding and debug disabled")
+        from agentcore.local_runtime.bootstrap import bootstrap_local_database
+
+        await bootstrap_local_database()
     # Cloud sandbox availability: first probe when config would enable execution
     # (the verdict then TTL-refreshes in the background — runsc can rot after boot).
     # Failure must not block boot — folds into ``code_execution_enabled_for`` so
@@ -327,8 +305,10 @@ async def lifespan(app: FastAPI):
         reload_platform_credential_pool_from_factory,
     )
 
-    await reload_platform_credential_pool_from_factory()
-    pool_refresh_task = asyncio.create_task(platform_credential_pool_refresh_loop())
+    pool_refresh_task: asyncio.Task | None = None
+    if not is_local_mode():
+        await reload_platform_credential_pool_from_factory()
+        pool_refresh_task = asyncio.create_task(platform_credential_pool_refresh_loop())
 
     # Background retention sweep (决策⑦): physically purge soft-deleted workspaces
     # past their grace period. Best-effort and self-contained; cancelled cleanly
@@ -510,9 +490,10 @@ async def lifespan(app: FastAPI):
                 seat_sweep_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await seat_sweep_task
-            pool_refresh_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await pool_refresh_task
+            if pool_refresh_task is not None:
+                pool_refresh_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await pool_refresh_task
             event_loop_lag_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await event_loop_lag_task
@@ -534,6 +515,7 @@ async def lifespan(app: FastAPI):
             from agentcore.llm.http_pool import aclose_llm_http_pool
 
             await aclose_llm_http_pool()
+            await magpie.magpie_connection.close()
             if settings.demo_tape_record_enabled:
                 from agentcore.demo_tape.recorder import uninstall_recorder
 
@@ -555,51 +537,6 @@ async def lifespan(app: FastAPI):
             )
 
 
-app = FastAPI(
-    title="AgentCore",
-    description="Multi-Agent AI Workspace API",
-    version=system.app_version(),
-    lifespan=lifespan,
-)
-
-# Middleware runs outermost-last-added: register the rate limiter first so CORS
-# wraps it and even a 429 response carries the CORS headers the browser needs.
-# Innermost: stamp http_method/path/req_id + client_platform/version onto the
-# same task that checkouts use (must sit inside BaseHTTPMiddleware so
-# contextvars are not stranded on a parent).
-app.add_middleware(RequestAttributionMiddleware)
-# Also innermost + pure ASGI: the turn task created by a route handler copies this
-# context, so CLIENT_TOOL ops can be pinned to the device that sent the request.
-app.add_middleware(OriginDeviceMiddleware)
-app.add_middleware(CsrfMiddleware)
-app.add_middleware(AuthRateLimitMiddleware)
-# Desktop + native mobile floors (426 CLIENT_TOO_OLD) before CSRF/rate-limit work;
-# still inside CORS so the rejection carries Access-Control-* headers.
-app.add_middleware(ClientMinVersionMiddleware)
-# Added just before CORS so it sits *inside* the CORS layer: an unhandled error
-# (anything not an AgentCoreError, e.g. a raw DB error) becomes a JSON 500 that
-# still flows back out through CORSMiddleware and gets the CORS headers — instead
-# of Starlette's outermost bare 500 that lacks them and surfaces as a misleading
-# CORS/network error in the browser.
-app.add_middleware(JSONErrorMiddleware)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.cors_origins,
-    # DEBUG only. A drifted local Vite origin (5173 taken → 5178) otherwise
-    # fails the browser preflight and the desktop heartbeat shows 「与服务器断开连接」
-    # while /readyz is healthy. Production passes None.
-    allow_origin_regex=dev_cors_origin_regex(debug=settings.debug),
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    # Downloads (导出对话 / workspace zips) carry the filename in Content-Disposition;
-    # browsers hide non-simple response headers cross-origin unless explicitly exposed,
-    # so the renderer can read the server's sanitized UTF-8 filename instead of guessing.
-    expose_headers=["Content-Disposition", "X-CSRF-Token"],
-)
-
-
-@app.exception_handler(AgentCoreError)
 async def agentcore_error_handler(request, exc: AgentCoreError):
     from fastapi.responses import JSONResponse
 
@@ -624,40 +561,129 @@ async def agentcore_error_handler(request, exc: AgentCoreError):
     )
 
 
-app.include_router(system.router)
-app.include_router(admin.router, prefix="/v1")
-app.include_router(account.router, prefix="/v1")
-app.include_router(auth.router, prefix="/v1")
-app.include_router(autonomy.router, prefix="/v1")
-app.include_router(tool_switches.router, prefix="/v1")
-app.include_router(envelope_switches.router, prefix="/v1")
-app.include_router(capabilities.router, prefix="/v1")
-app.include_router(conversations.router, prefix="/v1")
-app.include_router(demo_tape.router, prefix="/v1")
-app.include_router(devices.router, prefix="/v1")
-app.include_router(documents.router, prefix="/v1")
-app.include_router(favicon.router, prefix="/v1")
-app.include_router(files.router, prefix="/v1")
-app.include_router(folders.router, prefix="/v1")
-app.include_router(fulfill.router, prefix="/v1")
-app.include_router(git_credentials.router, prefix="/v1")
-app.include_router(mcp_servers.router, prefix="/v1")
-app.include_router(notices.router, prefix="/v1")
-app.include_router(preview.router, prefix="/v1")
-app.include_router(inference.router, prefix="/v1")
-app.include_router(llm_providers.router, prefix="/v1")
-app.include_router(llm_model_profiles.router, prefix="/v1")
-app.include_router(messages.router, prefix="/v1")
-app.include_router(model_catalog.router, prefix="/v1")
-app.include_router(realtime.router, prefix="/v1")
-app.include_router(search.router, prefix="/v1")
-app.include_router(search_providers.router, prefix="/v1")
-app.include_router(skill_catalog.router, prefix="/v1")
-app.include_router(skill_store.router, prefix="/v1")
-# Public shares: conversation manage under /v1, plus /shared/{token} (no auth).
-app.include_router(sharing.router, prefix="/v1")
-app.include_router(sharing.public_router)
-app.include_router(seats.router, prefix="/v1")
-app.include_router(usage.router, prefix="/v1")
-app.include_router(users.router, prefix="/v1")
-app.include_router(workspaces.router, prefix="/v1")
+def _create_app() -> FastAPI:
+    from fastapi import FastAPI
+    from fastapi.middleware.cors import CORSMiddleware
+
+    from agentcore.api.local_surface import install_local_surface
+    from agentcore.api.routes import (
+        account,
+        admin,
+        auth,
+        autonomy,
+        capabilities,
+        conversations,
+        demo_tape,
+        devices,
+        documents,
+        envelope_switches,
+        favicon,
+        files,
+        folders,
+        fulfill,
+        git_credentials,
+        inference,
+        llm_model_profiles,
+        llm_providers,
+        magpie,
+        mcp_servers,
+        messages,
+        model_catalog,
+        notices,
+        preview,
+        realtime,
+        search,
+        search_providers,
+        seats,
+        sharing,
+        skill_catalog,
+        skill_store,
+        system,
+        tool_switches,
+        usage,
+        users,
+        workspaces,
+    )
+    from agentcore.config.auth import dev_cors_origin_regex
+    from agentcore.middleware.client_version import ClientMinVersionMiddleware
+    from agentcore.middleware.csrf import CsrfMiddleware
+    from agentcore.middleware.errors import JSONErrorMiddleware
+    from agentcore.middleware.origin_device import OriginDeviceMiddleware
+    from agentcore.middleware.rate_limit import AuthRateLimitMiddleware
+    from agentcore.middleware.request_attribution import RequestAttributionMiddleware
+
+    api = FastAPI(
+        title="AgentCore",
+        description="Multi-Agent AI Workspace API",
+        version=system.app_version(),
+        lifespan=lifespan,
+    )
+    # Outermost-last-added: CORS must wrap errors and rate-limit responses.
+    # Attribution/device context stays innermost for turn-task inheritance.
+    api.add_middleware(RequestAttributionMiddleware)
+    api.add_middleware(OriginDeviceMiddleware)
+    api.add_middleware(CsrfMiddleware)
+    api.add_middleware(AuthRateLimitMiddleware)
+    api.add_middleware(ClientMinVersionMiddleware)
+    api.add_middleware(JSONErrorMiddleware)
+    api.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_origin_regex=dev_cors_origin_regex(debug=settings.debug),
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=["Content-Disposition", "X-CSRF-Token"],
+    )
+    api.add_exception_handler(AgentCoreError, agentcore_error_handler)
+    api.include_router(system.router)
+    api.include_router(admin.router, prefix="/v1")
+    api.include_router(account.router, prefix="/v1")
+    api.include_router(auth.router, prefix="/v1")
+    api.include_router(autonomy.router, prefix="/v1")
+    api.include_router(tool_switches.router, prefix="/v1")
+    api.include_router(envelope_switches.router, prefix="/v1")
+    api.include_router(capabilities.router, prefix="/v1")
+    api.include_router(conversations.router, prefix="/v1")
+    api.include_router(demo_tape.router, prefix="/v1")
+    api.include_router(devices.router, prefix="/v1")
+    api.include_router(documents.router, prefix="/v1")
+    api.include_router(favicon.router, prefix="/v1")
+    api.include_router(files.router, prefix="/v1")
+    api.include_router(folders.router, prefix="/v1")
+    api.include_router(fulfill.router, prefix="/v1")
+    api.include_router(git_credentials.router, prefix="/v1")
+    api.include_router(mcp_servers.router, prefix="/v1")
+    api.include_router(notices.router, prefix="/v1")
+    api.include_router(preview.router, prefix="/v1")
+    api.include_router(inference.router, prefix="/v1")
+    api.include_router(llm_providers.router, prefix="/v1")
+    api.include_router(magpie.router, prefix="/v1")
+    api.include_router(llm_model_profiles.router, prefix="/v1")
+    api.include_router(messages.router, prefix="/v1")
+    api.include_router(model_catalog.router, prefix="/v1")
+    api.include_router(realtime.router, prefix="/v1")
+    api.include_router(search.router, prefix="/v1")
+    api.include_router(search_providers.router, prefix="/v1")
+    api.include_router(skill_catalog.router, prefix="/v1")
+    api.include_router(skill_store.router, prefix="/v1")
+    # Public shares retain their separate non-/v1 route.
+    api.include_router(sharing.router, prefix="/v1")
+    api.include_router(sharing.public_router)
+    api.include_router(seats.router, prefix="/v1")
+    api.include_router(usage.router, prefix="/v1")
+    api.include_router(users.router, prefix="/v1")
+    api.include_router(workspaces.router, prefix="/v1")
+    # Register last: preserve API auth and never expose profile data.
+    install_local_surface(api)
+    return api
+
+
+def __getattr__(name: str) -> FastAPI:
+    if name != "app":
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    # Preserve one app even when two importers first access it concurrently.
+    with _app_lock:
+        if "app" not in globals():
+            globals()["app"] = _create_app()
+        return globals()["app"]

@@ -14,10 +14,12 @@ import { contextBudgetLabel, contextBudgetSteps } from "@/lib/contextBudget";
 import {
   type DefaultModelOption,
   type DefaultProviderGroup,
-  PLATFORM_POINTER_ID,
-  isPlatformGroupId,
+  decodePointer,
+  encodePointer,
+  isByokGroupId,
   modelInChannelCatalog,
   pointerValue,
+  slotGroupId,
 } from "@/lib/llmDefaults";
 import {
   channelHasListedModels,
@@ -101,9 +103,7 @@ export type ComposerModelShelfProps = {
 
 function providerIdOf(slot: ModelProfileSlot | null): string {
   if (!slot?.model) return "";
-  if (slot.origin === "platform" || !slot.provider_id)
-    return PLATFORM_POINTER_ID;
-  return slot.provider_id;
+  return slotGroupId(slot);
 }
 
 function isCustomSlot(
@@ -111,7 +111,7 @@ function isCustomSlot(
   slot: ModelProfileSlot | null,
 ): boolean {
   const pid = providerIdOf(slot);
-  if (!slot?.model || !pid || isPlatformGroupId(pid)) return false;
+  if (!slot?.model || !isByokGroupId(pid)) return false;
   const group = groups.find((g) => g.providerId === pid);
   return !modelInChannelCatalog(group, slot.model);
 }
@@ -244,11 +244,7 @@ export function ComposerModelShelf({
     if (busy || opt.available === false) return;
     clearCustomEdit();
     setQuery("");
-    emitSlot({
-      origin: isPlatformGroupId(pid) ? "platform" : "byok",
-      provider_id: isPlatformGroupId(pid) ? null : pid,
-      model: opt.model,
-    });
+    emitSlot(decodePointer(encodePointer(pid, opt.model)));
   };
 
   const pickFollow = () => {
@@ -265,7 +261,7 @@ export function ComposerModelShelf({
   };
 
   const emitCustom = (pid: string, text: string) => {
-    if (busy || isPlatformGroupId(pid)) return;
+    if (busy || !isByokGroupId(pid)) return;
     setEditingProviderId(pid);
     setDraft({ pid, text });
     const trimmed = text.trim();
@@ -614,14 +610,8 @@ function previewCatalog(
     .find((g) => g.providerId === pid)
     ?.models.find((m) => m.model === model);
   if (!option) return null;
-  return {
-    option,
-    slot: {
-      origin: isPlatformGroupId(pid) ? "platform" : "byok",
-      provider_id: isPlatformGroupId(pid) ? null : pid,
-      model: option.model,
-    },
-  };
+  const slot = decodePointer(encodePointer(pid, option.model));
+  return slot ? { option, slot } : null;
 }
 
 function effortChoice(
@@ -637,7 +627,10 @@ function effortChoice(
     id: "profile-reasoning-effort",
     label: "思考强度",
     value: stored.reasoning_effort ?? spec.default,
-    items: spec.options.map((token) => ({ value: token, label: token })),
+    items: [
+      ...(spec.default ? [] : [{ value: "", label: "默认（由模型决定）" }]),
+      ...spec.options.map((token) => ({ value: token, label: token })),
+    ],
     onChange: onPick,
   };
 }

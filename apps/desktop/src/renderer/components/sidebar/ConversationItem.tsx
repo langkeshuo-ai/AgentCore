@@ -1,3 +1,4 @@
+import { MoveConversationDialog } from "@/components/conversation/MoveConversationDialog";
 import { IconButton, SurfaceRow } from "@/components/ui";
 import {
   ContextMenu,
@@ -74,6 +75,8 @@ import {
   Columns2,
   Download,
   FileJson,
+  FolderOpen,
+  GitBranchPlus,
   MoreHorizontal,
   Pencil,
   Pin,
@@ -84,6 +87,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { ConversationCloudIcon } from "./ConversationWorkspaceModeIcon";
+import { CreateChildConversationDialog } from "./CreateChildConversationDialog";
 
 const PREVIEW_DELAY_MS = 500;
 const EMPTY_MESSAGES: Message[] = [];
@@ -120,6 +124,8 @@ export function ConversationItem({
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [creatingChild, setCreatingChild] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [draft, setDraft] = useState(conversation.title);
   const inputRef = useRef<HTMLInputElement>(null);
   const skipBlurRef = useRef(false);
@@ -347,273 +353,324 @@ export function ConversationItem({
   }
 
   return (
-    <ContextMenu onOpenChange={setContextMenuOpen}>
-      <Tooltip
-        open={previewVisible}
-        onOpenChange={(open) => {
-          if (!open) setPreviewVisible(false);
-        }}
-      >
-        <TooltipTrigger asChild>
-          <ContextMenuTrigger asChild>
-            <SurfaceRow
-              variant="sidebar"
-              active={isActive}
-              // 列表行比导航项低一档（h-8 vs 导航 h-9），让二级内容不占一级高度。
-              className={cn(
-                "touch-row h-8",
-                besideOpen && "bg-sidebar-accent/45",
-                className,
-              )}
-              onMouseEnter={() => {
-                setHovered(true);
-                if (!suppressPreview) {
-                  clearPreviewTimer();
-                  previewTimerRef.current = setTimeout(
-                    () => setPreviewVisible(true),
-                    PREVIEW_DELAY_MS,
-                  );
-                }
-              }}
-              onMouseLeave={() => {
-                setHovered(false);
-                clearPreviewTimer();
-                setPreviewVisible(false);
-              }}
-            >
-              {/* biome-ignore lint/a11y/useSemanticElements: 行内另有 DropdownMenuTrigger 的真 <button>，此可点击区不可套 <button>。 */}
-              <div
-                role="button"
-                tabIndex={0}
-                aria-current={isActive ? "page" : undefined}
-                aria-keyshortcuts={
-                  hotkeyIndex != null
-                    ? `${isMac ? "Meta" : "Control"}+${hotkeyIndex}`
-                    : undefined
-                }
-                className="flex min-w-0 flex-1 items-center gap-2 self-stretch rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                onClick={openConversation}
-                onDoubleClick={(e) => {
-                  e.preventDefault();
-                  startEdit();
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    openConversation();
+    <>
+      <ContextMenu onOpenChange={setContextMenuOpen}>
+        <Tooltip
+          open={previewVisible}
+          onOpenChange={(open) => {
+            if (!open) setPreviewVisible(false);
+          }}
+        >
+          <TooltipTrigger asChild>
+            <ContextMenuTrigger asChild>
+              <SurfaceRow
+                variant="sidebar"
+                active={isActive}
+                // 列表行比导航项低一档（h-8 vs 导航 h-9），让二级内容不占一级高度。
+                className={cn(
+                  "touch-row h-8",
+                  besideOpen && "bg-sidebar-accent/45",
+                  className,
+                )}
+                onMouseEnter={() => {
+                  setHovered(true);
+                  if (!suppressPreview) {
+                    clearPreviewTimer();
+                    previewTimerRef.current = setTimeout(
+                      () => setPreviewVisible(true),
+                      PREVIEW_DELAY_MS,
+                    );
                   }
                 }}
+                onMouseLeave={() => {
+                  setHovered(false);
+                  clearPreviewTimer();
+                  setPreviewVisible(false);
+                }}
               >
-                {/* Always reserve the group-header icon slot (size-3.5) so
+                {/* biome-ignore lint/a11y/useSemanticElements: 行内另有 DropdownMenuTrigger 的真 <button>，此可点击区不可套 <button>。 */}
+                <div
+                  role="button"
+                  tabIndex={0}
+                  aria-current={isActive ? "page" : undefined}
+                  aria-keyshortcuts={
+                    hotkeyIndex != null
+                      ? `${isMac ? "Meta" : "Control"}+${hotkeyIndex}`
+                      : undefined
+                  }
+                  className="flex min-w-0 flex-1 items-center gap-2 self-stretch rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  onClick={openConversation}
+                  onDoubleClick={(e) => {
+                    e.preventDefault();
+                    startEdit();
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      openConversation();
+                    }
+                  }}
+                >
+                  {/* Always reserve the group-header icon slot (size-3.5) so
                     titles share one column whether the row shows status, cloud,
                     or neither. */}
-                <span className="inline-flex size-3.5 shrink-0 items-center justify-center">
-                  {status ? (
-                    <SimpleTooltip
-                      label={status === "running" ? "执行中" : "等你决策"}
-                    >
-                      <span
-                        aria-label={
-                          status === "running" ? "执行中" : "等你决策"
-                        }
-                        className={`size-1.5 rounded-full ${
-                          status === "running"
-                            ? "animate-pulse bg-primary ring-2 ring-primary/40"
-                            : "bg-primary ring-2 ring-primary/25"
-                        }`}
-                      />
-                    </SimpleTooltip>
-                  ) : (
-                    showCloudIcon && <ConversationCloudIcon />
-                  )}
-                </span>
-                <span className="min-w-0 flex-1 truncate text-sidebar-list">
-                  {conversation.title}
-                </span>
-              </div>
-              {showHotkeyIndex ? (
-                <span
-                  aria-hidden
-                  className="w-3.5 shrink-0 text-center text-xs tabular-nums text-sidebar-muted"
-                >
-                  {hotkeyIndex}
-                </span>
-              ) : null}
-              {showRowActions ? (
-                <span className="flex shrink-0 items-center gap-0.5">
-                  <SimpleTooltip label="归档">
-                    <IconButton
-                      tone="sidebar"
-                      aria-label="归档"
-                      className={rowActionClass}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void handleArchive();
-                      }}
-                    >
-                      <Archive size={13} />
-                    </IconButton>
-                  </SimpleTooltip>
-                  <DropdownMenu open={moreOpen} onOpenChange={setMoreOpen}>
-                    <DropdownMenuTrigger asChild>
+                  <span className="inline-flex size-3.5 shrink-0 items-center justify-center">
+                    {status ? (
+                      <SimpleTooltip
+                        label={status === "running" ? "执行中" : "等你决策"}
+                      >
+                        <span
+                          aria-label={
+                            status === "running" ? "执行中" : "等你决策"
+                          }
+                          className={`size-1.5 rounded-full ${
+                            status === "running"
+                              ? "animate-pulse bg-primary ring-2 ring-primary/40"
+                              : "bg-primary ring-2 ring-primary/25"
+                          }`}
+                        />
+                      </SimpleTooltip>
+                    ) : (
+                      showCloudIcon && <ConversationCloudIcon />
+                    )}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-sidebar-list">
+                    {conversation.title}
+                  </span>
+                </div>
+                {showHotkeyIndex ? (
+                  <span
+                    aria-hidden
+                    className="w-3.5 shrink-0 text-center text-xs tabular-nums text-sidebar-muted"
+                  >
+                    {hotkeyIndex}
+                  </span>
+                ) : null}
+                {showRowActions ? (
+                  <span className="flex shrink-0 items-center gap-0.5">
+                    <SimpleTooltip label="归档">
                       <IconButton
                         tone="sidebar"
-                        aria-label="更多操作"
-                        title="更多"
+                        aria-label="归档"
                         className={rowActionClass}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleArchive();
+                        }}
+                      >
+                        <Archive size={13} />
+                      </IconButton>
+                    </SimpleTooltip>
+                    <DropdownMenu open={moreOpen} onOpenChange={setMoreOpen}>
+                      <DropdownMenuTrigger asChild>
+                        <IconButton
+                          tone="sidebar"
+                          aria-label="更多操作"
+                          title="更多"
+                          className={rowActionClass}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <MoreHorizontal size={13} />
+                        </IconButton>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent
+                        align="end"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <MoreHorizontal size={13} />
-                      </IconButton>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent
-                      align="end"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      {canBeside && (
-                        <>
-                          <DropdownMenuItem
-                            onSelect={() =>
-                              openConversationBeside(conversation.id, navigate)
-                            }
-                          >
-                            <Columns2 size={14} className="shrink-0" />
-                            <span className="flex-1 truncate">在旁边打开</span>
-                          </DropdownMenuItem>
-                          <DropdownMenuSeparator />
-                        </>
-                      )}
-                      <DropdownMenuItem onSelect={() => startEdit()}>
-                        <Pencil size={14} className="shrink-0" />
-                        <span className="flex-1 truncate">重命名</span>
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem onSelect={() => togglePin()}>
-                        {conversation.pinned ? (
-                          <PinOff size={14} className="shrink-0" />
-                        ) : (
-                          <Pin size={14} className="shrink-0" />
+                        {canBeside && (
+                          <>
+                            <DropdownMenuItem
+                              onSelect={() =>
+                                openConversationBeside(
+                                  conversation.id,
+                                  navigate,
+                                )
+                              }
+                            >
+                              <Columns2 size={14} className="shrink-0" />
+                              <span className="flex-1 truncate">
+                                在旁边打开
+                              </span>
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                          </>
                         )}
-                        <span className="flex-1 truncate">
-                          {conversation.pinned ? "取消置顶" : "置顶"}
-                        </span>
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        onSelect={() =>
-                          useShareStore.getState().open(conversation.id)
-                        }
-                      >
-                        <Share2 size={14} className="shrink-0" />
-                        <span className="flex-1 truncate">分享…</span>
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        onSelect={() => void handleExport("md")}
-                      >
-                        <Download size={14} className="shrink-0" />
-                        <span className="flex-1 truncate">导出 Markdown</span>
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        onSelect={() => void handleExport("json")}
-                      >
-                        <FileJson size={14} className="shrink-0" />
-                        <span className="flex-1 truncate">导出 JSON</span>
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        variant="danger"
-                        onSelect={() => void handleDelete()}
-                      >
-                        <Trash2 size={14} className="shrink-0" />
-                        <span className="flex-1 truncate">
-                          {DELETE_CONVERSATION_LABEL}
-                        </span>
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </span>
-              ) : conversation.pinned ? (
-                <Pin
-                  size={12}
-                  className="shrink-0 text-sidebar-muted"
-                  aria-label="已置顶"
-                />
-              ) : null}
-            </SurfaceRow>
-          </ContextMenuTrigger>
-        </TooltipTrigger>
-        <TooltipContent
-          side="right"
-          align="start"
-          className="max-w-sm px-3 py-2"
-        >
-          <div className="flex flex-col gap-1.5">
-            <p className="text-sm font-semibold">{conversation.title}</p>
-            <p className="text-xs text-muted-foreground">
-              最后更新: {timeAgo(conversation.updatedAt)}
-            </p>
-            {messagePreview && (
-              <>
-                <div className="border-t border-border" />
-                <p className="text-xs leading-relaxed">{messagePreview}</p>
-              </>
-            )}
-          </div>
-        </TooltipContent>
-      </Tooltip>
+                        <DropdownMenuItem
+                          onSelect={() => setCreatingChild(true)}
+                        >
+                          <GitBranchPlus size={14} className="shrink-0" />
+                          <span className="flex-1 truncate">新建子会话</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => startEdit()}>
+                          <Pencil size={14} className="shrink-0" />
+                          <span className="flex-1 truncate">重命名</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => setMoving(true)}>
+                          <FolderOpen size={14} className="shrink-0" />
+                          <span className="flex-1 truncate">移到文件夹…</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem onSelect={() => togglePin()}>
+                          {conversation.pinned ? (
+                            <PinOff size={14} className="shrink-0" />
+                          ) : (
+                            <Pin size={14} className="shrink-0" />
+                          )}
+                          <span className="flex-1 truncate">
+                            {conversation.pinned ? "取消置顶" : "置顶"}
+                          </span>
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          onSelect={() =>
+                            useShareStore.getState().open(conversation.id)
+                          }
+                        >
+                          <Share2 size={14} className="shrink-0" />
+                          <span className="flex-1 truncate">分享…</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onSelect={() => void handleExport("md")}
+                        >
+                          <Download size={14} className="shrink-0" />
+                          <span className="flex-1 truncate">导出 Markdown</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onSelect={() => void handleExport("json")}
+                        >
+                          <FileJson size={14} className="shrink-0" />
+                          <span className="flex-1 truncate">导出 JSON</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          variant="danger"
+                          onSelect={() => void handleDelete()}
+                        >
+                          <Trash2 size={14} className="shrink-0" />
+                          <span className="flex-1 truncate">
+                            {DELETE_CONVERSATION_LABEL}
+                          </span>
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </span>
+                ) : conversation.pinned ? (
+                  <Pin
+                    size={12}
+                    className="shrink-0 text-sidebar-muted"
+                    aria-label="已置顶"
+                  />
+                ) : null}
+              </SurfaceRow>
+            </ContextMenuTrigger>
+          </TooltipTrigger>
+          <TooltipContent
+            side="right"
+            align="start"
+            className="max-w-sm px-3 py-2"
+          >
+            <div className="flex flex-col gap-1.5">
+              <p className="text-sm font-semibold">{conversation.title}</p>
+              <p className="text-xs text-muted-foreground">
+                最后更新: {timeAgo(conversation.updatedAt)}
+              </p>
+              {messagePreview && (
+                <>
+                  <div className="border-t border-border" />
+                  <p className="text-xs leading-relaxed">{messagePreview}</p>
+                </>
+              )}
+            </div>
+          </TooltipContent>
+        </Tooltip>
 
-      <ContextMenuContent>
-        {canBeside && (
-          <>
-            <ContextMenuItem
-              onSelect={() => openConversationBeside(conversation.id, navigate)}
-            >
-              <Columns2 size={14} className="shrink-0" />
-              <span className="flex-1 truncate">在旁边打开</span>
-            </ContextMenuItem>
-            <ContextMenuSeparator />
-          </>
-        )}
-        <ContextMenuItem onSelect={() => startEdit()}>
-          <Pencil size={14} className="shrink-0" />
-          <span className="flex-1 truncate">重命名</span>
-        </ContextMenuItem>
-        <ContextMenuItem onSelect={() => void handleArchive()}>
-          <Archive size={14} className="shrink-0" />
-          <span className="flex-1 truncate">归档</span>
-        </ContextMenuItem>
-        <ContextMenuSeparator />
-        <ContextMenuItem onSelect={() => togglePin()}>
-          {conversation.pinned ? (
-            <PinOff size={14} className="shrink-0" />
-          ) : (
-            <Pin size={14} className="shrink-0" />
+        <ContextMenuContent>
+          {canBeside && (
+            <>
+              <ContextMenuItem
+                onSelect={() =>
+                  openConversationBeside(conversation.id, navigate)
+                }
+              >
+                <Columns2 size={14} className="shrink-0" />
+                <span className="flex-1 truncate">在旁边打开</span>
+              </ContextMenuItem>
+              <ContextMenuSeparator />
+            </>
           )}
-          <span className="flex-1 truncate">
-            {conversation.pinned ? "取消置顶" : "置顶"}
-          </span>
-        </ContextMenuItem>
-        <ContextMenuSeparator />
-        <ContextMenuItem
-          onSelect={() => useShareStore.getState().open(conversation.id)}
-        >
-          <Share2 size={14} className="shrink-0" />
-          <span className="flex-1 truncate">分享…</span>
-        </ContextMenuItem>
-        <ContextMenuItem onSelect={() => void handleExport("md")}>
-          <Download size={14} className="shrink-0" />
-          <span className="flex-1 truncate">导出 Markdown</span>
-        </ContextMenuItem>
-        <ContextMenuItem onSelect={() => void handleExport("json")}>
-          <FileJson size={14} className="shrink-0" />
-          <span className="flex-1 truncate">导出 JSON</span>
-        </ContextMenuItem>
-        <ContextMenuSeparator />
-        <ContextMenuItem variant="danger" onSelect={() => void handleDelete()}>
-          <Trash2 size={14} className="shrink-0" />
-          <span className="flex-1 truncate">{DELETE_CONVERSATION_LABEL}</span>
-        </ContextMenuItem>
-      </ContextMenuContent>
-    </ContextMenu>
+          <ContextMenuItem onSelect={() => setCreatingChild(true)}>
+            <GitBranchPlus size={14} className="shrink-0" />
+            <span className="flex-1 truncate">新建子会话</span>
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => startEdit()}>
+            <Pencil size={14} className="shrink-0" />
+            <span className="flex-1 truncate">重命名</span>
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => setMoving(true)}>
+            <FolderOpen size={14} className="shrink-0" />
+            <span className="flex-1 truncate">移到文件夹…</span>
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => void handleArchive()}>
+            <Archive size={14} className="shrink-0" />
+            <span className="flex-1 truncate">归档</span>
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem onSelect={() => togglePin()}>
+            {conversation.pinned ? (
+              <PinOff size={14} className="shrink-0" />
+            ) : (
+              <Pin size={14} className="shrink-0" />
+            )}
+            <span className="flex-1 truncate">
+              {conversation.pinned ? "取消置顶" : "置顶"}
+            </span>
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem
+            onSelect={() => useShareStore.getState().open(conversation.id)}
+          >
+            <Share2 size={14} className="shrink-0" />
+            <span className="flex-1 truncate">分享…</span>
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => void handleExport("md")}>
+            <Download size={14} className="shrink-0" />
+            <span className="flex-1 truncate">导出 Markdown</span>
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => void handleExport("json")}>
+            <FileJson size={14} className="shrink-0" />
+            <span className="flex-1 truncate">导出 JSON</span>
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem
+            variant="danger"
+            onSelect={() => void handleDelete()}
+          >
+            <Trash2 size={14} className="shrink-0" />
+            <span className="flex-1 truncate">{DELETE_CONVERSATION_LABEL}</span>
+          </ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
+      {creatingChild && (
+        <CreateChildConversationDialog
+          parent={conversation}
+          onClose={() => setCreatingChild(false)}
+          onCreated={(child) => {
+            setCreatingChild(false);
+            switchConversation(child.id);
+            navigate(`/conversations/${child.id}`);
+            onActivate?.();
+          }}
+        />
+      )}
+      {moving && (
+        <MoveConversationDialog
+          conversationId={conversation.id}
+          conversationTitle={conversation.title}
+          currentFolderId={conversation.folderId ?? null}
+          folders={folders}
+          onClose={() => setMoving(false)}
+        />
+      )}
+    </>
   );
 }

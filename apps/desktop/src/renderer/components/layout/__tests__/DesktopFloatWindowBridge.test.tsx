@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 afterEach(() => {
   cleanup();
   window.floatWindowApi = undefined;
+  vi.unstubAllGlobals();
 });
 
 beforeEach(() => {
@@ -33,6 +34,111 @@ beforeEach(() => {
     pendingBadge: 0,
   });
   useConversationStore.setState({ currentConversationId: "c1" });
+});
+
+describe("DesktopFloatWindowBridge captured owners", () => {
+  it("opens an OS task window and publishes only its owner's projection", () => {
+    const open = vi.fn(async (_input: FloatWindowOpenInput) => true);
+    window.floatWindowApi = {
+      open,
+      dock: vi.fn(),
+      destroy: vi.fn(),
+      onClosed: () => () => undefined,
+    };
+    const postMessage = vi.fn();
+    let onmessage: ((ev: { data: unknown }) => void) | null = null;
+    vi.stubGlobal(
+      "BroadcastChannel",
+      class {
+        postMessage = postMessage;
+        close() {}
+        set onmessage(cb: typeof onmessage) {
+          onmessage = cb;
+        }
+      },
+    );
+    let frame: FrameRequestCallback | null = null;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      frame = cb;
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    const ownerMessage = useConversationStore
+      .getState()
+      .createAssistantMessage("task-owner");
+    useConversationStore.getState().createAssistantMessage("c1");
+    useSidePanelStore
+      .getState()
+      .showRunDetail(ownerMessage, "run-a", "Worker", "task-owner");
+    const tabId = useSidePanelStore.getState().activeTabId;
+    useSidePanelStore.getState().floatTab(tabId);
+    render(<DesktopFloatWindowBridge />);
+    expect(open).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: "task-owner", tabId }),
+    );
+    act(() => {
+      (frame as FrameRequestCallback | null)?.(0);
+    });
+    expect(postMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        conversationId: "task-owner",
+        snapshot: expect.objectContaining({
+          conversationId: "task-owner",
+          messages: expect.arrayContaining([
+            expect.objectContaining({ id: ownerMessage }),
+          ]),
+        }),
+      }),
+    );
+    postMessage.mockClear();
+    act(() => {
+      onmessage?.({
+        data: { type: "request", conversationId: "task-owner", tabId },
+      });
+    });
+    expect(postMessage).toHaveBeenCalledOnce();
+    postMessage.mockClear();
+    act(() => {
+      onmessage?.({ data: { type: "request", conversationId: "c1", tabId } });
+    });
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+
+  it("closes the OS workspace projection when its owner becomes explicitly empty", () => {
+    const open = vi.fn(async () => true);
+    const dock = vi.fn(async () => undefined);
+    window.floatWindowApi = {
+      open,
+      dock,
+      destroy: vi.fn(),
+      onClosed: () => () => undefined,
+    };
+    useSidePanelStore.getState().showWorkspace("task-owner");
+    useSidePanelStore.getState().floatTab(WORKSPACE_TAB_ID);
+    render(<DesktopFloatWindowBridge />);
+    open.mockClear();
+    act(() => useSidePanelStore.getState().showWorkspace(null));
+    expect(dock).toHaveBeenCalledWith({ tabId: WORKSPACE_TAB_ID });
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("does not open an ownerless task as the focused conversation", () => {
+    const open = vi.fn(async () => true);
+    window.floatWindowApi = {
+      open,
+      dock: vi.fn(),
+      destroy: vi.fn(),
+      onClosed: () => () => undefined,
+    };
+    useSidePanelStore
+      .getState()
+      .showRunDetail("unknown", "run", "Worker", null);
+    useSidePanelStore
+      .getState()
+      .floatTab(useSidePanelStore.getState().activeTabId);
+    render(<DesktopFloatWindowBridge />);
+    expect(open).not.toHaveBeenCalled();
+  });
 });
 
 describe("DesktopFloatWindowBridge closed wiring", () => {
@@ -58,6 +164,7 @@ describe("DesktopFloatWindowBridge closed wiring", () => {
       id: tabId,
       title: "Worker",
       messageId: mid,
+      conversationId: "c1",
       runId: "run-a",
     });
     useSidePanelStore.getState().floatTab(tabId);
@@ -102,6 +209,7 @@ describe("DesktopFloatWindowBridge open dedupe", () => {
       id: a,
       title: "A",
       messageId: mid,
+      conversationId: "c1",
       runId: "run-a",
     });
     useSidePanelStore.getState().openTab({
@@ -109,6 +217,7 @@ describe("DesktopFloatWindowBridge open dedupe", () => {
       id: b,
       title: "B",
       messageId: mid,
+      conversationId: "c1",
       runId: "run-b",
     });
 

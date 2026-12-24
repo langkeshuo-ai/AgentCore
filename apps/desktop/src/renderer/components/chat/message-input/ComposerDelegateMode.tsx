@@ -13,27 +13,34 @@ import {
 import { notifyError } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { setConversationDelegateMode } from "@/services/conversations";
+import { getAuthGeneration } from "@/stores/auth";
 import { Workflow } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 import { useComposerPlusHost } from "./ComposerPlusMenu";
 
 /**
- * Composer「统筹」：空草稿贴能力；有会话后在「更多」里。
- * 开 = 优先派；关 = 现行注意力尺。写在这场；新对话跟上次选用。正在生成的这一轮不换。
- * 极简时灰掉（这场只聊天，派不出队员）。
+ * Composer「优先委派」统一放在「更多」里；外部只显示有效开启状态。
+ * 开 = 工具执行优先交给子 Agent；关 = 默认判断。写在这场；新对话跟上次选用。正在生成的这一轮不换。
+ * 极简或能力方案禁用委派时灰掉；已保存偏好不被清除。
  * 世界行幽灵芯片；关着写「· 关」，开着字变实色、词后一颗绿点，不铺底。
  */
 export function ComposerDelegateMode({
   disabled,
   chatOnly = false,
+  delegateAvailable = true,
+  statusOnly = false,
 }: {
   disabled?: boolean;
   /** 极简：这场只聊天，不能优先派。 */
   chatOnly?: boolean;
+  /** The selected capability recipe may withhold the delegate tool. */
+  delegateAvailable?: boolean;
+  /** Compact read-only indicator outside More. */
+  statusOnly?: boolean;
 }) {
   const conversationId = useChatPaneId();
   const plusHost = useComposerPlusHost();
-  const blocked = Boolean(disabled || chatOnly);
+  const blocked = Boolean(disabled || chatOnly || !delegateAvailable);
   const conversations = useConversations();
   const draft = useSyncExternalStore(
     subscribeComposerDraftDelegateMode,
@@ -56,53 +63,75 @@ export function ComposerDelegateMode({
       return;
     }
     setPending(true);
+    const generation = getAuthGeneration();
     patchConversationCache(conversationId, { delegateMode: next });
     try {
       await setConversationDelegateMode(conversationId, next);
-      rememberDelegateSelection(next);
+      if (generation === getAuthGeneration()) rememberDelegateSelection(next);
     } catch (err) {
-      patchConversationCache(conversationId, { delegateMode: on });
-      notifyError(err, "切换统筹失败");
+      if (generation === getAuthGeneration()) {
+        patchConversationCache(conversationId, { delegateMode: on });
+        notifyError(err, "切换优先委派失败");
+      }
     } finally {
       setPending(false);
     }
   };
 
-  const pressed = on && !chatOnly;
+  const pressed = on && !chatOnly && delegateAvailable;
+  if (statusOnly) {
+    return pressed ? (
+      <output
+        aria-label="优先委派已开启"
+        title="优先委派已开启；在更多中调整"
+        className="inline-flex size-8 shrink-0 items-center justify-center text-success"
+      >
+        <Workflow size={14} aria-hidden />
+      </output>
+    ) : null;
+  }
   if (plusHost && plusHost.panel !== "list") return null;
   const tip = chatOnly
-    ? "这场只聊天，不能优先派。"
-    : "适合复杂任务。开启统筹后，主 Agent 专注于规划与任务拆解；具体执行交由子 Agent 完成。该模式可显著降低整体成本与耗时，同时保持良好输出质量。（建议主Agent用gpt6.1等模型、子Agent用deepseek，需自行配置）";
+    ? "这场只聊天，不能优先委派。"
+    : !delegateAvailable
+      ? "这份能力方案未允许委派；已保存的优先委派偏好会保留，换回可用方案后生效。"
+      : "开启后，需要工具执行的工作优先交给子 Agent，不能拆分时也可委派一名；直接答复仍由主 Agent 处理。关闭后默认判断，不禁止委派。";
 
   return (
-    <SimpleTooltip label={tip}>
-      <button
-        type="button"
-        role="switch"
-        disabled={blocked || pending}
-        aria-checked={pressed}
-        aria-label="统筹"
-        onClick={() => void apply()}
-        className={cn(
-          "inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-sm hover:bg-accent/60",
-          plusHost ? "w-full max-w-none justify-start" : "",
-          pressed
-            ? "text-foreground"
-            : "text-muted-foreground hover:text-foreground",
-          blocked || pending ? "cursor-not-allowed opacity-60" : "",
-        )}
-      >
-        <Workflow size={14} className="shrink-0" />
-        统筹
-        {pressed ? (
-          <span
-            className="inline-block size-1.5 shrink-0 rounded-full bg-success"
-            aria-hidden
-          />
-        ) : chatOnly ? null : (
-          <span aria-hidden>· 关</span>
-        )}
-      </button>
-    </SimpleTooltip>
+    <>
+      <SimpleTooltip label={tip}>
+        <button
+          type="button"
+          role="switch"
+          disabled={blocked || pending}
+          aria-checked={pressed}
+          aria-label="优先委派"
+          title={tip}
+          onClick={() => void apply()}
+          className={cn(
+            "inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-sm hover:bg-accent/60",
+            plusHost ? "w-full max-w-none justify-start" : "",
+            pressed
+              ? "text-foreground"
+              : "text-muted-foreground hover:text-foreground",
+            blocked || pending ? "cursor-not-allowed opacity-60" : "",
+          )}
+        >
+          <Workflow size={14} className="shrink-0" />
+          优先委派
+          {pressed ? (
+            <span
+              className="inline-block size-1.5 shrink-0 rounded-full bg-success"
+              aria-hidden
+            />
+          ) : chatOnly || !delegateAvailable ? null : (
+            <span aria-hidden>· 关</span>
+          )}
+        </button>
+      </SimpleTooltip>
+      {plusHost && (chatOnly || !delegateAvailable) ? (
+        <p className="max-w-64 px-2 text-xs text-muted-foreground">{tip}</p>
+      ) : null}
+    </>
   );
 }

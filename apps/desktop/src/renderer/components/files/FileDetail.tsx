@@ -25,11 +25,13 @@ export function FileDetail({
   name,
   onClose,
   onDirtyChange,
+  onOpenFile,
 }: {
   source: FileSource;
   path: string;
   name: string;
   onClose: () => void;
+  onOpenFile?: (path: string, name: string) => void;
   onDirtyChange?: (state: FileDirtyState) => void;
 }) {
   const editable =
@@ -52,6 +54,7 @@ export function FileDetail({
   }
   return (
     <FilePreviewView
+      onOpenFile={onOpenFile}
       source={source}
       path={path}
       name={name}

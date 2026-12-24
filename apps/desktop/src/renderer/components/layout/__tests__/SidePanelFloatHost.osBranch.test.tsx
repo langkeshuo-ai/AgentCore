@@ -65,6 +65,36 @@ describe("SidePanelFloatHost desktop/web branch", () => {
     expect(screen.getByRole("dialog", { name: "研究员" })).toBeTruthy();
   });
 
+  it("does not lend global conversation identity to an ownerless run float", async () => {
+    const open = vi.fn(async () => true);
+    window.floatWindowApi = {
+      open,
+      dock: vi.fn(async () => undefined),
+      destroy: vi.fn(async () => undefined),
+      onClosed: vi.fn(() => () => undefined),
+    };
+    const { useConversationStore } = await import("@/stores/conversation");
+    useConversationStore.setState({ currentConversationId: "other-chat" });
+    const tabId = runDetailTabId("unloaded", "run-a");
+    useSidePanelStore.getState().openTab({
+      kind: "run",
+      id: tabId,
+      title: "研究员",
+      messageId: "unloaded",
+      runId: "run-a",
+    });
+    useSidePanelStore.getState().floatTab(tabId);
+
+    render(
+      <TooltipProvider>
+        <SidePanelFloatHost />
+      </TooltipProvider>,
+    );
+
+    expect(screen.queryByTestId("floating-panel-host")).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it("desktop with floatWindowApi skips in-app shell and opens OS window", async () => {
     const open = vi.fn(async () => true);
     const api: FloatWindowApi = {
@@ -86,6 +116,7 @@ describe("SidePanelFloatHost desktop/web branch", () => {
       title: "研究员",
       messageId: mid,
       runId: "run-a",
+      conversationId: "c1",
     });
     useSidePanelStore.getState().floatTab(tabId);
 

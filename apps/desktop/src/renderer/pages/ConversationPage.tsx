@@ -136,6 +136,9 @@ export function ConversationPage() {
     () => (id ? "loading" : "ready"),
   );
   const [hydrateRetry, setHydrateRetry] = useState(0);
+  const [hydrateRevealPendingFor, setHydrateRevealPendingFor] = useState<
+    string | null
+  >(null);
 
   // 路由参数是 conversation 的真相来源（刷新/前进后退/直达链接时同步到 store），
   // 并从后端拉取最新一窗消息（含附件元信息）以恢复对话；更早的历史按需上滚加载。
@@ -147,11 +150,13 @@ export function ConversationPage() {
     // store 里残留的上次对话。draftWorkspaceIntent 不在这里碰——侧栏文件夹菜单、
     // 打开本机文件夹等入口已经写好落库目标（见 startNewConversation），清掉会丢掉。
     if (!id) {
+      setHydrateRevealPendingFor(null);
       if (store.currentConversationId !== null) store.switchConversation(null);
       syncConversationFollow(null);
       setHydratePhase("ready");
       return;
     }
+    setHydrateRevealPendingFor(null);
     if (id !== store.currentConversationId) store.switchConversation(id);
 
     // Load this conversation's recovery snapshot on reopen (recovery 统一, 对称 §8.2):
@@ -205,6 +210,11 @@ export function ConversationPage() {
       }
       if (sliceHasVisibleContent(id) || isConfirmedEmptyConversation(id)) {
         reveal();
+        return;
+      }
+      if (!conversationsSettledRef.current) {
+        setHydrateRevealPendingFor(id);
+        scheduleHydrateAttachSettle(id, recoveryLoaded);
         return;
       }
       // Cold slice still empty after recovery and list says messages exist — never
@@ -386,6 +396,20 @@ export function ConversationPage() {
 
   const conversations = useConversations();
   const conversationsSettled = useGroupedConversationsSettled();
+  const conversationsSettledRef = useRef(conversationsSettled);
+  conversationsSettledRef.current = conversationsSettled;
+  useEffect(() => {
+    if (!id || hydrateRevealPendingFor !== id || !conversationsSettled) return;
+    if (useConversationStore.getState().currentConversationId !== id) return;
+
+    setHydrateRevealPendingFor(null);
+    if (isConfirmedEmptyConversation(id)) {
+      syncConversationFollow(id);
+      setHydratePhase("ready");
+    } else {
+      setHydratePhase("error");
+    }
+  }, [conversations, conversationsSettled, hydrateRevealPendingFor, id]);
   useEffect(() => {
     if (!conversationsSettled) return;
     const known = new Set(conversations.map((c) => c.id));

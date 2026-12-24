@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { ConversationSplitView } from "@/components/chat/ConversationSplitView";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { useConversationSplitStore } from "@/stores/conversationSplit";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -31,13 +32,15 @@ function renderSplit(showDockToggle = true) {
     roomFits: true,
   });
   return render(
-    <MemoryRouter>
-      <ConversationSplitView
-        routeHydratePhase="loading"
-        onRouteHydrateRetry={() => undefined}
-        showDockToggle={showDockToggle}
-      />
-    </MemoryRouter>,
+    <TooltipProvider>
+      <MemoryRouter>
+        <ConversationSplitView
+          routeHydratePhase="loading"
+          onRouteHydrateRetry={() => undefined}
+          showDockToggle={showDockToggle}
+        />
+      </MemoryRouter>
+    </TooltipProvider>,
   );
 }
 

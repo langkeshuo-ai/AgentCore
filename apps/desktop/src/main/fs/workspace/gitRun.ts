@@ -13,7 +13,7 @@
  */
 import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { WorkspaceOpResult } from "@shared/ipc-contract";
 import { killProcessTree, treeSpawnOptions } from "../../proc-tree";
 import { realInside, resolveLexical, toReason } from "../pathGuard";
@@ -167,7 +167,7 @@ export function runGitCapture(
         ...process.env,
         GIT_TERMINAL_PROMPT: "0",
         GIT_OPTIONAL_LOCKS: "0",
-        GIT_CEILING_DIRECTORIES: cwd,
+        GIT_CEILING_DIRECTORIES: dirname(cwd),
       },
       ...treeSpawnOptions(),
     });

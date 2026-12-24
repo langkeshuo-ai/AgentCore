@@ -28,6 +28,7 @@ import {
   shouldAutoPromptUpdate,
   startUpdates,
   useUpdatesStore,
+  usesAutoInstall,
 } from "../updates";
 
 const hasAutoUpdaterMock = vi.mocked(hasAutoUpdater);
@@ -54,6 +55,7 @@ function stubUpdaterApi() {
     check: vi.fn(() => Promise.resolve()),
     download: vi.fn(() => Promise.resolve()),
     openInstaller: vi.fn(() => Promise.resolve()),
+    installNow: vi.fn(() => Promise.resolve()),
     /** Test helper: push a status as the main process would. */
     _emit(status: unknown) {
       for (const cb of listeners) cb(status);
@@ -138,6 +140,41 @@ describe("shouldAutoPromptUpdate", () => {
         now,
       ),
     ).toBe(true);
+  });
+});
+
+describe("usesAutoInstall", () => {
+  it("prefers installMode on downloaded and capability elsewhere", () => {
+    expect(
+      usesAutoInstall({
+        phase: "downloaded",
+        version: "0.7.0",
+        installMode: "auto",
+        autoInstallCapable: false,
+      }),
+    ).toBe(true);
+    expect(
+      usesAutoInstall({
+        phase: "downloaded",
+        version: "0.7.0",
+        installMode: "manual",
+        autoInstallCapable: true,
+      }),
+    ).toBe(false);
+    expect(
+      usesAutoInstall({
+        phase: "available",
+        version: "0.7.0",
+        autoInstallCapable: true,
+      }),
+    ).toBe(true);
+    expect(
+      usesAutoInstall({
+        phase: "available",
+        version: "0.7.0",
+        autoInstallCapable: false,
+      }),
+    ).toBe(false);
   });
 });
 
@@ -288,7 +325,7 @@ describe("update consent dialog + prefs", () => {
     expect(loadUpdatePrefs().skippedVersion).toBeUndefined();
   });
 
-  it("download closes dialog, toasts, and invokes updaterApi.download", async () => {
+  it("download closes dialog, toasts auto copy, and invokes updaterApi.download", async () => {
     const api = stubUpdaterApi();
     startUpdates();
     api._emit({
@@ -301,6 +338,28 @@ describe("update consent dialog + prefs", () => {
     await useUpdatesStore.getState().download();
     expect(api.download).toHaveBeenCalled();
     expect(useUpdatesStore.getState().dialogOpen).toBe(false);
+    expect(notifyInfoMock).toHaveBeenCalledWith(
+      "正在下载更新 0.7.0（约 2.0 KB）",
+      expect.objectContaining({
+        description: "下载完成后可重启自动安装",
+      }),
+    );
+  });
+
+  it("manual download keeps installer copy", async () => {
+    const api = stubUpdaterApi();
+    startUpdates();
+    useUpdatesStore.setState({
+      dialogOpen: true,
+      status: {
+        phase: "available",
+        version: "0.7.0",
+        sizeBytes: 2048,
+        autoInstallCapable: false,
+      },
+    });
+    await useUpdatesStore.getState().download();
+    expect(api.download).toHaveBeenCalled();
     expect(notifyInfoMock).toHaveBeenCalledWith(
       "正在下载安装包 0.7.0（约 2.0 KB）",
       expect.objectContaining({
@@ -326,7 +385,7 @@ describe("update consent dialog + prefs", () => {
     expect(api.download).toHaveBeenCalled();
     expect(useUpdatesStore.getState().dialogOpen).toBe(true);
     expect(notifyInfoMock).not.toHaveBeenCalledWith(
-      expect.stringContaining("正在下载安装包"),
+      expect.stringContaining("正在下载更新"),
       expect.anything(),
     );
   });
@@ -348,16 +407,57 @@ describe("update consent dialog + prefs", () => {
     expect(useUpdatesStore.getState().dialogOpen).toBe(false);
   });
 
-  it("toasts on downloaded without auto-install", () => {
+  it("auto downloaded toast action calls installNow", () => {
     const api = stubUpdaterApi();
     startUpdates();
     api._emit({
       phase: "downloaded",
       version: "0.7.0",
+      installMode: "auto",
       autoInstallCapable: true,
     });
-    expect(notifyInfoMock).toHaveBeenCalled();
+    expect(notifyInfoMock).toHaveBeenCalledWith(
+      "更新 0.7.0 已下载",
+      expect.objectContaining({
+        action: expect.objectContaining({ label: "立即重启安装" }),
+      }),
+    );
+    const opts = notifyInfoMock.mock.calls.at(-1)?.[1] as {
+      action?: { onClick?: () => void };
+    };
+    opts?.action?.onClick?.();
+    expect(api.installNow).toHaveBeenCalled();
     expect(api.openInstaller).not.toHaveBeenCalled();
+  });
+
+  it("manual downloaded toast action calls openInstaller", () => {
+    const api = stubUpdaterApi();
+    startUpdates();
+    api._emit({
+      phase: "downloaded",
+      version: "0.7.0",
+      installMode: "manual",
+      autoInstallCapable: false,
+    });
+    expect(notifyInfoMock).toHaveBeenCalledWith(
+      "安装包 0.7.0 已下载",
+      expect.objectContaining({
+        action: expect.objectContaining({ label: "打开安装包" }),
+      }),
+    );
+    const opts = notifyInfoMock.mock.calls.at(-1)?.[1] as {
+      action?: { onClick?: () => void };
+    };
+    opts?.action?.onClick?.();
+    expect(api.openInstaller).toHaveBeenCalled();
+    expect(api.installNow).not.toHaveBeenCalled();
+  });
+
+  it("installNow action invokes updaterApi.installNow", async () => {
+    const api = stubUpdaterApi();
+    startUpdates();
+    await useUpdatesStore.getState().installNow();
+    expect(api.installNow).toHaveBeenCalled();
   });
 
   it("soft-update error toasts without reopening dialog", () => {

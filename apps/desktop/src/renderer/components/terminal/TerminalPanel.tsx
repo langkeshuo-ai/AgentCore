@@ -5,6 +5,8 @@ import { XtermView } from "@/components/terminal/XtermView";
  * 纵向会话列表（无分区标题）+ 后台进程 / 执行记录；选中项看滚屏/交互。
  */
 import { Button, ConfirmDialog, IconButton } from "@/components/ui";
+import { useRunDetailOpener } from "@/hooks/useRunDetailOpener";
+import { useChatPaneId } from "@/lib/chatPane";
 import {
   type ExecutionRecord,
   deriveExecutionRecords,
@@ -15,13 +17,12 @@ import {
   shouldShowTerminalTab,
   stripAnsi,
 } from "@/lib/processOutput";
-import { resolveConversationLocalTarget } from "@/services/sidecarRouting";
 import {
   type BackgroundProcessView,
   useBackgroundProcessStore,
 } from "@/stores/backgroundProcesses";
 import { useConversationStore } from "@/stores/conversation";
-import { runtimeOf } from "@/stores/conversation/runtime";
+import { DRAFT_KEY, runtimeOf } from "@/stores/conversation/runtime";
 import { useExecutionStore } from "@/stores/execution";
 import { useSidePanelStore } from "@/stores/sidePanel";
 import { useToolOutputLiveStore } from "@/stores/toolOutputLive";
@@ -30,7 +31,7 @@ import {
   isPtySessionBusy,
   useUserTerminalStore,
 } from "@/stores/userTerminals";
-import { ArrowUpRight, Plus, Square, Terminal, X } from "lucide-react";
+import { ArrowUpRight, Square, Terminal, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type Selection =
@@ -45,9 +46,9 @@ export function TerminalPanelBody({
   /** 顶栏单壳 preferred：优先选中该 pty；无则走原有回落逻辑。 */
   preferredSessionId?: string | null;
 }) {
-  const conversationId = useConversationStore((s) => s.currentConversationId);
+  const conversationId = useChatPaneId();
   const messages = useConversationStore(
-    (s) => runtimeOf(s, conversationId).messages,
+    (s) => runtimeOf(s, conversationId ?? DRAFT_KEY).messages,
   );
   const executionById = useExecutionStore((s) => s.byId);
 
@@ -63,7 +64,6 @@ export function TerminalPanelBody({
 
   const sessions = useUserTerminalStore((s) => s.sessionsFor(conversationId));
   const selectSession = useUserTerminalStore((s) => s.selectSession);
-  const spawnSession = useUserTerminalStore((s) => s.spawnSession);
   const killSession = useUserTerminalStore((s) => s.killSession);
   const writeInput = useUserTerminalStore((s) => s.writeInput);
   const resizeSession = useUserTerminalStore((s) => s.resize);
@@ -79,13 +79,6 @@ export function TerminalPanelBody({
   );
 
   const [selection, setSelection] = useState<Selection>(null);
-  const [canOpenPty, setCanOpenPty] = useState(false);
-  const [localTarget, setLocalTarget] = useState<{
-    rootId: string;
-    subpath: string;
-  } | null>(null);
-  const [spawnBusy, setSpawnBusy] = useState(false);
-  const [spawnError, setSpawnError] = useState<string | null>(null);
   const [killConfirmId, setKillConfirmId] = useState<string | null>(null);
   const [killBusy, setKillBusy] = useState(false);
 
@@ -100,28 +93,6 @@ export function TerminalPanelBody({
       void hydratePty(conversationId);
     }
   }, [conversationId, hydrateConversation, hydratePty]);
-
-  useEffect(() => {
-    let cancelled = false;
-    if (!conversationId) {
-      setCanOpenPty(false);
-      setLocalTarget(null);
-      return;
-    }
-    void resolveConversationLocalTarget(conversationId).then((t) => {
-      if (cancelled) return;
-      if (t) {
-        setCanOpenPty(true);
-        setLocalTarget(t);
-      } else {
-        setCanOpenPty(false);
-        setLocalTarget(null);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [conversationId]);
 
   // 选中失效时回落：优先 preferredSession → 最新用户终端 → 进程 → 执行记录
   useEffect(() => {
@@ -218,34 +189,6 @@ export function TerminalPanelBody({
     selectSession(null);
   };
 
-  const onSpawn = useCallback(async () => {
-    if (!conversationId || !localTarget || spawnBusy) return;
-    setSpawnBusy(true);
-    setSpawnError(null);
-    const result = await spawnSession({
-      conversationId,
-      rootId: localTarget.rootId,
-      subpath: localTarget.subpath,
-    });
-    setSpawnBusy(false);
-    if (!result.ok) {
-      setSpawnError(result.detail);
-      return;
-    }
-    setSelection({ kind: "pty", id: result.session_id });
-    selectSession(result.session_id);
-    selectProcess(null);
-    selectRecord(null);
-  }, [
-    conversationId,
-    localTarget,
-    spawnBusy,
-    spawnSession,
-    selectSession,
-    selectProcess,
-    selectRecord,
-  ]);
-
   const finishKillSession = useCallback(
     async (sessionId: string) => {
       setKillBusy(true);
@@ -278,12 +221,9 @@ export function TerminalPanelBody({
       )
     : "";
 
-  const showPtySection = canOpenPty || sessions.length > 0;
-  const runningPtyCount = sessions.filter((s) => s.status === "running").length;
-  const canSpawnMore =
-    canOpenPty && runningPtyCount < 3 && Boolean(localTarget);
+  const showPtySection = sessions.length > 0;
 
-  if (empty && !canOpenPty) {
+  if (empty) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted-foreground">
         <Terminal size={20} className="text-muted-foreground/60" />
@@ -298,29 +238,6 @@ export function TerminalPanelBody({
       <div className="max-h-48 shrink-0 space-y-2 overflow-y-auto border-b border-border p-2">
         {showPtySection && (
           <section>
-            <div className="flex items-center gap-1 px-1 pb-0.5">
-              {sessions.length === 0 && canOpenPty ? (
-                <p className="min-w-0 flex-1 truncate px-1 text-xs text-muted-foreground">
-                  点 + 打开终端
-                </p>
-              ) : (
-                <div className="min-w-0 flex-1" />
-              )}
-              {canSpawnMore && (
-                <IconButton
-                  size="sm"
-                  onClick={() => void onSpawn()}
-                  disabled={spawnBusy}
-                  aria-label="新开终端"
-                  title="新开终端"
-                >
-                  <Plus size={14} />
-                </IconButton>
-              )}
-            </div>
-            {spawnError ? (
-              <p className="px-2 pb-1 text-xs text-destructive">{spawnError}</p>
-            ) : null}
             {sessions.length > 0 && (
               <ul className="space-y-0.5">
                 {sessions.map((s) => (
@@ -395,7 +312,7 @@ export function TerminalPanelBody({
         />
       ) : (
         <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
-          {canOpenPty ? "新开或选择一项查看" : "选择一项查看输出"}
+          选择一项查看输出
         </div>
       )}
       <ConfirmDialog
@@ -554,7 +471,7 @@ function RecordRow({
   active: boolean;
   onSelect: () => void;
 }) {
-  const showRunDetail = useSidePanelStore((s) => s.showRunDetail);
+  const showRunDetail = useRunDetailOpener();
   const [, setTick] = useState(0);
   const startedAt = live?.startedAt;
   useEffect(() => {
@@ -708,7 +625,7 @@ function ScrollOutput({ text }: { text: string }) {
 
 /**
  * Drive 终端 tab 自动浮出：仅当本对话确有后台进程 / 执行记录 / 用户终端。
- * 「可开交互 shell」只影响面板内空态，不强迫挂顶栏 tab（否则用户关了会立刻被加回）。
+ * PTY 创建已停用；既有会话仍可回放、交互和关闭。
  */
 export function useTerminalRegion(): { show: boolean } {
   const conversationId = useConversationStore((s) => s.currentConversationId);

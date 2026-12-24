@@ -46,8 +46,10 @@ import {
 import { Check, Copy, Gauge, Layers, ListTree, Package } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { ContextCutAction } from "./ContextCutAction";
+import { DeliveryMessageAction } from "./DeliveryMessageAction";
 import {
   CloneMessageAction,
+  CopyArchivedTurnAction,
   MessageTime,
   RegenerateMessageAction,
 } from "./MessageActions";
@@ -476,7 +478,11 @@ export function AssistantMessageFooter({
             <RegenerateMessageAction onRegenerate={onRegenerate} />
           ) : null}
           <CloneMessageAction messageId={message.id} />
+          <CopyArchivedTurnAction />
           <ContextCutAction message={message} />
+          {!message.isStreaming && (
+            <DeliveryMessageAction messageId={assistantProjectionId(message)} />
+          )}
           {inspect}
         </div>
         {pinnedPack}

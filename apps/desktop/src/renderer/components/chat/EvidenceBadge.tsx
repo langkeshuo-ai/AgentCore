@@ -5,6 +5,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { statusPillSoft } from "@/components/ui/tone-presets";
+import { useChatPaneScope } from "@/lib/chatPaneContext";
 import {
   extractLedgerId,
   ledgerBadgeLabel,
@@ -97,6 +98,7 @@ function EvidenceLedgerCard({ entry }: { entry: EvidenceLedgerEntry }) {
   const dossierLabel = (entry.dossier_label ?? "").trim();
   const originId = (entry.origin_id ?? "").trim();
   const showFile = useSidePanelStore((s) => s.showFile);
+  const conversationId = useChatPaneScope();
 
   const dossierName = dossierPath
     ? dossierPath.replace(/\\/g, "/").split("/").pop() || dossierPath
@@ -141,7 +143,11 @@ function EvidenceLedgerCard({ entry }: { entry: EvidenceLedgerEntry }) {
           <button
             type="button"
             className="mt-1.5 inline-flex items-center gap-1 font-medium text-primary hover:underline"
-            onClick={() => showFile(dossierPath, dossierName)}
+            onClick={() =>
+              conversationId === undefined
+                ? showFile(dossierPath, dossierName)
+                : showFile(dossierPath, dossierName, undefined, conversationId)
+            }
           >
             <FileText size={11} aria-hidden />
             打开约定文档文件

@@ -15,6 +15,7 @@ import type {
 } from "@/types/events";
 import { turnStatusFromFinish } from "@agentcore/protocol-fold-kit";
 import { create } from "zustand";
+import { subscribeWithSelector } from "zustand/middleware";
 import { upsertDebateRound } from "./debate";
 import { type RunFrame, frameFromEvent } from "./frames";
 import {
@@ -447,7 +448,8 @@ function maybeCompleteIfWorkersSettled(
   }
 }
 
-export const useExecutionStore = create<ExecutionState>((set, get) => {
+export const useExecutionStore = create<ExecutionState>()(
+  subscribeWithSelector((set, get) => {
   /** Patch one message's runtime slice, lazily created from empty. */
   const patchExec = (
     messageId: string,
@@ -911,4 +913,5 @@ export const useExecutionStore = create<ExecutionState>((set, get) => {
         return { byId: { ...rest, [toId]: from } };
       }),
   };
-});
+  }),
+);

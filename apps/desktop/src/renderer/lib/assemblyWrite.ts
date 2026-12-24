@@ -4,6 +4,7 @@ import {
   resolveDefaultProfile,
 } from "@/services/llmModelProfiles";
 import { setLastUsedAssemblyId } from "@/services/models";
+import { getAuthGeneration } from "@/stores/auth";
 import type { QueryClient } from "@tanstack/react-query";
 
 /**
@@ -15,7 +16,9 @@ export async function refreshAssembliesAfterWrite(
   queryClient: QueryClient,
   conversationId?: string | null,
 ): Promise<void> {
+  const generation = getAuthGeneration();
   await queryClient.invalidateQueries({ queryKey: llmModelProfileKeys.list });
+  if (generation !== getAuthGeneration()) return;
   if (conversationId) {
     await queryClient.invalidateQueries({ queryKey: conversationKeys.grouped });
     return;
@@ -24,6 +27,7 @@ export async function refreshAssembliesAfterWrite(
     queryKey: llmModelProfileKeys.list,
     queryFn: listLlmModelProfiles,
   });
+  if (generation !== getAuthGeneration()) return;
   const star = resolveDefaultProfile(list);
   if (star) setLastUsedAssemblyId(star.id);
 }

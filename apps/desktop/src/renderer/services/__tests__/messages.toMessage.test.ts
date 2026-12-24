@@ -257,6 +257,29 @@ describe("toMessage (reload hydrate)", () => {
     expect(useExecutionStore.getState().byId["m-classic-slim"]).toBeUndefined();
   });
 
+  it("does not assign a team graph execution to a user row", () => {
+    const msg = toMessage(
+      row({
+        id: "u-with-stray-plan",
+        role: "user",
+        content: "复制的旧聊天内容",
+        runs: {
+          events: [
+            {
+              type: "run_plan",
+              timestamp: "2026-01-01T00:00:01.000Z",
+              payload: { execution_id: "exec-stray" },
+            },
+          ],
+          finish_reason: "stop",
+        } as unknown as NonNullable<BackendMessage["runs"]>,
+      }),
+    );
+
+    expect(msg.role).toBe("user");
+    expect(msg.executionId).toBeNull();
+  });
+
   it("multi-agent reload: keeps runs but does not hydrate in toMessage", () => {
     // 多 Agent 仍由 InlineTeamGraph mount 时 hydrate；toMessage 不得抢先 fold。
     const msg = toMessage(

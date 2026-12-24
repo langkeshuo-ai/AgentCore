@@ -11,7 +11,9 @@ import { notifyError } from "@/lib/toast";
 import {
   type ConversationTrash,
   deleteConversation as apiDeleteConversation,
+  copyTurnArchive as apiCopyTurnArchive,
   duplicateConversation as apiDuplicateConversation,
+  moveConversation as apiMoveConversation,
   purgeTrashedConversation as apiPurgeTrashedConversation,
   renameConversation as apiRenameConversation,
   restoreConversation as apiRestoreConversation,
@@ -20,9 +22,11 @@ import {
   listConversationTrash,
   listConversations,
   listGrouped,
+  listTurnArchives,
 } from "@/services/conversations";
 import type { FolderMeta } from "@/services/folders";
 import { cacheShellMeta } from "@/services/offlineCache";
+import { useAuthStore } from "@/stores/auth";
 import type { Conversation } from "@/stores/conversation";
 import { getRuntime } from "@/stores/conversation/selectors";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -209,10 +213,13 @@ export function useRenameConversation() {
       patchConversationCache(id, { title });
       // Keep the files-hub rail label in sync when that cache is warm.
       patchConversationScratch(id, { name: title });
-      return { id, prev };
+      return { id, prev, accountId: useAuthStore.getState().user?.id };
     },
     onError: (_err, _vars, ctx) => {
-      if (ctx?.prev != null) {
+      if (
+        ctx?.prev != null &&
+        ctx.accountId === useAuthStore.getState().user?.id
+      ) {
         patchConversationCache(ctx.id, { title: ctx.prev });
         patchConversationScratch(ctx.id, { name: ctx.prev });
       }
@@ -222,7 +229,13 @@ export function useRenameConversation() {
 
 /** Soft-delete 成功后的本地收敛：列表 / UI blob / scratch / runtime。 */
 export function applyDeletedConversationLocally(id: string): void {
-  removeConversationFromCache(id);
+  writeConversations((list) =>
+    list
+      .filter((row) => row.id !== id)
+      .map((row) =>
+        row.sideChatOwnerId === id ? { ...row, sideChatSaved: true } : row,
+      ),
+  );
   // Purge this conversation's persisted UI prefs (disclosure / drafts /
   // views / canvas-turn / graph-fold) so blob maps don't leak keys for gone
   // conversations (守「表恒收敛不膨胀」).
@@ -324,6 +337,20 @@ export function useDuplicateConversation() {
   });
 }
 
+/** Copy the newest archived rerun tail into an independent conversation. */
+export function useCopyLatestTurnArchive() {
+  return useMutation({
+    mutationFn: async ({ id, title }: { id: string; title?: string }) => {
+      const { listTurnArchives } = await import("@/services/conversations");
+      const archives = await listTurnArchives(id);
+      const latest = archives[0];
+      if (!latest) throw new Error("没有可复制的历史轮次");
+      return apiCopyTurnArchive(id, latest.id, title);
+    },
+    onSuccess: (conv) => upsertConversationFront(conv),
+  });
+}
+
 /** Pin / unpin a conversation (置顶对话), optimistic with rollback on failure.
  * Lists re-sort pinned-first, so the row jumps to / from the top immediately. */
 export function useTogglePin() {
@@ -337,6 +364,20 @@ export function useTogglePin() {
     },
     onError: (_err, _vars, ctx) => {
       if (ctx) patchConversationCache(ctx.id, { pinned: ctx.prev });
+    },
+  });
+}
+
+/** Move a conversation into a folder, or out to 快速对话 (`null`). Server-first:
+ * only after acceptance patch the cached membership, then refresh the workspace list
+ * so an open workspace panel / file rail re-resolves the conversation's new space. */
+export function useMoveConversation() {
+  return useMutation({
+    mutationFn: ({ id, folderId }: { id: string; folderId: string | null }) =>
+      apiMoveConversation(id, folderId),
+    onSuccess: (conv, { id }) => {
+      patchConversationCache(id, { folderId: conv.folderId });
+      void queryClient.invalidateQueries({ queryKey: workspaceKeys.list });
     },
   });
 }

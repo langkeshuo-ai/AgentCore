@@ -16,8 +16,11 @@ import type { SidecarInference } from "@shared/sidecar-contract";
  *
  * 令牌经 cookie 会话向 `POST /v1/inference/token` 兑换（与其余 API 同源鉴权）；有会话时 body
  * 传 `{ conversation_id }`。令牌有 TTL（服务端 `inference_token_expire_minutes`，默认 12h）。
+ * 服务端把铸票时解析出的 provider/model 选择快照写进令牌 claims，代理据此固定该回合的上游
+ * 来源；因此**每个回合开始时调用方传 `force: true` 重铸**，拿到反映当前模型选择的新快照，
+ * 而运行中的回合继续持有自己那枚旧令牌（改模型不影响在跑回合）。
  * 缓存按会话键隔离（`null` = 账号默认）：同会话在 TTL+skew 内复用；**会话切换**、临近过期或
- * `force: true`（401 / remint）才重铸。`startTurn` / `resume` 走缓存并传入当前 `conversationId`。
+ * `force: true`（每回合开始 / 401 remint）才重铸。`startTurn` / `resume` 走缓存并传入当前 `conversationId`。
  */
 
 interface InferenceTokenResponse {
@@ -116,7 +119,10 @@ export async function resolveSidecarInference(
     // 撤。吞成 `null` 会让调用方报 `INFERENCE_TOKEN_EXPIRED`，用户读到「推理凭证失效」——
     // 照着这句去重登、去查服务商配置都修不好它。原样上抛，交给统一错误映射说出真因（可自愈
     // 的那种 403 已在 api 层自动重放过一次，能到这里的是后端拒绝补票的那种）。
-    if (err instanceof ApiError && err.code === "CSRF_FAILED") {
+    if (
+      err instanceof ApiError &&
+      (err.code === "CSRF_FAILED" || err.code?.startsWith("MAGPIE_"))
+    ) {
       throw err;
     }
     console.error("[sidecar] 取推理令牌失败", err);

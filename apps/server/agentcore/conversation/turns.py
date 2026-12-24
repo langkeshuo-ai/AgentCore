@@ -92,6 +92,8 @@ async def stream_chat(
     x_client_platform: str | None = None,
     agent_mentions: list[dict] | None = None,
     existing_user_message_id: str | None = None,
+    message_id: str | None = None,
+    trace_id: str | None = None,
 ) -> None:
     """Main entry: persist user message, run pipeline, persist assistant reply.
 
@@ -155,7 +157,7 @@ async def stream_chat(
         sink.emit(turn_saved(user_message_id=user_msg.id))
 
         # One trace_id for the whole send turn (pipeline + parallel early title).
-        turn_trace_id = new_trace_id()
+        turn_trace_id = trace_id or new_trace_id()
         # Cloud early title: fire-and-forget in parallel with the turn (user message
         # only). Skip when the conversation already has a title (manual rename).
         if not (conv.title and str(conv.title).strip()):
@@ -187,6 +189,7 @@ async def stream_chat(
                     llm_supports_tools=llm_supports_tools,
                     x_client_platform=x_client_platform,
                     agent_mentions=agent_mentions,
+                    pinned_message_id=message_id,
                 )
             except asyncio.CancelledError:
                 await maybe_delete_zero_output_send(

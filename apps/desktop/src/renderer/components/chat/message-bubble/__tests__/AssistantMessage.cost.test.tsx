@@ -83,6 +83,7 @@ vi.mock("@/services/turns", () => ({
 
 vi.mock("@/hooks/useConversations", () => ({
   useDuplicateConversation: () => ({ mutate: vi.fn(), isPending: false }),
+  useCopyLatestTurnArchive: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
 vi.mock("@/components/chat/Markdown", () => ({

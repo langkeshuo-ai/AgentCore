@@ -1,9 +1,13 @@
-import { Markdown } from "@/components/chat/Markdown";
-import { RunDetailScroll } from "@/components/chat/detail/RunDetailScroll";
+import { ActivityNavigation } from "@/components/activity/ActivityNavigation";
 import { TurnTracePanel } from "@/components/chat/detail/TurnTracePanel";
 import { FileTypeIcon } from "@/components/files/FileTypeIcon";
 import { closeOsFloatWindowsForTabs } from "@/components/layout/DesktopFloatWindowBridge";
-import { FileTabSurface } from "@/components/layout/FileTabSurface";
+import {
+  SideChatDock,
+  SideChatMenuItems,
+} from "@/components/layout/SideChatDock";
+import { SideChatTabMenu } from "@/components/layout/SideChatTabMenu";
+import { SidePanelSurfaceBody } from "@/components/layout/SidePanelSurfaceBody";
 import {
   TerminalPanelBody,
   useTerminalRegion,
@@ -23,25 +27,22 @@ import {
 import { SimpleTooltip } from "@/components/ui/tooltip";
 import { useBrowserRegion } from "@/components/workspace/BrowserLivePanel";
 import { BrowserPanel } from "@/components/workspace/BrowserPanel";
-import { ConversationChangesPanel } from "@/components/workspace/ConversationChangesPanel";
-import { WorkspaceMode } from "@/components/workspace/WorkspacePanel";
 import {
   shouldBounceChangesTabToWorkspace,
   shouldPinChangesTab,
 } from "@/lib/conversationFileChanges";
 import { useNarrowLayoutState } from "@/lib/narrowLayout";
 import { notifyError } from "@/lib/toast";
-import { resolveConversationLocalTarget } from "@/services/sidecarRouting";
-import {
-  useActiveMessageContent,
-  useConversationStore,
-} from "@/stores/conversation";
+import { useAuthStore } from "@/stores/auth";
+import { useConversationStore } from "@/stores/conversation";
 import {
   type ExecutionRuntime,
   projectRuntime,
   useExecutionStore,
 } from "@/stores/execution";
 import {
+  ACTIVITY_TAB_ID,
+  type ActivitySection,
   CHANGES_TAB_ID,
   type DetailTab,
   TEAM_BROWSER_TAB_ID,
@@ -50,16 +51,16 @@ import {
   browserDismissKey,
   canFloatTabId,
   confirmFileTabDiscard,
+  sidePanelConversationId,
   terminalDismissKey,
   useSidePanelStore,
 } from "@/stores/sidePanel";
+import { useUIStore } from "@/stores/ui";
 import {
   countBusyPtySessions,
   useUserTerminalStore,
 } from "@/stores/userTerminals";
 import {
-  Diff,
-  FileText,
   FolderOpen,
   ListTree,
   MessageSquare,
@@ -95,6 +96,7 @@ function isDetailTabLive(
     tab.kind === "terminal" ||
     tab.kind === "file" ||
     tab.kind === "browser" ||
+    tab.kind === "side-chat" ||
     tab.kind === "turn-trace"
   ) {
     return true;
@@ -107,13 +109,15 @@ function isDetailTabLive(
 
 /**
  * The conversation's single right-docked surface (前端UX设计.md §四 · 方案 B):
- * `[工作区*] [改动?] | 内容 tabs | [+]`.
+ * `[工作区*] | 内容 tabs | [+]`；活动导航中的「改动」是唯一入口。
  * 「工作区」常驻固定 tab：不可关、可 detach。「改动」按需打开、可关。
  */
 export function SidePanel() {
   const { isNarrow } = useNarrowLayoutState();
   // 窄屏 / Capacitor 不上弹出（与 AppShell 浮窗宿主同一判断，勿引 isNativeRuntime）。
   const floatsDisabled = isNarrow || window.__NATIVE__ === true;
+  const sidebarFloatEnabled = useUIStore((s) => s.sidebarFloatEnabled);
+  const sidebarTabCloseMode = useUIStore((s) => s.sidebarTabCloseMode);
   const open = useSidePanelStore((s) => s.open);
   const width = useSidePanelStore((s) => s.width);
   const setWidth = useSidePanelStore((s) => s.setWidth);
@@ -133,12 +137,22 @@ export function SidePanel() {
     (s) => s.closeConversationScopedTabs,
   );
   const openTerminalTab = useSidePanelStore((s) => s.openTerminalTab);
-  const bindTerminalSession = useSidePanelStore((s) => s.bindTerminalSession);
-  const openFileTab = useSidePanelStore((s) => s.openFileTab);
   const showBrowser = useSidePanelStore((s) => s.showBrowser);
-  const showChanges = useSidePanelStore((s) => s.showChanges);
   const closeChanges = useSidePanelStore((s) => s.closeChanges);
   const changesOpen = useSidePanelStore((s) => s.changesOpen);
+  const activitySection = useSidePanelStore((s) => s.activitySection);
+  const selectActivitySection = (section: ActivitySection) => {
+    const state = useSidePanelStore.getState();
+    const owner = sidePanelConversationId(
+      state,
+      state.activeTabId,
+      currentConversationId,
+    );
+    // 旧「文件」导航已从活动导航移除；遗留调用统一定位当前工作区，不再开第二套浏览面。
+    if (section === "files") state.showWorkspace(owner);
+    else if (section === "changes") state.showChanges(null, owner);
+    else state.showActivity(section, owner);
+  };
   const floatingIds = useMemo(
     () => new Set(floats.map((f) => f.tabId)),
     [floats],
@@ -151,11 +165,14 @@ export function SidePanel() {
     },
     [floatTab],
   );
+
   const currentConversationId = useConversationStore(
     (s) => s.currentConversationId,
   );
+  const sideChatAccountId = useAuthStore((state) =>
+    state.status === "authenticated" ? (state.user?.id ?? null) : null,
+  );
   const prevConversationIdRef = useRef<string | null | undefined>(undefined);
-  const spawnSession = useUserTerminalStore((s) => s.spawnSession);
 
   // 流式性能 (白屏卡死修复·Stage 3 收窄订阅): gate this dock on the SET of live tabs, not on
   // the whole `byId`. Subscribing to `byId` re-ran the panel (tab strip + RunDetailBody) on
@@ -175,8 +192,15 @@ export function SidePanel() {
   const visibleTabs = useMemo(() => {
     const live = new Set(liveTabKey ? liveTabKey.split("\u0001") : []);
     // Move'd tabs leave the dock strip entirely (XOR dock/float).
-    return tabs.filter((t) => live.has(t.id) && !floatingIds.has(t.id));
-  }, [tabs, liveTabKey, floatingIds]);
+    return tabs.filter(
+      (t) =>
+        live.has(t.id) &&
+        !floatingIds.has(t.id) &&
+        (t.kind !== "side-chat" ||
+          (t.accountId === sideChatAccountId &&
+            t.ownerConversationId === currentConversationId)),
+    );
+  }, [tabs, liveTabKey, floatingIds, sideChatAccountId, currentConversationId]);
   const visibleTabIds = useMemo(
     () => visibleTabs.map((t) => t.id),
     [visibleTabs],
@@ -195,6 +219,12 @@ export function SidePanel() {
   const changesInDock = changesPin && !floatingIds.has(CHANGES_TAB_ID);
   const workspaceActive = workspaceInDock && activeTabId === WORKSPACE_TAB_ID;
   const changesActive = changesInDock && activeTabId === CHANGES_TAB_ID;
+  // 活动/统计/文件/改动是工作区导航，只属于右侧工作区壳。
+  // 终端、浏览器和其它内容 tab 需要整块空间，不应重复挂载这组导航。
+  const showWorkspacePanelChrome =
+    activeTabId === ACTIVITY_TAB_ID ||
+    activeTabId === WORKSPACE_TAB_ID ||
+    activeTabId === CHANGES_TAB_ID;
 
   // 切对话：卸改动 + 清浮窗 + 清对话作用域内容 tab；桌面须先/并关对应真窗。
   // closeChanges 只跟切对话走——初次挂载 / 进画布重挂不得卸掉用户刚打开的改动。
@@ -209,6 +239,10 @@ export function SidePanel() {
       prevConversationId !== undefined &&
       prevConversationId !== currentConversationId;
     if (!switched) return;
+    useSidePanelStore.setState({
+      workspaceConversationId: undefined,
+      activityConversationId: undefined,
+    });
     closeChanges();
     const stillActive = useSidePanelStore.getState().activeTabId;
     if (
@@ -224,6 +258,23 @@ export function SidePanel() {
     closeChanges,
     clearFloats,
     closeConversationScopedTabs,
+    setActiveTab,
+  ]);
+
+  useEffect(() => {
+    const active = tabs.find((tab) => tab.id === activeTabId);
+    if (
+      active?.kind === "side-chat" &&
+      (active.accountId !== sideChatAccountId ||
+        active.ownerConversationId !== currentConversationId)
+    ) {
+      setActiveTab(WORKSPACE_TAB_ID);
+    }
+  }, [
+    activeTabId,
+    tabs,
+    sideChatAccountId,
+    currentConversationId,
     setActiveTab,
   ]);
 
@@ -268,18 +319,6 @@ export function SidePanel() {
       { activate: false, reveal: false },
     );
   }, [browser.show, currentConversationId]);
-
-  // Content / simple-turn tabs read message text via narrow slices so a streaming
-  // turn (a new `messages` array every tick) never re-renders this dock (收窄订阅).
-  const contentMessageId =
-    activeTab?.kind === "content" ? activeTab.contentMessageId : null;
-  const contentTabText = useActiveMessageContent(contentMessageId);
-  const simplePromptId =
-    activeTab?.kind === "simple-turn" ? activeTab.promptMessageId : null;
-  const simpleAnswerId =
-    activeTab?.kind === "simple-turn" ? activeTab.answerMessageId : null;
-  const simplePromptText = useActiveMessageContent(simplePromptId);
-  const simpleAnswerText = useActiveMessageContent(simpleAnswerId);
 
   // Pay for the workspace / changes bodies' first fetch only once shown; keep
   // mounted afterwards so switching back is instant and state survives.
@@ -340,26 +379,6 @@ export function SidePanel() {
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
   };
-
-  const onNewTerminal = useCallback(async () => {
-    const tabId = openTerminalTab();
-    if (!currentConversationId) return;
-    const target = await resolveConversationLocalTarget(currentConversationId);
-    if (!target) return;
-    const result = await spawnSession({
-      conversationId: currentConversationId,
-      rootId: target.rootId,
-      subpath: target.subpath,
-    });
-    if (result.ok) {
-      bindTerminalSession(tabId, result.session_id);
-    }
-  }, [
-    openTerminalTab,
-    currentConversationId,
-    spawnSession,
-    bindTerminalSession,
-  ]);
 
   const [terminalCloseBusyCount, setTerminalCloseBusyCount] = useState<
     number | null
@@ -437,27 +456,17 @@ export function SidePanel() {
               active={workspaceActive}
               onSelect={() => setActiveTab(WORKSPACE_TAB_ID)}
               onPopOut={
-                floatsDisabled ? undefined : () => onPopOut(WORKSPACE_TAB_ID)
+                floatsDisabled || !sidebarFloatEnabled
+                  ? undefined
+                  : () => onPopOut(WORKSPACE_TAB_ID)
               }
               icon={<FolderOpen size={14} />}
               label="工作区"
             />
           )}
-          {changesInDock && (
-            <TabChip
-              active={changesActive}
-              onSelect={() => setActiveTab(CHANGES_TAB_ID)}
-              onClose={closeChanges}
-              onPopOut={
-                floatsDisabled ? undefined : () => onPopOut(CHANGES_TAB_ID)
-              }
-              icon={<Diff size={14} />}
-              label="改动"
-            />
-          )}
           <div className="mx-0.5 h-4 w-px shrink-0 bg-border" aria-hidden />
-          {visibleTabs.map((tab) => (
-            <SortableTab key={tab.id} id={tab.id} getItemProps={getItemProps}>
+          {visibleTabs.map((tab) => {
+            const chip = (
               <TabChip
                 active={tab.id === activeTab?.id}
                 icon={detailTabIcon(tab)}
@@ -466,14 +475,31 @@ export function SidePanel() {
                 dirty={Boolean(fileTabChrome[tab.id]?.dirty)}
                 onSelect={() => setActiveTab(tab.id)}
                 onClose={() => onCloseContentTab(tab.id)}
+                closeOnDoubleClick={sidebarTabCloseMode === "double-click"}
                 onPopOut={
-                  !floatsDisabled && canFloatTabId(tab.id, tabs)
+                  !floatsDisabled &&
+                  sidebarFloatEnabled &&
+                  canFloatTabId(tab.id, tabs)
                     ? () => onPopOut(tab.id)
                     : undefined
                 }
               />
-            </SortableTab>
-          ))}
+            );
+            return (
+              <SortableTab key={tab.id} id={tab.id} getItemProps={getItemProps}>
+                {tab.kind === "side-chat" ? (
+                  <SideChatTabMenu
+                    tab={tab}
+                    onClose={() => onCloseContentTab(tab.id)}
+                  >
+                    {chip}
+                  </SideChatTabMenu>
+                ) : (
+                  chip
+                )}
+              </SortableTab>
+            );
+          })}
         </HorizontalTabStrip>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -482,21 +508,12 @@ export function SidePanel() {
             </IconButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={() => openFileTab()}>
-              <FileText size={14} />
-              文件
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => void onNewTerminal()}>
-              <Terminal size={14} />
-              终端
-            </DropdownMenuItem>
+            {sideChatAccountId && currentConversationId && (
+              <SideChatMenuItems ownerId={currentConversationId} />
+            )}
             <DropdownMenuItem onSelect={() => showBrowser()}>
               <Radio size={14} />
               浏览器
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => showChanges()}>
-              <Diff size={14} />
-              改动
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -507,17 +524,41 @@ export function SidePanel() {
         </SimpleTooltip>
       </div>
 
+      {showWorkspacePanelChrome && (
+        <ActivityNavigation
+          selected={
+            activeTabId === ACTIVITY_TAB_ID
+              ? activitySection
+              : workspaceActive
+                ? "files"
+                : changesActive
+                  ? "changes"
+                  : null
+          }
+          onSelect={selectActivitySection}
+        />
+      )}
       <div className="relative min-h-0 flex-1">
+        {activeTabId === ACTIVITY_TAB_ID && (
+          <SidePanelSurfaceBody tabId={ACTIVITY_TAB_ID} />
+        )}
+        {sideChatAccountId && currentConversationId && (
+          <SideChatDock
+            key={`${sideChatAccountId}:${currentConversationId}`}
+            accountId={sideChatAccountId}
+            ownerId={currentConversationId}
+          />
+        )}
         {wsMounted && workspaceInDock && (
           <div
             className={`absolute inset-0 ${workspaceActive ? "" : "hidden"}`}
           >
-            <WorkspaceMode />
+            <SidePanelSurfaceBody tabId={WORKSPACE_TAB_ID} />
           </div>
         )}
         {changesMounted && changesInDock && (
           <div className={`absolute inset-0 ${changesActive ? "" : "hidden"}`}>
-            <ConversationChangesPanel />
+            <SidePanelSurfaceBody tabId={CHANGES_TAB_ID} />
           </div>
         )}
         {terminalTabs.map((tab) => (
@@ -537,14 +578,7 @@ export function SidePanel() {
               activeTabId === tab.id ? "" : "hidden"
             }`}
           >
-            <FileTabSurface
-              path={tab.path}
-              name={tab.name}
-              workspaceId={tab.workspaceId}
-              channel={tab.channel}
-              tabId={tab.id}
-              onClose={() => closeTab(tab.id)}
-            />
+            <SidePanelSurfaceBody tabId={tab.id} />
           </div>
         ))}
         {browserTabs.map((tab) => {
@@ -566,11 +600,7 @@ export function SidePanel() {
           if (activeTabId !== tab.id) return null;
           return (
             <div key={tab.id} className="absolute inset-0">
-              <RunDetailScroll
-                key={`${tab.id}:${tab.runId}`}
-                messageId={tab.messageId}
-                runId={tab.runId}
-              />
+              <SidePanelSurfaceBody tabId={tab.id} />
             </div>
           );
         })}
@@ -580,31 +610,9 @@ export function SidePanel() {
             messageId={activeTab.messageId}
           />
         )}
-        {activeTab?.kind === "content" && (
-          <div className="absolute inset-0 overflow-y-auto p-4">
-            <Markdown content={contentTabText} />
-          </div>
-        )}
-        {activeTab?.kind === "simple-turn" && (
-          <div className="absolute inset-0 overflow-y-auto p-4">
-            <section className="space-y-2">
-              <h3 className="text-xs font-medium text-muted-foreground">
-                提问
-              </h3>
-              <Markdown content={simplePromptText || "（无提问）"} />
-            </section>
-            <section className="mt-6 space-y-2 border-t border-border pt-6">
-              <h3 className="text-xs font-medium text-muted-foreground">
-                回答
-              </h3>
-              <Markdown
-                content={
-                  simpleAnswerText ||
-                  (simpleAnswerId ? "（生成中…）" : "（无回答）")
-                }
-              />
-            </section>
-          </div>
+        {(activeTab?.kind === "content" ||
+          activeTab?.kind === "simple-turn") && (
+          <SidePanelSurfaceBody tabId={activeTab.id} />
         )}
       </div>
       <ConfirmDialog
@@ -635,7 +643,7 @@ function detailTabIcon(tab: DetailTab): ReactNode {
       <Sparkles size={14} className="shrink-0" />
     );
   }
-  if (tab.kind === "simple-turn") {
+  if (tab.kind === "simple-turn" || tab.kind === "side-chat") {
     return <MessageSquare size={14} className="shrink-0" />;
   }
   if (tab.kind === "terminal") {

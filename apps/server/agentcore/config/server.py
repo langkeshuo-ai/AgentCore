@@ -9,6 +9,7 @@ class ServerSettings(BaseModel):
     host: str = "0.0.0.0"
     port: int = 8000
     debug: bool = False
+    local_network_policy: str = "magpie_managed"
     # None = follow debug (WatchFiles on when DEBUG=true). Explicit false keeps
     # DEBUG=true (dev logs / auto-migrate) but disables uvicorn hot-reload for
     # long live collaboration runs. Env: AGENTCORE_RELOAD.

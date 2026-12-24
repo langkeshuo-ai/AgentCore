@@ -81,7 +81,16 @@ class OpenAIResponsesProvider:
         extra_headers: dict[str, str] | None = None,
         display_name: str | None = None,
         vendor_id: str = "",
+        provider_id: str | None = None,
     ) -> None:
+        from agentcore.config.local import is_local_mode
+        from agentcore.llm.magpie import MagpieError, require_local_egress
+
+        if is_local_mode() and name != "magpie" and (name != "user" or not provider_id):
+            raise MagpieError("policy_blocked", "原生协议需要明确选择自建服务商。")
+        require_local_egress(name=name, base_url=base_url, api_key=api_key, provider_id=provider_id)
+        self._provider_id = provider_id
+        self._gateway_owned = name == "magpie" or (is_local_mode() and provider_id is None)
         self._name = name
         shown = (display_name or "").strip()
         if shown:
@@ -119,11 +128,27 @@ class OpenAIResponsesProvider:
             extra_headers=self._extra_headers,
             display_name=self._display_name,
             vendor_id=self._vendor_id,
+            provider_id=self._provider_id,
         )
 
     def _ensure_client_open(self) -> None:
         if self._closed:
             raise LLMClientClosedError()
+
+    def _can_retry_attempt(self, attempt: int, *, max_attempts: int | None = None) -> bool:
+        if self._gateway_owned:
+            return False
+        limit = _MAX_RETRIES if max_attempts is None else max_attempts
+        return attempt < limit - 1
+
+    def _network_error_to_llm(self, exc: httpx.HTTPError) -> LLMError:
+        if self._name == "magpie":
+            from agentcore.llm.magpie import MagpieError
+
+            return MagpieError("unavailable")
+        if isinstance(exc, httpx.TimeoutException):
+            return LLMTimeoutError(f"连接 {self._display_name} 超时，请检查网络后重试")
+        return LLMError(f"{self._display_name} 网络错误，请检查网络后重试")
 
     def _call_headers(self) -> dict[str, str]:
         return {
@@ -158,6 +183,18 @@ class OpenAIResponsesProvider:
         payload: dict | None,
         retry_ceiling: float | None,
     ) -> None:
+        if self._name == "magpie" and status_code >= 300:
+            from agentcore.llm.magpie import MagpieError
+
+            if status_code in (401, 403):
+                raise MagpieError("auth_required", upstream_status=status_code)
+            if status_code in (408, 429) or status_code >= 500:
+                raise MagpieError("unavailable", upstream_status=status_code)
+            raise MagpieError(
+                "incompatible",
+                "Magpie 拒绝了模型请求，请在 Magpie 中检查所选模型。",
+                upstream_status=status_code,
+            )
         if status_code < 400:
             return
         if status_code == 429:
@@ -245,6 +282,7 @@ class OpenAIResponsesProvider:
             stream=False,
             base_url=self._base_url,
             vendor_id=self._vendor_id,
+            gateway_owned=self._gateway_owned,
         )
         start = time.monotonic()
         data = await self._request_with_retry(
@@ -270,6 +308,7 @@ class OpenAIResponsesProvider:
             stream=True,
             base_url=self._base_url,
             vendor_id=self._vendor_id,
+            gateway_owned=self._gateway_owned,
         )
         last_error: Exception | None = None
         backoff = _INITIAL_BACKOFF
@@ -321,7 +360,7 @@ class OpenAIResponsesProvider:
                 raise
             except LLMUpstreamError as e:
                 last_error = e
-                if yielded or not e.retryable or attempt + 1 >= _MAX_RETRIES:
+                if yielded or not e.retryable or not self._can_retry_attempt(attempt):
                     raise
                 logger.info(
                     "llm.call_retried",
@@ -337,10 +376,10 @@ class OpenAIResponsesProvider:
                 raise
             except httpx.TimeoutException as e:
                 raise_if_task_cancelled(e)
-                last_error = LLMTimeoutError(f"连接 {self._display_name} 超时，请检查网络后重试")
+                last_error = self._network_error_to_llm(e)
                 is_connect = isinstance(e, httpx.ConnectTimeout)
                 max_attempts = connect_max if is_connect else _MAX_RETRIES
-                if yielded or attempt + 1 >= max_attempts:
+                if yielded or not self._can_retry_attempt(attempt, max_attempts=max_attempts):
                     raise last_error from e
                 wait = connect_backoff if is_connect else backoff
                 await asyncio.sleep(wait)
@@ -352,8 +391,8 @@ class OpenAIResponsesProvider:
                 raise_if_task_cancelled(e)
                 if is_llm_client_closed_error(e):
                     raise LLMClientClosedError() from e
-                last_error = LLMError(f"{self._display_name} 网络错误，请检查网络后重试")
-                if yielded or attempt + 1 >= _MAX_RETRIES:
+                last_error = self._network_error_to_llm(e)
+                if yielded or not self._can_retry_attempt(attempt):
                     raise last_error from e
                 await asyncio.sleep(backoff)
                 backoff *= BACKOFF_MULTIPLIER
@@ -399,7 +438,7 @@ class OpenAIResponsesProvider:
                 return data
             except LLMUpstreamError as e:
                 last_error = e
-                if not e.retryable or attempt + 1 >= _MAX_RETRIES:
+                if not e.retryable or not self._can_retry_attempt(attempt):
                     raise
                 await asyncio.sleep(backoff)
                 backoff *= BACKOFF_MULTIPLIER
@@ -407,15 +446,15 @@ class OpenAIResponsesProvider:
                 raise
             except httpx.TimeoutException as e:
                 raise_if_task_cancelled(e)
-                last_error = LLMTimeoutError(f"连接 {self._display_name} 超时，请检查网络后重试")
-                if attempt + 1 >= _MAX_RETRIES:
+                last_error = self._network_error_to_llm(e)
+                if not self._can_retry_attempt(attempt):
                     raise last_error from e
                 await asyncio.sleep(backoff)
                 backoff *= BACKOFF_MULTIPLIER
             except httpx.HTTPError as e:
                 raise_if_task_cancelled(e)
-                last_error = LLMError(f"{self._display_name} 网络错误，请检查网络后重试")
-                if attempt + 1 >= _MAX_RETRIES:
+                last_error = self._network_error_to_llm(e)
+                if not self._can_retry_attempt(attempt):
                     raise last_error from e
                 await asyncio.sleep(backoff)
                 backoff *= BACKOFF_MULTIPLIER

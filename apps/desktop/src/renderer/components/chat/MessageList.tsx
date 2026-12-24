@@ -1,6 +1,7 @@
 import { useConversations } from "@/hooks/useConversations";
 import { useChatPaneId } from "@/lib/chatPane";
 import { heldUserMessageIds } from "@/lib/pendingUserMessage";
+import { filterTimelineMessages } from "@/lib/sideChatMaterial";
 import {
   useBackgroundTasks,
   useBackgroundTasksSync,
@@ -35,27 +36,31 @@ export function MessageList() {
     : null;
   const messages = useActiveMessages();
   const queued = useQueuedTurns(conversationId);
-  const executionById = useExecutionStore((s) => s.byId);
-  const visibleMessages = useMemo(() => {
-    const receivedUserMessageIds: string[] = [];
-    for (const runtime of Object.values(executionById)) {
+  // 流式性能：只订阅「已收到的插话 userMessageId」签名（稳定字符串），
+  // 避免每次 run 帧刷新 execution.byId 都重渲染整张消息列表。
+  const receivedInterjectionKey = useExecutionStore((s) => {
+    const ids: string[] = [];
+    for (const runtime of Object.values(s.byId)) {
       for (const item of runtime.userInterjections ?? []) {
         if (item.status === "received" && item.userMessageId) {
-          receivedUserMessageIds.push(item.userMessageId);
+          ids.push(item.userMessageId);
         }
       }
     }
+    return ids.join("\u0001");
+  });
+  const visibleMessages = useMemo(() => {
+    const receivedUserMessageIds = receivedInterjectionKey
+      ? receivedInterjectionKey.split("\u0001")
+      : [];
     const held = heldUserMessageIds(
       queued
         .map((entry) => entry.messageId)
         .filter((id): id is string => Boolean(id)),
       receivedUserMessageIds,
     );
-    if (held.size === 0) return messages;
-    return messages.filter(
-      (message) => message.role !== "user" || !held.has(message.id),
-    );
-  }, [messages, queued, executionById]);
+    return filterTimelineMessages(messages, held);
+  }, [messages, queued, receivedInterjectionKey]);
   // 后台云端任务（交接「方案 B」）：本地模式对话才同步，按时间戳并入时间线，故卡片
   // 与消息一同**原位**渲染、随对话重开重放（数据源是后端持久化的 handoff jobs）。
   useBackgroundTasksSync(conversationId);

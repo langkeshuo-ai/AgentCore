@@ -1,3 +1,4 @@
+import { useUIStore } from "@/stores/ui";
 import { canRevealSidePanel, persistOpen } from "./chrome";
 import {
   floatingIdSet,
@@ -105,6 +106,7 @@ export function createFloatActions(
 
     floatTab: (tabId, layout) => {
       const state = get();
+      if (!useUIStore.getState().sidebarFloatEnabled) return false;
       if (tabId === CHANGES_TAB_ID && !state.changesOpen) return false;
       if (!canFloatTabId(tabId, state.tabs)) return false;
       const existing = state.floats.find((f) => f.tabId === tabId);

@@ -1,16 +1,22 @@
-// @vitest-environment jsdom
 import { MessageBubble } from "@/components/chat/message-bubble";
+// @vitest-environment jsdom
+import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   type Message,
   getRuntime,
   useConversationStore,
 } from "@/stores/conversation";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render as rtlRender, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 const CID = "conv-bubble-enter";
+
+function render(ui: ReactNode) {
+  return rtlRender(ui, { wrapper: TooltipProvider });
+}
 
 beforeAll(() => {
   Element.prototype.scrollIntoView ??= () => {};

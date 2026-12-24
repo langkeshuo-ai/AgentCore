@@ -88,6 +88,7 @@ import {
   minimizeBrowserWindow,
   openFloatWindow,
   resetFloatWindowsForTests,
+  setFloatWindowsEnabled,
 } from "../float-window";
 
 const mainGetBounds = vi.fn(() => ({
@@ -135,6 +136,30 @@ describe("buildFloatHashRoute", () => {
 });
 
 describe("openFloatWindow", () => {
+  it("reloads a reused fixed surface when its captured conversation changes", () => {
+    openFloatWindow({
+      tabId: "workspace",
+      conversationId: "owner-a",
+      title: "工作区",
+    });
+    openFloatWindow({
+      tabId: "workspace",
+      conversationId: "owner-b",
+      title: "工作区",
+    });
+    expect(BrowserWindowCtor).toHaveBeenCalledTimes(1);
+    expect(created[0]?.loadURL).toHaveBeenLastCalledWith(
+      "app://agentcore/index.html#/float?cid=owner-b&tab=workspace",
+    );
+    expect(created[0]?.loadURL).toHaveBeenCalledTimes(2);
+    openFloatWindow({
+      tabId: "workspace",
+      conversationId: "owner-b",
+      title: "工作区",
+    });
+    expect(created[0]?.loadURL).toHaveBeenCalledTimes(2);
+  });
+
   it("creates a window with shared preload and float hash URL", () => {
     expect(
       openFloatWindow({
@@ -427,5 +452,20 @@ describe("destroyAllFloatWindows", () => {
     destroyAllFloatWindows();
     expect(floatWindowCount()).toBe(0);
     expect(mainSend).not.toHaveBeenCalled();
+  });
+});
+
+describe("float window preference gate", () => {
+  it("rejects new OS windows when disabled and allows them again when restored", () => {
+    setFloatWindowsEnabled(false);
+    expect(
+      openFloatWindow({ tabId: "blocked", conversationId: "cid", title: "T" }),
+    ).toBe(false);
+    expect(floatWindowCount()).toBe(0);
+    setFloatWindowsEnabled(true);
+    expect(
+      openFloatWindow({ tabId: "allowed", conversationId: "cid", title: "T" }),
+    ).toBe(true);
+    expect(floatWindowCount()).toBe(1);
   });
 });

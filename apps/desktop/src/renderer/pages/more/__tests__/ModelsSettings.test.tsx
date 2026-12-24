@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   cleanup,
@@ -11,7 +12,14 @@ import {
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/hooks/useLlmProviders", () => ({ useLlmProviders: vi.fn() }));
+vi.mock("@/hooks/useLlmProviders", () => ({
+  useLlmProviders: vi.fn(),
+  useMagpieStatus: () => ({
+    data: { backend: "configured", state: "disabled" },
+    isLoading: false,
+    isError: false,
+  }),
+}));
 vi.mock("@/hooks/useModels", () => ({ useModels: vi.fn() }));
 vi.mock("@/services/models", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/models")>()),
@@ -28,11 +36,13 @@ afterEach(cleanup);
 
 function renderPage() {
   return render(
-    <MemoryRouter>
-      <QueryClientProvider client={new QueryClient()}>
-        <ModelsSettings />
-      </QueryClientProvider>
-    </MemoryRouter>,
+    <TooltipProvider>
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <ModelsSettings />
+        </QueryClientProvider>
+      </MemoryRouter>
+    </TooltipProvider>,
   );
 }
 

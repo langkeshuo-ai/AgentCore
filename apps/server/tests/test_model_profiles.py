@@ -497,14 +497,22 @@ async def test_expand_dormant_system_falls_to_byok_coherent(monkeypatch):
 @pytest.mark.asyncio
 async def test_provider_first_fallback_uses_url_seed_not_stored_column(monkeypatch):
     """Leftover ``user_llm_providers.default_model`` is not a chat identity."""
+    from agentcore.core.errors import ValidationError
     from agentcore.llm.model_profiles import _provider_first_fallback
-    from agentcore.llm.profiles import PLATFORM_MODEL_FLASH
+    from agentcore.llm.resolve import _credentials_from_provider
+
+    monkeypatch.setattr(
+        "agentcore.llm.resolve._decrypt_provider",
+        lambda row, user_id: _credentials_from_provider(row, "sk-test"),
+    )
 
     row = SimpleNamespace(
         id="p1",
         vendor_id="openai",
         base_url="https://api.openai.com/v1",
         default_model="stale-user-model",
+        api_key_enc="enc",
+        label=None,
     )
     monkeypatch.setattr(
         "agentcore.llm.resolve._default_chat_provider_row",
@@ -520,15 +528,15 @@ async def test_provider_first_fallback_uses_url_seed_not_stored_column(monkeypat
         vendor_id="custom",
         base_url="https://my-proxy.example/v1",
         default_model="stale-user-model",
+        api_key_enc="enc",
+        label=None,
     )
     monkeypatch.setattr(
         "agentcore.llm.resolve._default_chat_provider_row",
         AsyncMock(return_value=custom),
     )
-    sel2 = await _provider_first_fallback(MagicMock(), "u1")
-    assert sel2.model == PLATFORM_MODEL_FLASH
-    assert sel2.origin == "byok"
-    assert sel2.provider_id == "p2"
+    with pytest.raises(ValidationError, match="当前 API 地址没有默认模型"):
+        await _provider_first_fallback(MagicMock(), "u1")
 
 
 @pytest.mark.asyncio

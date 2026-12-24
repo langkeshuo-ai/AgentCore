@@ -29,6 +29,8 @@ def run_payload(node) -> dict[str, Any]:
         payload["round"] = node.round
     if node.replaces_run_id:
         payload["replaces_run_id"] = node.replaces_run_id
+    if node.dispatch_batch_id:
+        payload["dispatch_batch_id"] = node.dispatch_batch_id
     return payload
 
 

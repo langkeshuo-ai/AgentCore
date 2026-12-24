@@ -5,7 +5,9 @@ import {
   cancelQueuedTurn,
   deliverQueuedTurnToCaptain,
   reorderQueuedTurns,
+  steerQueuedTurn,
 } from "@/services/turns/cancelQueuedTurn";
+import { useConversationStore } from "@/stores/conversation";
 import { type QueuedTurnEntry, useQueuedTurns } from "@/stores/queuedTurns";
 import { GripVertical, Loader2, X } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
@@ -27,9 +29,9 @@ interface QueueEditDraft {
 
 /**
  * 排队挂件：生成中再发先挂在输入框上方。
- * 点行编辑正文、附件和 @。团队还在时可以「送给主管」。取消仍在。
- * 两条以上可拖动改顺序。整轮停在输入框「停止生成」，停完队首那句自己开跑。
- * 时间线用户泡等到出队再出现，所以单条也画，不跟气泡重复一套按钮。
+ * 点行编辑正文、附件和 @。经典回合在跑时可以「引导」进当前回合；团队还在时
+ * 可以「送给主管」。取消仍在。两条以上可拖动改顺序。整轮停在输入框「停止生成」，
+ * 停完队首那句自己开跑。时间线用户泡等到出队再出现，所以单条也画，不跟气泡重复一套按钮。
  */
 export function QueuedTurnsBar({
   conversationId,
@@ -38,6 +40,10 @@ export function QueuedTurnsBar({
 }) {
   const items = useQueuedTurns(conversationId);
   const teamLive = useLiveCoordinatingTurn();
+  const turnPhase = useConversationStore((s) =>
+    conversationId ? (s.byId[conversationId]?.turnPhase ?? "idle") : "idle",
+  );
+  const classicLive = turnPhase === "preflight" || turnPhase === "streaming";
   const [session, setSession] = useState<{
     queueId: string;
     detached: boolean;
@@ -120,6 +126,7 @@ export function QueuedTurnsBar({
             item={item}
             canDrag={items.length > 1 && !session}
             toCaptain={teamLive}
+            canSteer={classicLive && !teamLive}
             onDropOn={onDropOn}
             onEdit={() => openEdit(item)}
           />
@@ -133,12 +140,14 @@ function QueuedTurnRow({
   item,
   canDrag,
   toCaptain,
+  canSteer,
   onDropOn,
   onEdit,
 }: {
   item: QueuedTurnEntry;
   canDrag: boolean;
   toCaptain: boolean;
+  canSteer: boolean;
   onDropOn: (targetId: string, draggedId: string) => void;
   onEdit: () => void;
 }) {
@@ -213,6 +222,29 @@ function QueuedTurnRow({
         排队中
         {fromInterjection ? " · 来自你的插话" : ""}：{preview}
       </button>
+      {canSteer ? (
+        <button
+          type="button"
+          className="shrink-0 rounded-lg px-1.5 py-0.5 text-xs text-foreground hover:bg-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+          aria-label="引导"
+          title="引导：把这句话送进当前回合，下一步就读到"
+          disabled={busy}
+          data-testid="queued-turn-steer"
+          onClick={() =>
+            void run(async () => {
+              const outcome = await steerQueuedTurn(
+                item.conversationId,
+                item.queueId,
+              );
+              if (outcome.status === "unavailable") {
+                notifyError(outcome.message, "引导失败");
+              }
+            }, "引导失败")
+          }
+        >
+          引导
+        </button>
+      ) : null}
       {toCaptain ? (
         <button
           type="button"

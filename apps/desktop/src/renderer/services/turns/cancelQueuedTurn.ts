@@ -1,4 +1,5 @@
 import { getConversations } from "@/hooks/useConversations";
+import { notifyError } from "@/lib/toast";
 import { ApiError, api } from "@/services/api";
 import {
   getActiveSidecarTarget,
@@ -215,6 +216,101 @@ export async function deliverQueuedTurnToCaptain(
       return "already_gone";
     }
     throw err;
+  }
+}
+
+/** 引导排队项：已送进当前回合，或当前没有可引导的回合（条目仍在队），或条目已不在队。 */
+export type SteerQueuedTurnOutcome =
+  | { status: "delivered" }
+  | { status: "already_gone" }
+  | { status: "unavailable"; message: string };
+
+/**
+ * 把一条已排队的话引导进当前回合（经典 steer / 协调插话），并把它撤出 FIFO。
+ * 用户行留着，读到之前不进时间线。当前没有在跑的回合 / 回合已收口 → ``unavailable``，
+ * 条目仍在队里。
+ */
+export async function steerQueuedTurn(
+  conversationId: string,
+  queueId: string,
+): Promise<SteerQueuedTurnOutcome> {
+  const clearKept = () => {
+    clearQueuedTurnLocally(conversationId, queueId, { dropBubble: false });
+  };
+  if (routesQueuedTurnToSidecar(conversationId)) {
+    const target = await resolveSidecarQueueTarget(conversationId);
+    if (!target) throw new Error("本地引擎未运行，无法引导排队");
+    const ack = await window.sidecarApi.steerQueuedTurn({
+      rootId: target.rootId,
+      subpath: target.subpath,
+      conversationId,
+      queueId,
+    });
+    if (ack.status === "no_live_turn") {
+      return { status: "unavailable", message: "当前没有在跑的回合，无法引导" };
+    }
+    if (ack.status === "no_steer_window") {
+      return {
+        status: "unavailable",
+        message: "当前回合已收口，无法引导；这句话仍在排队",
+      };
+    }
+    if (ack.status === "not_found") {
+      clearKept();
+      return { status: "already_gone" };
+    }
+    clearKept();
+    return { status: "delivered" };
+  }
+
+  try {
+    await api.post(
+      `/v1/conversations/${conversationId}/queued-turns/${queueId}/steer`,
+      {},
+    );
+    clearKept();
+    return { status: "delivered" };
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 409) {
+      return {
+        status: "unavailable",
+        message: err.serverMessage ?? "当前无法引导；这句话仍在排队",
+      };
+    }
+    if (
+      err instanceof ApiError &&
+      err.status === 404 &&
+      (err.serverMessage ?? "").includes("排队项不存在")
+    ) {
+      clearKept();
+      return { status: "already_gone" };
+    }
+    throw err;
+  }
+}
+
+/**
+ * 空草稿 Ctrl/Cmd+Enter：按 FIFO 把当前排队项逐条引导进当前回合（DSH 同款手势）。
+ * 回合已收口 / 条目已不在队 → 静默收敛；真正的失败只提示一次。
+ */
+export async function steerAllQueuedTurns(
+  conversationId: string,
+): Promise<void> {
+  const items = useQueuedTurnsStore.getState().list(conversationId);
+  for (const item of items) {
+    try {
+      const outcome = await steerQueuedTurn(conversationId, item.queueId);
+      if (outcome.status === "delivered") continue;
+      if (
+        outcome.status === "already_gone" ||
+        outcome.status === "unavailable"
+      ) {
+        return;
+      }
+    } catch (err) {
+      notifyError(err, "引导失败");
+      return;
+    }
   }
 }
 

@@ -26,6 +26,9 @@ exists to apply.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import logging
+import re
 from pathlib import Path
 from typing import NoReturn
 
@@ -47,6 +50,52 @@ _UPGRADE_HINT = "run `uv run alembic upgrade head` from apps/server"
 
 class SchemaUpgradeError(RuntimeError):
     """Debug startup cannot serve until ``alembic upgrade head`` reaches head."""
+
+
+_DATABASE_URL_RE = re.compile(r"(?i)\bpostgres(?:ql)?(?:\+\w+)?://[^\s'\")\]]+")
+_SENSITIVE_PAIR_RE = re.compile(
+    r"(?i)\b(password|passwd|secret|token|api[_-]?key)\s*[=:]\s*[^\s,;]+"
+)
+_LONG_HEX_RE = re.compile(r"\b[0-9a-fA-F]{32,}\b")
+_PARAMETERS_RE = re.compile(r"\[parameters:.*?\]", re.DOTALL)
+
+
+def _sanitize_detail(value: object, limit: int = 600) -> str:
+    """Keep a diagnostic message useful without echoing credentials/connection strings."""
+    text = str(value)
+    text = _DATABASE_URL_RE.sub("[redacted-url]", text)
+    text = _SENSITIVE_PAIR_RE.sub(r"\1=[redacted]", text)
+    text = _LONG_HEX_RE.sub("[redacted]", text)
+    text = _PARAMETERS_RE.sub("[parameters: [redacted]]", text)
+    return " ".join(text.split())[:limit]
+
+
+def _exception_chain(exc: BaseException, limit: int = 6) -> list[str]:
+    """Sanitized exception chain, including wrapped SQLAlchemy/asyncpg causes."""
+    chain: list[str] = []
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen and len(chain) < limit:
+        seen.add(id(current))
+        chain.append(f"{type(current).__name__}: {_sanitize_detail(current)}")
+        current = current.__cause__ or current.__context__
+    return chain
+
+
+class _RevisionProgress(logging.Handler):
+    """Record Alembic's ``Running upgrade <from> -> <to>`` line for failure diagnostics."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.INFO)
+        self.last: str | None = None
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            message = record.getMessage()
+        except Exception:
+            return
+        if "Running upgrade" in message:
+            self.last = _sanitize_detail(message, 300)
 
 
 def _alembic_config() -> Config:
@@ -271,3 +320,46 @@ async def check_migrations() -> None:
         return
 
     logger.debug("db.migrations_ok", heads=sorted(heads))
+
+
+async def upgrade_local_schema() -> None:
+    """Explicit desktop-owned upgrade; unlike the hosted notice, fail closed."""
+    phase = "preflight"
+    heads: set[str] = set()
+    progress = _RevisionProgress()
+    progress_logger = logging.getLogger("alembic.runtime.migration")
+    progress_logger.addHandler(progress)
+    try:
+        try:
+            heads = _script_heads()
+            if len(heads) != 1:
+                raise SchemaUpgradeError("Local runtime requires one migration head")
+            phase = "upgrade"
+            await asyncio.to_thread(_upgrade_to_head)
+            phase = "verify"
+            async with engine.connect() as conn:
+                current = await conn.run_sync(_db_heads)
+                missing_tables, missing_columns = await conn.run_sync(_schema_gaps)
+            if current != heads or missing_tables or missing_columns:
+                raise SchemaUpgradeError("Local database schema does not match this application")
+        finally:
+            progress_logger.removeHandler(progress)
+    except SchemaUpgradeError:
+        raise
+    except Exception as exc:
+        # Log the sanitized cause (phase/revision/underlying SQL or asyncpg error) so a
+        # failed local startup is diagnosable without exposing credentials in the
+        # user-facing SchemaUpgradeError message.
+        with contextlib.suppress(Exception):
+            logger.error(
+                "db.migration_upgrade_failed",
+                local=True,
+                phase=phase,
+                error_type=type(exc).__name__,
+                error=_sanitize_detail(exc),
+                error_chain=_exception_chain(exc),
+                heads=sorted(heads),
+                upgrade_progress=progress.last,
+            )
+        # Database connection exceptions may include credentials. Do not echo them.
+        raise SchemaUpgradeError("Local database upgrade failed; data was preserved") from None

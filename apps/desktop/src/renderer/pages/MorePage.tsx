@@ -7,18 +7,14 @@ import { cn } from "@/lib/utils";
 import { getLegalDoc } from "@/pages/legal/content";
 import {
   Box,
-  CreditCard,
   Gauge,
-  GitBranch,
-  Globe,
+  Github,
   Info,
   KeyRound,
   Keyboard,
   Layers,
   type LucideIcon,
-  Shield,
   SlidersHorizontal,
-  UserCog,
 } from "lucide-react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 
@@ -33,8 +29,9 @@ interface NavGroup {
   items: NavItem[];
 }
 
-// Settings are grouped by intent: 账户（含 Git 凭据 / 用量 / 订阅）、能力、模型（名单 / 服务商 / 联网搜索）、偏好（含关于）。
-// 宽屏能力在工具箱，侧栏不放「能力」，模型组是「模型」「服务商」和「联网搜索」。窄屏没有工具箱，设置里保留「能力」。
+// Private local build: only working surfaces are visible. Upstream PAT, hosted
+// search, subscription and IM privacy stay routable only through legacy code.
+// Wide capability lives in the toolbox; narrow settings keep the compact entry.
 // 旧 /more/feedback 书签见 router 重定向。
 // 「外观」→「通用」（主题 / 字号 / 缩放 / 发送 / 系统通知 + 原本藏在关于页的诊断类开关）；旧路径见 router 重定向。
 // Opening /more 宽屏落点见 MoreIndexRedirect；窄屏 /more 是设置列表，不重定向。
@@ -45,10 +42,8 @@ const NAV_GROUPS: NavGroup[] = [
   {
     label: "账户",
     items: [
-      { icon: UserCog, label: "账户设置", path: "/more/account" },
-      { icon: GitBranch, label: "Git 凭据", path: "/more/git" },
+      { icon: Github, label: "GitHub", path: "/more/account" },
       { icon: Gauge, label: "用量", path: "/more/usage" },
-      { icon: CreditCard, label: "订阅", path: "/more/subscription" },
     ],
   },
   {
@@ -60,14 +55,12 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { icon: Box, label: "模型", path: "/more/models" },
       { icon: KeyRound, label: "服务商", path: "/more/providers" },
-      { icon: Globe, label: "联网搜索", path: "/more/search" },
     ],
   },
   {
     label: "偏好",
     items: [
       { icon: SlidersHorizontal, label: "通用", path: "/more/general" },
-      { icon: Shield, label: "消息隐私", path: "/more/messages" },
       { icon: Keyboard, label: "快捷键", path: "/more/shortcuts" },
       { icon: Info, label: "关于", path: "/more/about" },
     ],

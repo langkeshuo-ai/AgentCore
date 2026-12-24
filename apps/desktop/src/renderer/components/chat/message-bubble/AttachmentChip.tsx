@@ -1,6 +1,7 @@
 import { DirTypeIcon, FileTypeIcon } from "@/components/files/FileTypeIcon";
 import { Button } from "@/components/ui";
 import { SimpleTooltip } from "@/components/ui/tooltip";
+import { useChatPaneScope } from "@/lib/chatPaneContext";
 import type { MessageAttachmentMeta } from "@/stores/conversation";
 import { useSidePanelStore } from "@/stores/sidePanel";
 import { Bookmark, MessageSquare } from "lucide-react";
@@ -32,6 +33,7 @@ export function AttachmentChip({
   interactive?: boolean;
 }) {
   const showFile = useSidePanelStore((s) => s.showFile);
+  const conversationId = useChatPaneScope();
   const openable = interactive && canOpenPreview(att);
   const openPath = previewPath(att);
   const asFolder = Boolean(att.archiveDir) || att.kind === "dir";
@@ -82,12 +84,13 @@ export function AttachmentChip({
       <Button
         variant="ghost"
         aria-label={`打开 ${att.name}`}
-        onClick={() =>
-          showFile(
-            openPath as string,
-            asFolder ? att.name.replace(/\.[^.]+$/, "") || att.name : att.name,
-          )
-        }
+        onClick={() => {
+          const name = asFolder
+            ? att.name.replace(/\.[^.]+$/, "") || att.name
+            : att.name;
+          if (conversationId === undefined) showFile(openPath as string, name);
+          else showFile(openPath as string, name, undefined, conversationId);
+        }}
         className={`${chipClass} h-auto font-normal transition-colors hover:bg-accent/70`}
       >
         {face}

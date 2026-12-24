@@ -48,7 +48,7 @@ TURN_BALANCE_DEAD_REJECT_MESSAGE = (
 REASON_TURN_AUTH_DEAD = "turn_auth_dead"
 
 LatchKind = Literal["auth", "balance"]
-CredentialSource = Literal["user", "platform"]
+CredentialSource = Literal["user", "platform", "magpie"]
 
 
 @dataclass
@@ -83,12 +83,13 @@ def reset_turn_auth_dead(token: Token[TurnAuthDeadState | None]) -> None:
 
 def normalize_credential_source(raw: object) -> CredentialSource:
     """Wire payer: only ``user`` / ``platform``; anything else is BYOK ``user``."""
-    return raw if raw in ("user", "platform") else "user"
+    return raw if raw in ("user", "platform", "magpie") else "user"
 
 
 def credential_source_from_provider_name(name: str | None) -> CredentialSource:
     """Map a leaf ``name`` to wire ``credential_source`` (same rule as LLM*Error)."""
-    return "platform" if (name or "").strip() == "platform" else "user"
+    source = (name or "").strip()
+    return source if source in ("platform", "magpie") else "user"
 
 
 def credential_source_from_llm(llm: object) -> CredentialSource:
@@ -115,11 +116,11 @@ def credential_source_from_llm(llm: object) -> CredentialSource:
 def credential_source_from_auth_error(exc: LLMAuthError) -> str:
     """Map an auth error to wire ``credential_source`` (user BYOK vs platform)."""
     explicit = exc.details.get("credential_source")
-    if explicit in ("user", "platform"):
+    if explicit in ("user", "platform", "magpie"):
         return str(explicit)
     provider = (exc.details.get("provider_name") or "").strip()
-    if provider == "platform":
-        return "platform"
+    if provider in ("platform", "magpie"):
+        return provider
     return "user"
 
 
@@ -226,7 +227,7 @@ def raise_if_turn_auth_dead(credential_source: str) -> None:
         )
     raise LLMAuthError(
         msg,
-        provider_name="platform" if src == "platform" else "user",
+        provider_name=src,
         credential_source=src,
         short_circuited=True,
     )

@@ -586,17 +586,41 @@ class CloudStore:
         """
         from agentcore.runtime.audit.hooks import on_journal_fact_appended
 
-        async with telemetry_session_factory() as db:
-            allocated = await TurnJournalRepository(db).append(
-                turn_id=turn_id,
-                seq=seq,
-                conversation_id=conversation_id,
-                trace_id=trace_id,
-                entry=entry,
-                overflow=overflow,
-            )
+        try:
+            async with telemetry_session_factory() as db:
+                allocated = await TurnJournalRepository(db).append(
+                    turn_id=turn_id,
+                    seq=seq,
+                    conversation_id=conversation_id,
+                    trace_id=trace_id,
+                    entry=entry,
+                    overflow=overflow,
+                )
+        except Exception:
+            if entry.get("kind") == "run_progress":
+                from agentcore.conversation.auto_delivery import _record_failure
+
+                await _record_failure(conversation_id, async_session_factory)
+            raise
         if allocated is not None:
             on_journal_fact_appended(entry)
+        if entry.get("kind") == "run_progress":
+            # Both cloud emit and authenticated sidecar journal uploads reach this
+            # durable cloud boundary. OutboxStore never imports DB relay logic.
+            from agentcore.conversation.auto_delivery import relay_safely
+
+            payload = entry.get("payload")
+            if not isinstance(payload, dict):
+                from agentcore.conversation.auto_delivery import _record_failure
+
+                logger.warning("auto_delivery.invalid_progress", code="AUTO_DELIVERY_INVALID_PROGRESS",
+                               source_conversation_id=conversation_id, source_message_id=turn_id)
+                await _record_failure(conversation_id, async_session_factory)
+                return allocated
+            await relay_safely(
+                conversation_id, turn_id, "progress", session_factory=async_session_factory,
+                progress=(payload.get("completed"), payload.get("total")),
+            )
         return allocated
 
     async def finalize(
@@ -1045,6 +1069,13 @@ class CloudStore:
 
         # END_TURN 不再因 motion_card 登记阶段推进卡（开辩须用户同意，不主动启动）。
 
+        from agentcore.conversation.auto_delivery import relay_safely
+
+        if result.get("finish_reason") in {FinishReason.END_TURN, "end_turn"}:
+            await relay_safely(
+                conversation_id, result.get("message_id"), "conclusion",
+                session_factory=async_session_factory, user_id=user_id,
+            )
         await schedule_compaction_if_due(conversation_id, result.get("input_tokens", 0))
 
         if (
@@ -1759,6 +1790,18 @@ class CloudStore:
                     reason=reason,
                 )
 
+        from agentcore.conversation.auto_delivery import relay_safely
+
+        if user_msg_id and not synthetic_user:
+            await relay_safely(
+                conversation_id, user_msg_id, "task",
+                session_factory=async_session_factory, user_id=user_id,
+            )
+        if finish_value == FinishReason.END_TURN.value and assistant_message_id:
+            await relay_safely(
+                conversation_id, assistant_message_id, "conclusion",
+                session_factory=async_session_factory, user_id=user_id,
+            )
         await schedule_compaction_if_due(conversation_id, input_tokens)
 
         _log_local_turn_recorded(

@@ -38,7 +38,7 @@ class DebateSideInfo(WirePayload):
     is_subject: bool
     # §7.5 真·多模型：已消歧行属性；缺字段（老 journal / 同模型场）→ 前端跟 run 实际 model。
     model: str | None = absent("该方辩手模型 id。")
-    origin: Literal["platform", "byok"] | None = absent("付款来源（行属性）。")
+    origin: Literal["platform", "byok", "magpie"] | None = absent("付款来源（行属性）。")
     provider_id: str | None = absent("BYOK 服务商 id。")
 
 
@@ -198,7 +198,7 @@ class DebateResultPayload(WirePayload):
     evidence_ledger: list[EvidenceLedgerEntry] = Field(default_factory=list)
     # §7.5 裁判选型；缺字段（老 journal）→ 前端忽略。
     moderator_model: str | None = absent("裁判模型 id。")
-    moderator_origin: Literal["platform", "byok"] | None = absent("裁判模型来源。")
+    moderator_origin: Literal["platform", "byok", "magpie"] | None = absent("裁判模型来源。")
     moderator_provider_id: str | None = absent("裁判 BYOK provider_id。")
     same_model_debate: bool | None = absent("同模型降级明示。")
 

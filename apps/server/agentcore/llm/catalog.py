@@ -71,14 +71,17 @@ from agentcore.billing.preference import (
     platform_model_allowlist,
 )
 from agentcore.config import settings
+from agentcore.config.local import is_local_mode
+from agentcore.core.errors import ValidationError
 from agentcore.core.logging import get_logger
 from agentcore.llm.byok_provider_presets import (
     OffProtocolKind,
-    hide_from_picker_ids_for_vendor,
+    hide_from_picker_ids_for_provider,
     is_openai_chat_model_id,
     off_protocol_kind,
     preset_for_vendor,
-    preset_models_for_vendor,
+    preset_models_for_provider,
+    seed_model_for_provider,
     seed_model_for_vendor,
 )
 from agentcore.llm.credentials import LLMCredentials
@@ -101,7 +104,7 @@ from agentcore.llm.resolve import (
 
 logger = get_logger(__name__)
 
-ModelOrigin = Literal["byok", "platform"]
+ModelOrigin = Literal["byok", "platform", "magpie"]
 
 # Settings channel title for origin=platform. Catalog rows no longer stamp this
 # as a chip/row badge; curated SKU marks (e.g. 免费额度) still pass through.
@@ -302,13 +305,13 @@ async def _discover_provider_models(row, creds: LLMCredentials) -> list[str] | N
 def _provider_entries(
     row, creds: LLMCredentials, discovered: list[str] | None
 ) -> list[ModelCatalogEntry]:
-    """One provider's byok rows: seed ∪ discovery (discovery only if unmatched)."""
-    presets = preset_models_for_vendor(creds.vendor_id)
+    """One endpoint's rows: matching preset seed ∪ its own discovered ids."""
+    presets = preset_models_for_provider(creds.vendor_id, creds.base_url)
     discovered_ids = discovered if discovered is not None else []
     preset = preset_for_vendor(creds.vendor_id)
     if preset is not None:
         ids = _dedupe([*presets, *discovered_ids])
-        hidden = hide_from_picker_ids_for_vendor(creds.vendor_id)
+        hidden = hide_from_picker_ids_for_provider(creds.vendor_id, creds.base_url)
         if hidden:
             ids = [mid for mid in ids if mid not in hidden]
         if preset.id == "openai":
@@ -488,6 +491,39 @@ def _add_enabled_custom_models(
         )
 
 
+def magpie_model_entry(row: dict) -> ModelCatalogEntry:
+    """Project advertised gateway facts only; opaque IDs never imply capabilities."""
+    levels = row.get("supported_reasoning_levels", row.get("reasoning_levels"))
+    options: list[str] = []
+    if isinstance(levels, list):
+        for level in levels:
+            value = level.get("effort") if isinstance(level, dict) else level
+            if isinstance(value, str) and value.strip() and value not in options:
+                options.append(value)
+    capabilities: list[str] = []
+    if row.get("reasoning") is True or options:
+        capabilities.append("reasoning")
+    modalities = row.get("modalities")
+    if isinstance(modalities, list) and "image" in modalities:
+        capabilities.append("vision")
+    if row.get("tools") is True:
+        capabilities.append("tools")
+    window = row.get("context_window")
+    return ModelCatalogEntry(
+        id=row["id"],
+        origin="magpie",
+        display_name=row.get("display_name") or row["id"],
+        vendor=row.get("owned_by") or "magpie",
+        capabilities=sorted(capabilities),
+        context_length=(
+            window if isinstance(window, int) and not isinstance(window, bool) and window > 0
+            else None
+        ),
+        # No documented upstream default: empty means leave the choice to Magpie.
+        reasoning_effort=CatalogReasoningEffort(tuple(options), "") if options else None,
+    )
+
+
 async def resolve_model_catalog(
     session: AsyncSession,
     user_id: str,
@@ -503,15 +539,30 @@ async def resolve_model_catalog(
     Custom BYOK picker rows come from ``enabled_refs`` (caller-loaded). This
     gateway does not open a session to read them; omit the argument for none.
     """
+    local = is_local_mode()
     providers = await list_user_providers(session, user_id)
     byok_configured = len(providers) > 0
 
-    selection = await resolve_account_default_model(session, user_id)
-    current = ModelCatalogCurrent(
-        id=selection.model, origin=selection.origin, provider_id=selection.provider_id
-    )
+    if local:
+        from agentcore.llm.magpie import MagpieError
 
-    if not byok_configured:
+        try:
+            selection = await resolve_account_default_model(session, user_id)
+        except (ValidationError, MagpieError):
+            # Keep the inventory usable when a pin is stale or Magpie is offline.
+            # An empty current is not a replacement selection and never rewrites it.
+            current = ModelCatalogCurrent(id="", origin="magpie")
+        else:
+            current = ModelCatalogCurrent(
+                id=selection.model, origin=selection.origin, provider_id=selection.provider_id
+            )
+    else:
+        selection = await resolve_account_default_model(session, user_id)
+        current = ModelCatalogCurrent(
+            id=selection.model, origin=selection.origin, provider_id=selection.provider_id
+        )
+
+    if not byok_configured and not local:
         # Keyless: platform catalog when subsidized; otherwise an EMPTY catalog (byok
         # deployment with no platform subsidy) — the UI shows an empty state that guides
         # to 设置·模型配置 rather than greyed-out「add a key to unlock」guide rows.
@@ -531,12 +582,14 @@ async def resolve_model_catalog(
             models.append(entry)
             seen.add(key)
 
+    readable_providers = []
+    discovered_by_provider: dict[str, list[str] | None] = {}
     for row in providers:
         creds = _decrypt_provider(row, user_id)
         if creds is None:
             # Undecryptable provider (rotated master key / corrupt cipher): still
             # surface a preset seed row so settings shows the 服务商, greyed out.
-            seed = seed_model_for_vendor(row.vendor_id)
+            seed = seed_model_for_provider(row.vendor_id, row.base_url or "")
             if not seed:
                 continue
             label = (row.label or "").strip() or None
@@ -551,18 +604,50 @@ async def resolve_model_catalog(
                 )
             )
             continue
+        readable_providers.append(row)
         discovered = await _discover_provider_models(row, creds)
+        discovered_by_provider[row.id] = discovered
         for entry in _provider_entries(row, creds, discovered):
             _add(entry)
 
+    if current.origin == "byok" and current.provider_id:
+        current_provider = next(
+            (row for row in providers if row.id == current.provider_id), None
+        )
+        if (
+            current_provider is not None
+            and current_provider.vendor_id == "deepseek"
+            and current.id == seed_model_for_vendor("deepseek")
+            and not seed_model_for_provider("deepseek", current_provider.base_url or "")
+        ):
+            discovered = discovered_by_provider.get(current_provider.id) or []
+            if discovered:
+                current = ModelCatalogCurrent(
+                    id=discovered[0], origin="byok", provider_id=current_provider.id
+                )
+
     _add_enabled_custom_models(
-        providers=providers, enabled_refs=enabled_refs or (), add=_add
+        providers=readable_providers if local else providers,
+        enabled_refs=enabled_refs or (), add=_add,
     )
 
-    for entry in _platform_entries(require_visible=True):
-        _add(entry)
+    if local:
+        from agentcore.llm.magpie import MagpieError, is_chat_model, magpie_connection
 
-    return ModelCatalog(current=current, byok_configured=True, models=models)
+        try:
+            rows = await magpie_connection.models()
+        except MagpieError:
+            # Gateway status has its own endpoint; a disconnected gateway must not
+            # hide independently configured direct providers.
+            rows = []
+        for row in rows:
+            if is_chat_model(row):
+                _add(magpie_model_entry(row))
+    else:
+        for entry in _platform_entries(require_visible=True):
+            _add(entry)
+
+    return ModelCatalog(current=current, byok_configured=byok_configured, models=models)
 
 
 async def validate_model_choice(
@@ -582,6 +667,18 @@ async def validate_model_choice(
     does not load them.
     """
     target = (model or "").strip()
+    if is_local_mode():
+        if origin == "magpie":
+            if not target or provider_id is not None:
+                return False
+            from agentcore.llm.magpie import is_chat_model, magpie_connection
+
+            return any(
+                row["id"] == target and is_chat_model(row)
+                for row in await magpie_connection.models()
+            )
+        if origin != "byok" or not provider_id:
+            return False
     if not target or origin not in ("byok", "platform"):
         return False
     want_provider = provider_id if origin == "byok" else None

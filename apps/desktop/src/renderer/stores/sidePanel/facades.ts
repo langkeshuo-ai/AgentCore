@@ -8,6 +8,7 @@ import {
 import { canRevealSidePanel, persistOpen } from "./chrome";
 import { floatingIdSet } from "./helpers";
 import {
+  ACTIVITY_TAB_ID,
   CHANGES_TAB_ID,
   type SidePanelGet,
   type SidePanelSet,
@@ -20,15 +21,26 @@ import {
   contentDetailTabId,
   fileTabId,
   runDetailTabId,
+  sidePanelConversationId,
   simpleTurnDetailTabId,
   terminalDismissKey,
   turnTraceTabId,
 } from "./types";
 
-let untitledFileSeq = 0;
-function nextUntitledFileId(): string {
-  untitledFileSeq += 1;
-  return `u${untitledFileSeq}`;
+function messageOwner(
+  messageId: string,
+  explicit?: string | null,
+): string | null {
+  if (explicit !== undefined) return explicit;
+  const conversations = useConversationStore.getState();
+  return (
+    Object.entries(conversations.byId).find(([, slice]) =>
+      slice.messages.some(
+        (message) =>
+          message.id === messageId || message.serverMessageId === messageId,
+      ),
+    )?.[0] ?? conversations.currentConversationId
+  );
 }
 
 type FacadeActions = Pick<
@@ -38,6 +50,7 @@ type FacadeActions = Pick<
   | "showSimpleTurnDetail"
   | "showTurnTrace"
   | "showWorkspace"
+  | "showActivity"
   | "showChanges"
   | "closeChanges"
   | "clearChangesFocus"
@@ -55,7 +68,7 @@ export function createFacadeActions(
   get: SidePanelGet,
 ): FacadeActions {
   return {
-    showRunDetail: (messageId, runId, title) => {
+    showRunDetail: (messageId, runId, title, explicitConversationId) => {
       // Same revision chain → one tab keyed by the chain root; `runId` tracks the
       // beat currently shown (graph node / 轮次 chip). Non-revision runs keep a
       // 1:1 tab. If the turn isn't projected yet, fall back to the clicked id.
@@ -64,16 +77,24 @@ export function createFacadeActions(
       const tabKeyRunId = projected
         ? continuationRootId(runId, projected.runs)
         : runId;
+      const conversationId = messageOwner(messageId, explicitConversationId);
       get().openTab({
         kind: "run",
         id: runDetailTabId(messageId, tabKeyRunId),
         title: title ?? "详情",
         messageId,
         runId,
+        conversationId,
       });
     },
 
-    showContentDetail: (messageId, contentMessageId, title, endpoint) => {
+    showContentDetail: (
+      messageId,
+      contentMessageId,
+      title,
+      endpoint,
+      conversationId,
+    ) => {
       get().openTab({
         kind: "content",
         id: contentDetailTabId(messageId, contentMessageId),
@@ -81,6 +102,7 @@ export function createFacadeActions(
         messageId,
         contentMessageId,
         endpoint,
+        conversationId: messageOwner(messageId, conversationId),
       });
     },
 
@@ -89,6 +111,7 @@ export function createFacadeActions(
       promptMessageId,
       answerMessageId,
       title,
+      conversationId,
     ) => {
       get().openTab({
         kind: "simple-turn",
@@ -97,6 +120,7 @@ export function createFacadeActions(
         messageId,
         promptMessageId,
         answerMessageId,
+        conversationId: messageOwner(messageId, conversationId),
       });
     },
 
@@ -110,8 +134,13 @@ export function createFacadeActions(
       });
     },
 
-    showWorkspace: () => {
+    showWorkspace: (explicitConversationId) => {
+      const workspaceConversationId =
+        explicitConversationId === undefined
+          ? useConversationStore.getState().currentConversationId
+          : explicitConversationId;
       if (get().isFloating(WORKSPACE_TAB_ID)) {
+        set({ workspaceConversationId });
         get().focusFloat(WORKSPACE_TAB_ID);
         return;
       }
@@ -120,16 +149,46 @@ export function createFacadeActions(
       set({
         open: true,
         activeTabId: WORKSPACE_TAB_ID,
+        workspaceConversationId,
         pendingBadge: 0,
         focusSurface: { type: "dock" },
       });
     },
 
-    showChanges: (messageId) => {
+    showActivity: (section, explicitConversationId) => {
+      const state = get();
+      const pageConversationId =
+        useConversationStore.getState().currentConversationId;
+      const activityConversationId =
+        explicitConversationId !== undefined
+          ? explicitConversationId
+          : sidePanelConversationId(
+              state,
+              state.activeTabId,
+              pageConversationId,
+            );
+      if (!canRevealSidePanel()) return;
+      persistOpen(true);
+      set({
+        open: true,
+        activeTabId: ACTIVITY_TAB_ID,
+        activityConversationId,
+        activitySection: section ?? "activity",
+        pendingBadge: 0,
+        focusSurface: { type: "dock" },
+      });
+    },
+
+    showChanges: (messageId, explicitConversationId) => {
+      const changesConversationId = messageOwner(
+        messageId ?? "",
+        explicitConversationId,
+      );
       if (get().isFloating(CHANGES_TAB_ID)) {
         set({
           changesOpen: true,
           changesFocusMessageId: messageId ?? null,
+          changesConversationId,
         });
         get().focusFloat(CHANGES_TAB_ID);
         return;
@@ -141,6 +200,7 @@ export function createFacadeActions(
         activeTabId: CHANGES_TAB_ID,
         changesOpen: true,
         changesFocusMessageId: messageId ?? null,
+        changesConversationId,
         pendingBadge: 0,
         focusSurface: { type: "dock" },
       });
@@ -188,31 +248,26 @@ export function createFacadeActions(
       );
     },
 
-    showFile: (path, name, workspaceId) => {
-      get().openFileTab(path, name, workspaceId);
+    showFile: (path, name, workspaceId, conversationId) => {
+      get().openFileTab(path, name, workspaceId, conversationId);
     },
 
-    openFileTab: (path, name, workspaceId) => {
-      if (path && name) {
-        const desk = workspaceId?.trim() || undefined;
-        get().openTab({
-          kind: "file",
-          id: fileTabId(path, desk),
-          title: name,
-          path,
-          name,
-          ...(desk ? { workspaceId: desk } : {}),
-        });
-        return;
-      }
-      // `+` → 文件无路径：占位空态 tab（可多开；不与真实路径 file: 冲突）。
-      const instanceId = nextUntitledFileId();
+    openFileTab: (path, name, workspaceId, explicitConversationId) => {
+      // 只打开具体文件；空路径不再创建占位空 tab。
+      if (!path || !name) return;
+      const conversationId =
+        explicitConversationId === undefined
+          ? useConversationStore.getState().currentConversationId
+          : explicitConversationId;
+      const desk = workspaceId?.trim() || undefined;
       get().openTab({
         kind: "file",
-        id: `file:untitled:${instanceId}`,
-        title: "文件",
-        path: "",
-        name: "",
+        id: fileTabId(path, desk, undefined, explicitConversationId),
+        title: name,
+        path,
+        name,
+        conversationId,
+        ...(desk ? { workspaceId: desk } : {}),
       });
     },
 

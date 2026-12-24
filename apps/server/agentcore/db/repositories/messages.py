@@ -7,6 +7,7 @@ from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from agentcore.core.message_merge import MESSAGE_STATUS_RUNNING
 from agentcore.core.types import is_uuid_id, new_id
 from agentcore.db.models import (
     Conversation,
@@ -21,6 +22,7 @@ from ._audit_cascade import delete_audit_after, delete_audit_for_message
 from ._base import _ilike_pattern, commit_or_flush, strip_nul
 from ._journal_cascade import delete_journal_after, delete_journal_for_message
 from ._stream_state_cascade import delete_stream_state_after, delete_stream_state_for_message
+from .turn_archives import TurnArchiveRepository
 
 
 class MessageRepository:
@@ -333,28 +335,57 @@ class MessageRepository:
         if cutoff is None:
             return None
         rows = rows[: cutoff + 1]
-        copies = [
-            Message(
-                id=new_id(),
-                conversation_id=target_conversation_id,
-                role=r.role,
-                content=r.content,
-                reasoning_content=r.reasoning_content,
-                usage=r.usage,
-                attachments=list(r.attachments or []),
-                agent_mentions=list(r.agent_mentions or []),
-                citations=list(r.citations or []),
-                evidence_ledger=list(r.evidence_ledger or []),
-                cost=dict(r.cost) if r.cost else None,
-                created_at=r.created_at,
-            )
-            for r in rows
-        ]
+        copies = [self._copy_message(r, target_conversation_id) for r in rows]
         if not copies:
             return 0
         self._session.add_all(copies)
         await self._session.commit()
         return len(copies)
+
+    async def copy_side_chat_history(
+        self,
+        source_conversation_id: str,
+        target_conversation_id: str,
+        *,
+        commit: bool = True,
+    ) -> int:
+        """Snapshot the owner transcript into a freshly-created side chat.
+
+        Copies content-level fields in render order, skipping auto-synced material
+        rows and still-running assistant placeholders. The side chat then owns a
+        complete copy and no longer reads the owner window live.
+        """
+        rows = await self.list_all_for_conversation(source_conversation_id)
+        copies = []
+        for row in rows:
+            usage = row.usage if isinstance(row.usage, dict) else {}
+            if isinstance(usage.get("side_chat_delivery"), dict):
+                continue
+            if usage.get("status") == MESSAGE_STATUS_RUNNING:
+                continue
+            copies.append(self._copy_message(row, target_conversation_id))
+        if not copies:
+            return 0
+        self._session.add_all(copies)
+        await commit_or_flush(self._session, commit=commit)
+        return len(copies)
+
+    @staticmethod
+    def _copy_message(row: Message, target_conversation_id: str) -> Message:
+        return Message(
+            id=new_id(),
+            conversation_id=target_conversation_id,
+            role=row.role,
+            content=row.content,
+            reasoning_content=row.reasoning_content,
+            usage=row.usage,
+            attachments=list(row.attachments or []),
+            agent_mentions=list(row.agent_mentions or []),
+            citations=list(row.citations or []),
+            evidence_ledger=list(row.evidence_ledger or []),
+            cost=dict(row.cost) if row.cost else None,
+            created_at=row.created_at,
+        )
 
     async def _touch_activity(self, conversation_id: str) -> None:
         from agentcore.db.repositories.conversations import ConversationRepository
@@ -840,6 +871,9 @@ class MessageRepository:
 
         Pass ``commit=False`` when pairing with :meth:`update_content` in one txn.
         """
+        await TurnArchiveRepository(self._session).archive_tail(
+            conversation_id, after_created_at=after_created_at, commit=False
+        )
         await delete_stream_state_after(
             self._session, conversation_id, after_created_at=after_created_at
         )

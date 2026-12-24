@@ -61,6 +61,7 @@ export const MessageBubble = memo(function MessageBubble({
   return (
     <div
       ref={ref}
+      data-message-id={message.id}
       className={cn(
         "scroll-mt-6 rounded-xl",
         !skipEnterAnim && "animate-message-enter motion-reduce:animate-none",

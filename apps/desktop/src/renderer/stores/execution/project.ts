@@ -97,6 +97,7 @@ function runFromPlan(plan: ExecutionPlan, id: string): RunNode | null {
     replacesRunId: spec.replacesRunId ?? null,
     actId: spec.actId || "act-1",
     delegateBatch: spec.delegateBatch,
+    dispatchBatchId: spec.dispatchBatchId ?? null,
     checkpoint: null,
     receivedContext: [],
     escalations: [],

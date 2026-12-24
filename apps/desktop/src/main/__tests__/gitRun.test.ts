@@ -125,6 +125,23 @@ describe("executeWorkspaceOp git_run", () => {
     expect(value.exit_code).not.toBe(0);
   });
 
+  it("does not discover a parent repo from a non-repo subdirectory", async () => {
+    const { executeWorkspaceOp } = await import("../fs-service");
+    const root = { id: "r", name: "r", absPath: dir };
+    const init = await executeWorkspaceOp(root, "git_run", {
+      argv: ["init", "-b", "parent"],
+    });
+    expect(init).toMatchObject({ ok: true, value: { exit_code: 0 } });
+    const result = await executeWorkspaceOp(root, "git_run", {
+      cwd: "non-repo",
+      argv: ["rev-parse", "--is-inside-work-tree"],
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      value: { exit_code: 128 },
+    });
+  });
+
   it("runs git under cwd subpath, not the shared container root", async () => {
     const { execFile } = await import("node:child_process");
     const { promisify } = await import("node:util");

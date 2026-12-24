@@ -14,8 +14,17 @@ from agentcore.conversation.inference_rate_limit import enforce_inference_token_
 from agentcore.core.errors import AuthenticationError
 from agentcore.db.models import User
 from agentcore.db.repositories import UserRepository
-from agentcore.llm.resolve import resolve_conversation_model_selection, resolve_user_chat_model
-from agentcore.security.tokens import create_inference_token, decode_inference_token
+from agentcore.llm.resolve import (
+    ModelSelection,
+    resolve_conversation_model_selection,
+)
+from agentcore.security.tokens import (
+    InferenceSelectionSnapshot,
+    InferenceTokenClaims,
+    create_inference_token,
+    decode_inference_token,
+    inference_claims_from_authorization,
+)
 
 router = APIRouter()
 
@@ -34,17 +43,17 @@ class InferenceTokenResponse(BaseModel):
     model: str
 
 
-async def _resolve_mint_model(
+async def _resolve_mint_selection(
     session: AsyncSession,
     user_id: str,
     *,
     conversation_id: str | None,
-) -> str:
-    """Resolve upstream model for the mint response (JWT stays user-only).
+) -> ModelSelection:
+    """Resolve the full provider/model selection frozen into the inference token.
 
     Valid owned conversation → same main slot as ``proxy._resolve_inference_credentials``
-    (``resolve_conversation_model_selection(...).model``). Missing / unknown / foreign
-    conversation_id → account default via ``resolve_user_chat_model``.
+    (``resolve_conversation_model_selection(...)``). Missing / unknown / foreign
+    conversation_id → account default via ``resolve_account_default_model``.
     """
     if conversation_id:
         from agentcore.db.repositories import ConversationRepository
@@ -53,11 +62,35 @@ async def _resolve_mint_model(
             conversation_id, user_id=user_id
         )
         if conv is not None:
-            selection = await resolve_conversation_model_selection(
+            return await resolve_conversation_model_selection(
                 session, conv, user_id
             )
-            return selection.model
-    return await resolve_user_chat_model(session, user_id)
+    # Resolve through the module attribute so call-site monkeypatches on
+    # ``agentcore.llm.resolve`` apply.
+    from agentcore.llm import resolve as resolve_mod
+
+    return await resolve_mod.resolve_account_default_model(session, user_id)
+
+
+async def _resolve_mint_model(
+    session: AsyncSession,
+    user_id: str,
+    *,
+    conversation_id: str | None,
+) -> str:
+    """Resolve upstream model for the mint response (compat wrapper)."""
+    selection = await _resolve_mint_selection(
+        session, user_id, conversation_id=conversation_id
+    )
+    return selection.model
+
+
+def _snapshot_for(selection: ModelSelection) -> InferenceSelectionSnapshot:
+    return InferenceSelectionSnapshot(
+        origin=selection.origin,
+        provider_id=selection.provider_id,
+        model=selection.model,
+    )
 
 
 @router.post("/inference/token", response_model=InferenceTokenResponse)
@@ -69,13 +102,15 @@ async def mint_inference_token(
     """Exchange the caller's cookie session for a scoped inference token."""
     await enforce_inference_token_mint_rate_limit(user.user_id)
     conversation_id = body.conversation_id if body is not None else None
-    model = await _resolve_mint_model(
+    selection = await _resolve_mint_selection(
         session, user.user_id, conversation_id=conversation_id
     )
     return InferenceTokenResponse(
-        token=create_inference_token(user.user_id),
+        token=create_inference_token(
+            user.user_id, selection=_snapshot_for(selection)
+        ),
         expires_in_sec=settings.inference_token_expire_minutes * 60,
-        model=model,
+        model=selection.model,
     )
 
 
@@ -91,3 +126,8 @@ async def inference_user(
     if user is None or user.status != "active":
         raise AuthenticationError("User not found or inactive")
     return user
+
+
+def inference_token_claims(authorization: str | None) -> InferenceTokenClaims | None:
+    """Return decoded inference token claims (incl. selection snapshot) from a header."""
+    return inference_claims_from_authorization(authorization)

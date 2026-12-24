@@ -197,6 +197,7 @@ export function ConnectorInspector({
   hideChrome = false,
   assemblyEnabled,
   onAssemblyToggle,
+  assemblyLocked = false,
 }: {
   server: McpServerListItem | null;
   seed?: ImportedMcpServer | null;
@@ -209,6 +210,7 @@ export function ConnectorInspector({
   /** When set, 启用 writes this assembly's plug list instead of the machine flag. */
   assemblyEnabled?: boolean;
   onAssemblyToggle?: (enabled: boolean) => Promise<void>;
+  assemblyLocked?: boolean;
 }) {
   const editing = Boolean(server?.id);
   const canStdio = Boolean(api?.upsertServer);
@@ -305,22 +307,10 @@ export function ConnectorInspector({
   };
 
   const toggleEnabled = async () => {
-    if (!draft.id) return;
-    if (onAssemblyToggle) {
-      onBusy(draft.id);
-      try {
-        await onAssemblyToggle(!assemblyEnabled);
-        await onSaved();
-      } finally {
-        onBusy(null);
-      }
-      return;
-    }
-    if (isHttp || !api?.setServerEnabled) return;
+    if (!draft.id || !onAssemblyToggle) return;
     onBusy(draft.id);
     try {
-      await api.setServerEnabled(draft.id, !draft.enabled);
-      setDraft({ ...draft, enabled: !draft.enabled });
+      await onAssemblyToggle(!assemblyEnabled);
       await onSaved();
     } finally {
       onBusy(null);
@@ -430,18 +420,20 @@ export function ConnectorInspector({
               {error}
             </p>
           ) : null}
-          {editing ? (
+          {editing && onAssemblyToggle ? (
             <div className="flex items-center gap-2">
               <Switch
-                checked={
-                  onAssemblyToggle ? Boolean(assemblyEnabled) : draft.enabled
-                }
+                checked={Boolean(assemblyEnabled)}
                 disabled={busyId === draft.id}
                 onCheckedChange={() => void toggleEnabled()}
                 label="启用"
               />
               <span className="text-xs text-muted-foreground">启用</span>
             </div>
+          ) : editing && assemblyLocked ? (
+            <p className="text-xs text-muted-foreground">
+              当前是只读官方模板，启用状态固定；新建自己的方案后可配置。
+            </p>
           ) : null}
           {canStdio && !editing ? (
             <div className="flex flex-col gap-1">

@@ -35,6 +35,42 @@ afterEach(() => {
   useQueuedTurnsStore.setState({ byConversation: {} });
 });
 
+it("keeps the accepted identity when a busy target uses its ordinary local FIFO", async () => {
+  const deliverMessage = vi.fn().mockResolvedValue({
+    status: "queued",
+    queueId: "q-accepted",
+    position: 1,
+    queueDepth: 1,
+  });
+  vi.stubGlobal("window", { sidecarApi: { deliverMessage } });
+  const result = await sendMidFlightMessage(
+    CID,
+    "accepted source",
+    undefined,
+    "queue",
+    undefined,
+    {
+      sidecarTarget: { rootId: "root-owned", subpath: "target" },
+      userMessageId: "accepted-user",
+      messageId: "accepted-assistant",
+      traceId: "a".repeat(32),
+    },
+  );
+  expect(result.kind).toBe("queued");
+  expect(deliverMessage).toHaveBeenCalledWith(
+    expect.objectContaining({
+      conversationId: CID,
+      rootId: "root-owned",
+      subpath: "target",
+      delivery: "queue",
+      userMessageId: "accepted-user",
+      messageId: "accepted-assistant",
+      traceId: "a".repeat(32),
+    }),
+  );
+  expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+});
+
 describe("sendMidFlightMessage · sidecar live", () => {
   it("sidecar live 走 RPC queued，不打云 /messages", async () => {
     setActiveSidecarTurn(CID, "root-1", "conversations/x");

@@ -19,12 +19,14 @@
  * `failure_threshold`/`reason`/`kind`/`duration_ms`/`http_status?`/`status`）→
  * 自愈未翻红则 `server_health.probe_recovered`。``debug`` 探活不进复制排查包。会话中 API 5xx/断传输
  * 但 `/readyz` 仍健康：`server_health.api_outage_ignored`（不标 offline）。
- * 自动更新可观测（主进程直写）：`updater.configure` / `updater.schedule_start` /
- * `updater.policy` / `updater.check_begin|end` / `updater.phase` /
- * `updater.download_begin|progress|end` / `updater.error` / `updater.open_installer`
- *（含 `durationMs` / `sinceCheckMs`，用于区分 policy / feed / 下载慢点；
- * `download_progress` 的 `bytesPerSecond`=近期窗口；`configure` 另记
- * `installerSource=github`——安装包走 GitHub，不经 electron-updater）。
+ * 自动更新可观测（主进程直写）：`updater.configure` / `updater.capability` /
+ * `updater.schedule_start` / `updater.policy` / `updater.check_begin|end` /
+ * `updater.phase` / `updater.download_begin|artifact|progress|end` /
+ * `updater.install_begin|end` / `updater.error` / `updater.open_installer`
+ *（含 `platform` / `stage` / `version` / `durationMs` / `sinceCheckMs` / `cause`，
+ * 用于区分 policy / feed / 下载 / 校验 / 安装慢点；`download_progress` 的
+ * `bytesPerSecond`=近期窗口；`configure` 另记 `installerSource`：
+ * 自动安装平台=`electron-updater`，手动回退=`github`）。
  * 切对话消息窗诊断（落 desktop.jsonl；复制排查包收成 ``routine:`` 普查，warn 仍逐条）：`conversation.slice_diag`（`action`=
  * `message_end_slice_kept` / `release_drop`（仅显式 API）/ `warm_skip_reconcile`
  *（仅 generating）/ `warm_keep_anchor`（pendingFocus）/ `warm_snap_latest` /

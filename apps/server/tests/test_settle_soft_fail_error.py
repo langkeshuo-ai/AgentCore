@@ -461,9 +461,9 @@ async def test_settle_refuses_ceo_audience_coordination_echo_on_degraded_rate_li
 
 
 @pytest.mark.asyncio
-async def test_settle_stamps_turn_wall_on_result_and_message_end():
+async def test_settle_stamps_turn_wall_on_result_and_message_end(monkeypatch):
     """Whole-turn wall clock is a settle fact: message_end and persist share one number."""
-    from agentcore.runtime.turn.latency import bind_turn_latency, reset_turn_latency
+    from agentcore.runtime.turn import latency
 
     sink = EventSink()
     captain_state = SimpleNamespace(
@@ -476,9 +476,9 @@ async def test_settle_stamps_turn_wall_on_result_and_message_end():
         duration_ms=0,
         finish_override=FinishReason.END_TURN,
     )
-    probe, token = bind_turn_latency()
+    monkeypatch.setattr(latency, "time", SimpleNamespace(monotonic=lambda: 1.2))
+    _, token = latency.bind_turn_latency(anchor_mono=0.0)
     try:
-        probe.anchor_mono -= 1.2
         emitted: list = []
         real_emit = sink.emit
 
@@ -509,8 +509,8 @@ async def test_settle_stamps_turn_wall_on_result_and_message_end():
             roster_writer=None,
             journal_writer=SimpleNamespace(flush=AsyncMock()),
         )
-        assert result["duration_ms"] >= 1200
+        assert result["duration_ms"] == 1200
         end = next(e for e in emitted if e.type is EventType.MESSAGE_END)
         assert end.payload["duration_ms"] == result["duration_ms"]
     finally:
-        reset_turn_latency(token)
+        latency.reset_turn_latency(token)

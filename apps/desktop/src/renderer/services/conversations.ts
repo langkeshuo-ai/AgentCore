@@ -20,6 +20,8 @@ type BackendConversation = Schemas["ConversationSummary"] & {
   model_override?: Conversation["modelOverride"];
   /** Present once OpenAPI includes the field; older generated types omit it. */
   delegate_mode?: boolean;
+  /** Present once OpenAPI includes the field; older generated types omit it. */
+  side_chat_auto_delivery?: Conversation["sideChatAutoDelivery"];
 };
 /** Paginated conversation list (`GET /v1/conversations`). */
 type ConversationListResponse = Schemas["ConversationListResponse"];
@@ -50,6 +52,10 @@ function toConversation(c: BackendConversation): Conversation {
     messageCount: c.message_count ?? 0,
     lastMessagePreview: c.last_message_preview?.trim() || null,
     folderId: c.folder_id ?? null,
+    parentConversationId: c.parent_conversation_id ?? null,
+    sideChatOwnerId: c.side_chat_owner_id ?? null,
+    sideChatSaved: c.side_chat_saved ?? false,
+    sideChatAutoDelivery: c.side_chat_auto_delivery ?? null,
     localContainerRootId: c.local_container_root_id ?? null,
     pinned: c.pinned ?? false,
     archived: c.archived ?? false,
@@ -69,6 +75,42 @@ function toConversation(c: BackendConversation): Conversation {
         }
       : {}),
   };
+}
+
+/** Persist an independent empty row. No message, turn or history is created. */
+export async function createEmptyConversation(
+  options: {
+    title: string;
+    clientRequestId: string;
+    localContainerRootId?: string | null;
+  } & (
+    | { parentConversationId: string; sideChatOwnerId?: never }
+    | { sideChatOwnerId: string; parentConversationId?: never }
+  ),
+): Promise<Conversation> {
+  const body = {
+    title: options.title,
+    ...(options.sideChatOwnerId !== undefined
+      ? { side_chat_owner_id: options.sideChatOwnerId }
+      : { parent_conversation_id: options.parentConversationId }),
+    client_request_id: options.clientRequestId,
+    delegate_mode: false,
+    ...(options.localContainerRootId
+      ? { local_container_root_id: options.localContainerRootId }
+      : {}),
+  } satisfies Schemas["CreateConversationRequest"];
+  return toConversation(
+    await api.post<BackendConversation>("/v1/conversations", body),
+  );
+}
+
+/** Detach the existing row, not a clone or a new execution. */
+export async function detachSideChat(id: string): Promise<Conversation> {
+  return toConversation(
+    await api.post<BackendConversation>(
+      `/v1/conversations/${id}/detach-side-chat`,
+    ),
+  );
 }
 
 /** Load the user's conversations, pinned-first then most-recent (server-ordered).
@@ -269,6 +311,36 @@ export async function duplicateConversation(
   return toConversation(res);
 }
 
+export interface TurnArchiveSummary {
+  id: string;
+  conversation_id: string;
+  cutoff_at: string;
+  created_at: string;
+  message_count: number;
+}
+
+/** Read immutable tails saved before regenerate. */
+export async function listTurnArchives(
+  conversationId: string,
+): Promise<TurnArchiveSummary[]> {
+  return api.get<TurnArchiveSummary[]>(
+    `/v1/conversations/${conversationId}/turn-archives`,
+  );
+}
+
+/** Copy one saved tail into an independent conversation. */
+export async function copyTurnArchive(
+  conversationId: string,
+  archiveId: string,
+  title?: string,
+): Promise<Conversation> {
+  const res = await api.post<BackendConversation>(
+    `/v1/conversations/${conversationId}/turn-archives/${archiveId}/copy`,
+    title ? { title } : {},
+  );
+  return toConversation(res);
+}
+
 export interface ContextCutPreview {
   summary: string;
   keepMessageId: string;
@@ -366,6 +438,25 @@ export async function setConversationPinned(
   const res = await api.patch<BackendConversation>(`/v1/conversations/${id}`, {
     pinned,
   });
+  return toConversation(res);
+}
+
+/**
+ * Move a started conversation into a folder, or back to 快速对话 (`null`).
+ * Only membership changes — messages, preferences and workspace files stay put.
+ */
+export async function moveConversation(
+  id: string,
+  folderId: string | null,
+): Promise<Conversation> {
+  // The server accepts folder_id on PATCH ahead of the next generated contract.
+  const body: Schemas["UpdateConversationRequest"] & {
+    folder_id: string | null;
+  } = { folder_id: folderId };
+  const res = await api.patch<BackendConversation>(
+    `/v1/conversations/${id}`,
+    body,
+  );
   return toConversation(res);
 }
 

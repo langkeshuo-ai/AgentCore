@@ -673,3 +673,96 @@ async def test_deliver_message_during_history_fetch(tmp_path, monkeypatch):
                 await task
         turn_queue.clear(cid)
 
+
+
+async def test_steer_queued_turn_rpc(tmp_path, monkeypatch):
+    from agentcore.runtime.turn import steer as turn_steer_mod
+
+    lines, write_line = _recorder()
+    server = SidecarServer(write_line)
+    await _init_sidecar(server, tmp_path)
+    cid = "c-sidecar-steer-queued"
+    turn_queue.clear(cid)
+    turn_steer_mod._reset_for_tests()
+    blocker = asyncio.create_task(_never())
+    sink = EventSink()
+    turn_runs.register(conversation_id=cid, task=blocker, sink=sink, user_id="u")
+    server._register_turn("turn-steer-q", blocker, conversation_id=cid)
+    turn_steer_mod.begin_accepting(cid, execution_id="exec-sidecar")
+    monkeypatch.setattr(
+        "agentcore.runtime.coordination.session.active_coordination_for_conversation",
+        lambda _cid: None,
+    )
+    item = new_queued_turn(
+        content="改用另一份",
+        user_id="u",
+        user_message_id="55555555-5555-4555-8555-555555555555",
+    )
+    turn_queue.enqueue(cid, item)
+    try:
+        await server.handle_line(
+            _req(
+                2,
+                "steerQueuedTurn",
+                {"conversationId": cid, "queueId": item.queue_id},
+            )
+        )
+        result = _reply(lines, 2)["result"]
+        assert result["status"] == "delivered"
+        assert result["queueId"] == item.queue_id
+        assert result["interjectionId"]
+        assert turn_queue.depth(cid) == 0
+        assert turn_steer_mod.peek_count(cid) == 1
+        received = [
+            e
+            for e in sink._history  # noqa: SLF001
+            if e.type is EventType.USER_INTERJECTION
+        ]
+        assert len(received) == 1
+        assert received[0].payload["status"] == "received"
+        assert (
+            received[0].payload["user_message_id"]
+            == "55555555-5555-4555-8555-555555555555"
+        )
+
+        await server.handle_line(
+            _req(
+                3,
+                "steerQueuedTurn",
+                {"conversationId": cid, "queueId": item.queue_id},
+            )
+        )
+        assert _reply(lines, 3)["error"]["code"] == QUEUED_TURN_NOT_FOUND
+    finally:
+        turn_steer_mod._reset_for_tests()
+        blocker.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await blocker
+        turn_queue.clear(cid)
+
+
+async def test_steer_queued_turn_rpc_no_live_turn_keeps_queue(tmp_path, monkeypatch):
+    lines, write_line = _recorder()
+    server = SidecarServer(write_line)
+    await _init_sidecar(server, tmp_path)
+    cid = "c-sidecar-steer-idle"
+    turn_queue.clear(cid)
+    monkeypatch.setattr(
+        "agentcore.runtime.coordination.session.active_coordination_for_conversation",
+        lambda _cid: None,
+    )
+    item = new_queued_turn(content="还在队里", user_id="u")
+    turn_queue.enqueue(cid, item)
+    try:
+        await server.handle_line(
+            _req(
+                2,
+                "steerQueuedTurn",
+                {"conversationId": cid, "queueId": item.queue_id},
+            )
+        )
+        result = _reply(lines, 2)["result"]
+        assert result["status"] == "no_live_turn"
+        assert turn_queue.find_pending(cid, item.queue_id) is item
+    finally:
+        turn_queue.clear(cid)

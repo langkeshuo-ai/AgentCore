@@ -21,6 +21,7 @@ from . import (
     context_cut,
     crud,
     debate_steer,
+    deliveries,
     external_grants,
     files,
     handoff,
@@ -32,6 +33,7 @@ from . import (
     snapshots,
     trace_view,
     trash,
+    turn_archives,
     turn_files_diff,
     turns,
 )
@@ -54,6 +56,7 @@ router.include_router(binding.router)
 router.include_router(external_grants.router)
 router.include_router(handoff.router)
 router.include_router(turns.router)
+router.include_router(turn_archives.router)
 router.include_router(snapshots.router)
 router.include_router(trash.router)
 router.include_router(files.router)
@@ -68,3 +71,4 @@ router.include_router(browser_sessions.router)
 router.include_router(context_cut.router)
 # 桌面开发者模式：主人可读的折叠脊（追加在末尾）。
 router.include_router(trace_view.router)
+router.include_router(deliveries.router)

@@ -13,8 +13,10 @@ import {
   isTransientRoute,
   pickAmbientOutlet,
   runtimeHasError,
+  sideChatIdsOnScene,
 } from "@/lib/teamActivity";
 import { notifyError, notifyInfo, notifySuccess } from "@/lib/toast";
+import { openSideChatView } from "@/services/sideChats";
 import {
   type AiAttentionEntry,
   useAiAttentionStore,
@@ -23,6 +25,7 @@ import {
   ignoresCloudTurnActivity,
   useAiTurnActivityStore,
 } from "@/stores/aiTurnActivity";
+import { useAuthStore } from "@/stores/auth";
 import { DRAFT_KEY, useConversationStore } from "@/stores/conversation";
 import { useConversationSplitStore } from "@/stores/conversationSplit";
 import {
@@ -66,8 +69,33 @@ function titleOf(id: string): string | null {
   return getConversations().find((c) => c.id === id)?.title ?? null;
 }
 
-/** 跳转到某对话：先同步切当前会话（即时反馈），再驱动 hash 路由（等同点 <Link>）。 */
+function currentAccountId(): string | null {
+  const auth = useAuthStore.getState();
+  return auth.status === "authenticated" ? (auth.user?.id ?? null) : null;
+}
+
+/**
+ * 跳转到某对话：先同步切当前会话（即时反馈），再驱动 hash 路由（等同点 <Link>）。
+ * 仍挂在主对话上的旁聊回到主对话并打开右坞旁聊页签，保持「主对话 + 旁聊」视图；
+ * 已脱离或主对话不在列表时按普通对话直达。
+ */
 function jumpTo(conversationId: string): void {
+  const rows = getConversations();
+  const side = rows.find((c) => c.id === conversationId);
+  const ownerId = side?.sideChatOwnerId ?? null;
+  const accountId = currentAccountId();
+  if (
+    side &&
+    ownerId &&
+    ownerId !== conversationId &&
+    accountId &&
+    rows.some((c) => c.id === ownerId)
+  ) {
+    useConversationStore.getState().switchConversation(ownerId);
+    window.location.hash = `/conversations/${ownerId}`;
+    openSideChatView(accountId, ownerId, side);
+    return;
+  }
   useConversationStore.getState().switchConversation(conversationId);
   window.location.hash = `/conversations/${conversationId}`;
 }
@@ -133,16 +161,18 @@ function notifyAmbient(
   if (isTransientRoute(hash)) return;
   const outlet = pickAmbientOutlet({
     shellPresent: isShellPresent(),
-    onScene: isConversationOnScene(
-      conversationId,
-      hash,
-      sceneFloatIds(),
-      besideIdsOnScene(
+    onScene: isConversationOnScene(conversationId, hash, sceneFloatIds(), [
+      ...besideIdsOnScene(
         hash,
         useConversationSplitStore.getState().split,
         useConversationSplitStore.getState().roomFits,
       ),
-    ),
+      ...sideChatIdsOnScene(
+        hash,
+        useSidePanelStore.getState(),
+        currentAccountId(),
+      ),
+    ]),
     hasOsNotification:
       hasNativeNotification() && useUIStore.getState().osNotifications,
     nativeMobile: isNativeRuntime(),

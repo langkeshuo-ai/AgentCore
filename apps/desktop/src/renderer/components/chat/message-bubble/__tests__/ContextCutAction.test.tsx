@@ -1,15 +1,21 @@
 // @vitest-environment jsdom
+import { TooltipProvider } from "@/components/ui/tooltip";
 import type { Message } from "@/stores/conversation";
 import { useConversationStore } from "@/stores/conversation";
 import { EMPTY_RUNTIME } from "@/stores/conversation/runtime";
 import {
   cleanup,
   fireEvent,
-  render,
+  render as rtlRender,
   screen,
   waitFor,
 } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+function render(ui: ReactNode) {
+  return rtlRender(ui, { wrapper: TooltipProvider });
+}
 
 vi.mock("@/services/conversations", () => ({
   previewContextCut: vi.fn(),

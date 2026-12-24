@@ -12,6 +12,11 @@ function isArchived(c: Conversation): boolean {
   return c.archived === true;
 }
 
+/** Metadata remains available to normal composers; only explicit saving exposes a side chat. */
+export function isSidebarConversation(c: Conversation): boolean {
+  return !c.sideChatOwnerId || c.sideChatSaved === true;
+}
+
 /**
  * 组内可见行：无 required / required 已在 Top 5 仍 Top 5；帽外 required 挤进，
  * 优先留住它们再按原 recency 填满，总数 ≤6。不把归档行拉回来。
@@ -20,7 +25,7 @@ export function pickGroupVisible(
   unpinned: readonly Conversation[],
   requiredIds: ReadonlySet<string>,
 ): Conversation[] {
-  const live = unpinned.filter((c) => !isArchived(c));
+  const live = unpinned.filter((c) => isSidebarConversation(c) && !isArchived(c));
   const top = live.slice(0, MAX_PER_GROUP);
   const required = live.filter((c) => requiredIds.has(c.id));
   if (required.length === 0) return top;
@@ -49,7 +54,7 @@ export function pickBareVisible(
     requiredIds: ReadonlySet<string>;
   },
 ): Conversation[] {
-  const live = bare.filter((c) => !isArchived(c));
+  const live = bare.filter((c) => isSidebarConversation(c) && !isArchived(c));
   const top = live.slice(0, opts.limit);
   const keep = new Set(top.map((c) => c.id));
   const extras: Conversation[] = [];
@@ -77,6 +82,47 @@ export function isGroupExpanded(opts: {
 }): boolean {
   if (opts.hasRequired) return true;
   return opts.stored !== undefined ? opts.stored : opts.isActiveFolder;
+}
+
+/** Stable preorder of one already-selected zone. Missing parents remain roots.
+ * Iterative traversal also tolerates damaged cycles without hiding rows. */
+export function conversationTreeRows(conversations: readonly Conversation[]): {
+  conversation: Conversation;
+  depth: number;
+}[] {
+  const byId = new Map(conversations.map((c) => [c.id, c]));
+  const children = new Map<string, Conversation[]>();
+  const roots: Conversation[] = [];
+  for (const conversation of byId.values()) {
+    const parent = conversation.parentConversationId;
+    if (parent && parent !== conversation.id && byId.has(parent)) {
+      const siblings = children.get(parent) ?? [];
+      siblings.push(conversation);
+      children.set(parent, siblings);
+    } else {
+      roots.push(conversation);
+    }
+  }
+  const out: { conversation: Conversation; depth: number }[] = [];
+  const visited = new Set<string>();
+  const append = (root: Conversation) => {
+    const stack = [{ conversation: root, depth: 0 }];
+    while (stack.length) {
+      const row = stack.pop();
+      if (!row || visited.has(row.conversation.id)) continue;
+      visited.add(row.conversation.id);
+      out.push(row);
+      const descendants = children.get(row.conversation.id) ?? [];
+      for (let i = descendants.length - 1; i >= 0; i--) {
+        const child = descendants[i];
+        if (child) stack.push({ conversation: child, depth: row.depth + 1 });
+      }
+    }
+  };
+  for (const root of roots) append(root);
+  // A cycle has no root; expose its rows once in their existing order.
+  for (const conversation of byId.values()) append(conversation);
+  return out;
 }
 
 /** Ctrl/Cmd+1…9 对应侧栏从上到下当前看得见的对话行（不含组头 /「更多」/「查看全部」）。 */
@@ -113,9 +159,9 @@ export function listVisibleRailConversations(opts: {
     requiredIds,
   } = opts;
 
-  const out: Conversation[] = [
-    ...conversations.filter((c) => c.pinned).sort(byRecency),
-  ];
+  const out = conversationTreeRows(
+    conversations.filter((c) => isSidebarConversation(c) && c.pinned).sort(byRecency),
+  ).map((row) => row.conversation);
 
   const active = conversations.find((c) => c.id === currentId);
   const activeFolderId =
@@ -123,14 +169,18 @@ export function listVisibleRailConversations(opts: {
 
   const appendExpandedGroupRows = (groups: readonly RailVisibilityGroup[]) => {
     for (const { folder, convs } of groups) {
-      const visible = convs.filter((c) => !c.pinned);
+      const visible = convs.filter((c) => isSidebarConversation(c) && !c.pinned);
       const expanded = isGroupExpanded({
         stored: expandedSections[folder.id],
         isActiveFolder: folder.id === activeFolderId,
         hasRequired: visible.some((c) => requiredIds.has(c.id)),
       });
       if (!expanded) continue;
-      out.push(...pickGroupVisible(visible, requiredIds));
+      out.push(
+        ...conversationTreeRows(pickGroupVisible(visible, requiredIds)).map(
+          (row) => row.conversation,
+        ),
+      );
     }
   };
 
@@ -142,11 +192,13 @@ export function listVisibleRailConversations(opts: {
     .filter((c) => !c.folderId && !c.pinned)
     .sort(byRecency);
   out.push(
-    ...pickBareVisible(bare, {
-      limit: hasGroups ? BARE_LIMIT_WITH_GROUPS : BARE_LIMIT_SOLO,
-      currentId,
-      requiredIds,
-    }),
+    ...conversationTreeRows(
+      pickBareVisible(bare, {
+        limit: hasGroups ? BARE_LIMIT_WITH_GROUPS : BARE_LIMIT_SOLO,
+        currentId,
+        requiredIds,
+      }),
+    ).map((row) => row.conversation),
   );
   return out;
 }

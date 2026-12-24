@@ -72,3 +72,15 @@ export const useAuthStore = create<AuthState>((set) => ({
   setUnavailable: (reason) =>
     set({ status: "unavailable", user: null, reason, sessionVerified: false }),
 }));
+
+let authGeneration = 0;
+useAuthStore.subscribe((next, previous) => {
+  if (next.user?.id !== previous.user?.id || next.status !== previous.status) {
+    authGeneration += 1;
+  }
+});
+
+/** Invalidates account-bound async work even across A → B → A. */
+export function getAuthGeneration(): number {
+  return authGeneration;
+}

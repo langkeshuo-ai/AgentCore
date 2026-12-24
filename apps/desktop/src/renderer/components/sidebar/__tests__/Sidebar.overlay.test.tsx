@@ -61,13 +61,15 @@ afterEach(() => {
 });
 
 describe("Sidebar · overlay", () => {
-  it("reuses desktop nav minus toolbox and closes from the header", () => {
+  it("reuses desktop nav and closes from the header", () => {
     const { onDismiss } = renderOverlay();
 
     expect(screen.getByRole("dialog", { name: "侧栏" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "新对话" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "文件" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "消息" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "文件" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "仓库项目" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "本机文件" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "消息" })).toBeNull();
     expect(screen.queryByRole("button", { name: "工具箱" })).toBeNull();
     expect(screen.queryByRole("button", { name: "折叠侧栏" })).toBeNull();
 
@@ -77,7 +79,7 @@ describe("Sidebar · overlay", () => {
 
   it("dismisses when a nav row is activated", () => {
     const { onDismiss } = renderOverlay();
-    fireEvent.click(screen.getByRole("button", { name: "文件" }));
+    fireEvent.click(screen.getByRole("button", { name: "新对话" }));
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 });

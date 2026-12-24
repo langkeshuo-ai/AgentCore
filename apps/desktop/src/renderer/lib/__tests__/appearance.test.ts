@@ -99,3 +99,45 @@ describe("useUIStore send / notifications persist", () => {
     expect(uiGet<boolean>("os-notifications")).toBe(false);
   });
 });
+
+describe("useUIStore sidebar float preference persists", () => {
+  beforeEach(() => {
+    uiRemove("sidebar-float-enabled");
+    useUIStore.setState({ sidebarFloatEnabled: true });
+  });
+
+  afterEach(() => {
+    useUIStore.setState({ sidebarFloatEnabled: true });
+    uiRemove("sidebar-float-enabled");
+  });
+
+  it("writes disabled and restored values to uiStorage", () => {
+    useUIStore.getState().setSidebarFloatEnabled(false);
+    expect(uiGet<boolean>("sidebar-float-enabled")).toBe(false);
+    expect(useUIStore.getState().sidebarFloatEnabled).toBe(false);
+    useUIStore.getState().setSidebarFloatEnabled(true);
+    expect(uiGet<boolean>("sidebar-float-enabled")).toBe(true);
+    expect(useUIStore.getState().sidebarFloatEnabled).toBe(true);
+  });
+});
+
+describe("useUIStore GitHub auto-refresh persists", () => {
+  beforeEach(() => {
+    uiRemove("github-auto-refresh");
+    useUIStore.setState({ githubAutoRefresh: false });
+  });
+
+  afterEach(() => {
+    useUIStore.setState({ githubAutoRefresh: false });
+    uiRemove("github-auto-refresh");
+  });
+
+  it("defaults off and writes both toggles to uiStorage", () => {
+    expect(useUIStore.getState().githubAutoRefresh).toBe(false);
+    useUIStore.getState().setGithubAutoRefresh(true);
+    expect(uiGet<boolean>("github-auto-refresh")).toBe(true);
+    expect(useUIStore.getState().githubAutoRefresh).toBe(true);
+    useUIStore.getState().setGithubAutoRefresh(false);
+    expect(uiGet<boolean>("github-auto-refresh")).toBe(false);
+  });
+});

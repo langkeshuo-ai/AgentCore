@@ -4,9 +4,20 @@ import {
   ReceivedContextDialog,
   ReceivedContextSection,
 } from "@/components/chat/ReceivedContext";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import type { ContextBlockWire } from "@/types/events";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render as renderWithProvider,
+  screen,
+} from "@testing-library/react";
+import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+function render(ui: ReactElement) {
+  return renderWithProvider(ui, { wrapper: TooltipProvider });
+}
 
 let isNarrow = false;
 

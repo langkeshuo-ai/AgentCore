@@ -5,6 +5,7 @@ import {
 } from "@/stores/conversation/turnPhase";
 import { getTurnPhase } from "@/stores/conversation/turnPhaseActions";
 import { sameTurnStampedServerId } from "./helpers";
+import { isMessageStreamOptimizationEnabled } from "./messageStreamOptimization";
 import {
   cancelCappedFlush,
   noteCappedFlush,
@@ -104,7 +105,8 @@ function enqueueChunk(
   // 是安全的：先换成 A 再追加 B，等价于换成 A+B，所以替换块后面的追加照常并入。
   if (last?.kind === kind && !replace) last.text += delta;
   else q.push({ kind, text: delta, replace });
-  scheduleFlush(conversationId);
+  if (isMessageStreamOptimizationEnabled()) scheduleFlush(conversationId);
+  else flushPendingContent(conversationId);
 }
 
 /** 立即写出某会话已缓冲的正文+思考（按到达顺序），并取消其挂起的 flush。无缓冲时为 no-op。

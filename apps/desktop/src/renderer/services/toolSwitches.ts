@@ -1,4 +1,5 @@
 import { api } from "@/services/api";
+import { getAuthGeneration, useAuthStore } from "@/stores/auth";
 
 /** One row on the assembly page or the conversation editor. */
 export interface ToolSwitchRow {
@@ -25,6 +26,15 @@ const listeners = new Set<Listener>();
 /** Blank composer only. Null means「还没改过」, create then copies the account list. */
 let composerDraftDisabled: string[] | null = null;
 const draftListeners = new Set<Listener>();
+
+useAuthStore.subscribe((next, previous) => {
+  if (next.user?.id === previous.user?.id && next.status === previous.status)
+    return;
+  accountBoard = null;
+  composerDraftDisabled = null;
+  for (const listener of listeners) listener();
+  publishDraft();
+});
 
 function publish(board: ToolSwitchboard): void {
   accountBoard = board;
@@ -81,18 +91,20 @@ export function subscribeComposerDraftDisabledTools(
 }
 
 export async function loadAccountToolSwitches(): Promise<ToolSwitchboard> {
+  const generation = getAuthGeneration();
   const board = await api.get<ToolSwitchboard>("/v1/users/me/tool-switches");
-  publish(board);
+  if (generation === getAuthGeneration()) publish(board);
   return board;
 }
 
 export async function saveAccountToolSwitches(
   disabled: string[],
 ): Promise<ToolSwitchboard> {
+  const generation = getAuthGeneration();
   const board = await api.put<ToolSwitchboard>("/v1/users/me/tool-switches", {
     disabled,
   });
-  publish(board);
+  if (generation === getAuthGeneration()) publish(board);
   return board;
 }
 

@@ -58,6 +58,45 @@ beforeEach(() => {
 });
 
 describe("turn stop lifecycle", () => {
+  it("停止显式目标不跟随另一个会话的焦点", async () => {
+    const other = "conv-independent";
+    beginTurnPreflight(CID);
+    enterTurnStreaming(CID);
+    useConversationStore.getState().setGenerating(true, CID);
+    beginTurnPreflight(other);
+    enterTurnStreaming(other);
+    useConversationStore.getState().setGenerating(true, other);
+    useConversationStore.setState({ currentConversationId: other });
+
+    useConversationStore.getState().stopGeneration(CID);
+
+    expect(getTurnPhase(CID)).toBe("stopping");
+    expect(getTurnPhase(other)).toBe("streaming");
+    expect(getRuntime(other).isGenerating).toBe(true);
+    await vi.waitFor(() => {
+      expect(apiPost).toHaveBeenCalledWith(
+        `/v1/conversations/${CID}/stop`,
+      );
+    });
+    expect(apiPost).not.toHaveBeenCalledWith(
+      `/v1/conversations/${other}/stop`,
+    );
+  });
+
+  it("显式草稿停止不能落回已聚焦的独立会话", () => {
+    beginTurnPreflight("");
+    const other = "conv-independent";
+    beginTurnPreflight(other);
+    enterTurnStreaming(other);
+    useConversationStore.setState({ currentConversationId: other });
+
+    useConversationStore.getState().stopGeneration(null);
+
+    expect(getTurnPhase("")).toBe("stopping");
+    expect(getTurnPhase(other)).toBe("streaming");
+    expect(apiPost).not.toHaveBeenCalled();
+  });
+
   it("预检期间停止 → throwIfCannotOpenStream 阻断开流", () => {
     beginTurnPreflight(CID);
     expect(getTurnPhase(CID)).toBe("preflight");

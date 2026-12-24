@@ -6,7 +6,8 @@ import {
 import { ToolsCapabilityBadge } from "@/components/llm/ToolsCapabilityBadge";
 import { SettingsAsync } from "@/components/settings";
 import { Button, Card, ConfirmDialog, PageHeader } from "@/components/ui";
-import { useLlmProviders } from "@/hooks/useLlmProviders";
+import { useLlmProviders, useMagpieStatus } from "@/hooks/useLlmProviders";
+import { useLocalDeployment } from "@/hooks/useLocalDeployment";
 import {
   llmModelProfileKeys,
   llmProviderKeys,
@@ -26,7 +27,73 @@ import { useState } from "react";
  * 页头只留标题；准入走空态，选模型在输入框。
  * 有卡片时页脚一句：加密保存 + 测连绿≠可聊天。
  */
+const MAGPIE_STATE_LABELS = {
+  ready: "连接正常",
+  unavailable: "无法连接 Magpie",
+  incompatible: "Magpie 版本不兼容",
+  auth_required: "Magpie 需要授权",
+  empty_catalog: "Magpie 暂无可用模型",
+  policy_blocked: "网络策略已阻止推理",
+  disabled: "Magpie 未启用",
+};
+
 export function ProviderSettings() {
+  const status = useMagpieStatus();
+  const local = useLocalDeployment() || status.data?.backend === "magpie";
+  return (
+    <div>
+      <PageHeader title="服务商" />
+      {local && status.data ? (
+        <Card className="mt-6 flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+          <h2 className="text-sm font-medium text-foreground">Magpie</h2>
+          <output className="text-sm text-muted-foreground">
+            {MAGPIE_STATE_LABELS[status.data.state]} · {status.data.model_count}{" "}
+            个模型
+          </output>
+          {status.data.version ? (
+            <span className="text-xs text-muted-foreground">
+              版本 {status.data.version}
+            </span>
+          ) : null}
+          <Button
+            variant="neutral"
+            size="sm"
+            disabled={status.isFetching}
+            onClick={() => void status.refetch()}
+          >
+            刷新状态
+          </Button>
+          {status.isError ? (
+            <span role="alert" className="text-xs text-muted-foreground">
+              {modelConfigApiErrorMessage(
+                status.error,
+                "连接状态刷新失败，请重试",
+              )}
+            </span>
+          ) : null}
+        </Card>
+      ) : null}
+      {local || status.data ? (
+        <SupplierSettings local={local} />
+      ) : (
+        <SettingsAsync
+          className="mt-6"
+          loading={status.isLoading}
+          error={
+            status.isLoading
+              ? undefined
+              : modelConfigApiErrorMessage(
+                  status.error,
+                  "无法读取连接状态，请重试",
+                )
+          }
+        />
+      )}
+    </div>
+  );
+}
+
+function SupplierSettings({ local }: { local: boolean }) {
   const { data: response, isLoading, isError, error } = useLlmProviders();
   const queryClient = useQueryClient();
 
@@ -69,11 +136,12 @@ export function ProviderSettings() {
   const onSavedProvider = (view: LlmProviderView) => {
     setForm(null);
     refresh();
-    void runTest(view.id);
+    if (!local) void runTest(view.id);
   };
 
-  /** 删除后果分两档：还有其他服务商或平台额度兜底 = 槽位自动回落；否则断供。 */
   const deleteConsequence = (): string => {
+    if (local)
+      return "使用此服务商的能力将无法调用，需手动改选模型；不会自动切换到 Magpie 或其他服务商。";
     const remaining = (response?.providers.length ?? 1) - 1;
     return remaining > 0 || response?.platform_available
       ? "已有能力用着这个服务商，会改指到还在的服务商或平台额度，不会中断对话。"
@@ -104,8 +172,6 @@ export function ProviderSettings() {
 
   return (
     <div>
-      <PageHeader title="服务商" />
-
       {isLoading || isError || !response ? (
         <SettingsAsync
           className="mt-6"
@@ -166,7 +232,7 @@ export function ProviderSettings() {
             </Button>
           ) : null}
 
-          {providers.length > 0 ? (
+          {providers.length > 0 && !local ? (
             <p className="text-xs text-muted-foreground">
               Key 已加密保存。测连绿≠可聊天；日常选模型在输入框。
             </p>

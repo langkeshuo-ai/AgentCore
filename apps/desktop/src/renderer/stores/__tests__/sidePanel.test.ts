@@ -92,6 +92,55 @@ beforeEach(() => {
   detachLocalBrowserHost.mockClear();
 });
 
+describe("run detail conversation scope", () => {
+  it("keeps the explicit task owner after focus changes", () => {
+    panel().showRunDetail(MID, "run-1", "worker", "conv-owner");
+    useConversationStore.setState({ currentConversationId: "conv-other" });
+    expect(panel().tabs[0]).toMatchObject({
+      kind: "run",
+      messageId: MID,
+      runId: "run-1",
+      conversationId: "conv-owner",
+    });
+  });
+
+  it("resolves a loaded message owner instead of the focused conversation", () => {
+    const owner = "conv-owner";
+    const messageId = useConversationStore
+      .getState()
+      .createAssistantMessage(owner);
+    panel().showRunDetail(messageId, "run-1", "worker");
+    expect(panel().tabs[0]).toMatchObject({ conversationId: owner });
+  });
+});
+
+describe("captured surface owners", () => {
+  it("captures the file owner even when the caller uses the normal focused-chat entry", () => {
+    panel().showFile("notes.md", "notes.md");
+    useConversationStore.setState({ currentConversationId: "conv-other" });
+    expect(panel().tabs[0]).toMatchObject({ conversationId: "conv-test" });
+  });
+
+  it("keeps explicit task files separate when two owners use the same path", () => {
+    panel().showFile("notes.md", "notes.md", undefined, "owner-a");
+    panel().showFile("notes.md", "notes.md", undefined, "owner-b");
+    const files = panel().tabs.filter((t) => t.kind === "file");
+    expect(files).toHaveLength(2);
+    expect(files.map((t) => t.conversationId)).toEqual(["owner-a", "owner-b"]);
+  });
+
+  it("captures the owner of loaded endpoint and simple-turn messages", () => {
+    const messageId = useConversationStore
+      .getState()
+      .createAssistantMessage("owner");
+    panel().showContentDetail(messageId, messageId, "answer", "answer");
+    panel().showSimpleTurnDetail(messageId, "prompt", messageId);
+    expect(
+      panel().tabs.map((t) => "conversationId" in t && t.conversationId),
+    ).toEqual(["owner", "owner"]);
+  });
+});
+
 describe("showTurnTrace", () => {
   it("opens a dock tab that cannot float", () => {
     panel().showTurnTrace("conv-test", "msg-1");
@@ -706,14 +755,18 @@ describe("showChanges / showFile / openTerminalTab（方案 B 顶栏 IA）", () 
     });
   });
 
-  it("openFileTab without path creates an untitled empty file tab", () => {
-    panel().openFileTab();
-    const tab = panel().tabs[0];
-    expect(tab.kind).toBe("file");
-    expect(tab.title).toBe("文件");
-    if (tab.kind === "file") {
-      expect(tab.path).toBe("");
-    }
+  it("openFileTab without a concrete path does not create an empty file tab", () => {
+    panel().openFileTab("", "");
+    expect(panel().tabs).toHaveLength(0);
+  });
+
+  it("openFileTab with a concrete path still opens a file tab", () => {
+    panel().openFileTab("src/a.ts", "a.ts");
+    expect(panel().tabs[0]).toMatchObject({
+      kind: "file",
+      path: "src/a.ts",
+      name: "a.ts",
+    });
   });
 
   it("setFileTabChrome survives openTab replace and clears on closeTab", () => {

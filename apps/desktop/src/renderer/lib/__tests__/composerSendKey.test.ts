@@ -40,11 +40,20 @@ describe("isComposerSubmitKey", () => {
 });
 
 describe("occupiedQueueHint", () => {
-  it("names Enter only when bare Enter submits", () => {
-    expect(occupiedQueueHint(true)).toBe(
+  it("优先插话开：提示插话发送", () => {
+    expect(occupiedQueueHint(true, true)).toBe(
+      "插话发送（送入当前回合，Enter）；Ctrl/Cmd+Enter 同样插话",
+    );
+    expect(occupiedQueueHint(false, true)).toBe(
+      "插话发送（送入当前回合）；Ctrl/Cmd+Enter 同样插话",
+    );
+  });
+
+  it("优先插话关：提示排队，Enter 仅在可提交时点名", () => {
+    expect(occupiedQueueHint(true, false)).toBe(
       "排队至本回合结束后发送（Enter）；Ctrl/Cmd+Enter 送进当前回合",
     );
-    expect(occupiedQueueHint(false)).toBe(
+    expect(occupiedQueueHint(false, false)).toBe(
       "排队至本回合结束后发送；Ctrl/Cmd+Enter 送进当前回合",
     );
   });

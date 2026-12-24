@@ -21,19 +21,27 @@ export function useGitRepoStatus(
   enabled: boolean,
   cwd = "",
 ): { status: PresentGitRepoStatus | null; refresh: () => void } {
-  const [status, setStatus] = useState<PresentGitRepoStatus | null>(null);
+  const [snapshot, setSnapshot] = useState<{
+    rootId: string;
+    cwd: string;
+    status: PresentGitRepoStatus | null;
+  } | null>(null);
+  const status =
+    enabled && snapshot?.rootId === rootId && snapshot?.cwd === cwd
+      ? snapshot.status
+      : null;
   const genRef = useRef(0);
 
   const refresh = useCallback(async () => {
     if (!enabled || !rootId) {
       genRef.current += 1;
-      setStatus(null);
+      setSnapshot(null);
       return;
     }
     const gen = ++genRef.current;
     const next = await fetchGitRepoStatus(rootId, cwd);
     if (gen !== genRef.current) return;
-    setStatus(next);
+    setSnapshot({ rootId, cwd, status: next });
   }, [enabled, rootId, cwd]);
 
   // rootId / enabled / cwd 切换或卸载：丢弃在途结果。

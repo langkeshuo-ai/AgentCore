@@ -40,6 +40,17 @@ beforeEach(() => {
 });
 
 describe("floatWindowSync", () => {
+  it("hydrates the captured owner of a fixed changes surface", () => {
+    useConversationStore.setState({ currentConversationId: "task-owner" });
+    useSidePanelStore.getState().showChanges(null, "task-owner");
+    const snapshot = buildFloatProjectionSnapshot("task-owner", "changes");
+    useSidePanelStore.setState({ changesConversationId: "stale-owner" });
+    applyFloatProjectionSnapshot(snapshot);
+    expect(useSidePanelStore.getState().changesConversationId).toBe(
+      "task-owner",
+    );
+  });
+
   it("buildFloatProjectionSnapshot captures run tab + execution + messages", () => {
     const mid = "msg-1";
     const tabId = runDetailTabId(mid, "run-a");

@@ -6,7 +6,7 @@ import {
   clientReleaseChannel,
   desktopDownloadUrlForChannel,
 } from "@/lib/releaseChannel";
-import { useUpdatesStore } from "@/stores/updates";
+import { useUpdatesStore, usesAutoInstall } from "@/stores/updates";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -25,15 +25,18 @@ export function ForceUpdateGate() {
   const check = useUpdatesStore((s) => s.check);
   const download = useUpdatesStore((s) => s.download);
   const install = useUpdatesStore((s) => s.install);
+  const installNow = useUpdatesStore((s) => s.installNow);
   const openUpdateDialog = useUpdatesStore((s) => s.openUpdateDialog);
 
   if (!hasAutoUpdater() || !minVersion) return null;
 
   const current = clientVersion();
+  const auto = usesAutoInstall(status);
   const checking = status.phase === "checking";
   const downloading = status.phase === "downloading";
   const available = status.phase === "available";
   const downloaded = status.phase === "downloaded";
+  const installing = status.phase === "installing";
   const downloadPageUrl = desktopDownloadUrlForChannel(clientReleaseChannel());
 
   let ctaLabel = "检查更新";
@@ -43,10 +46,15 @@ export function ForceUpdateGate() {
     void check();
   };
 
-  if (downloaded) {
-    ctaLabel = "打开安装包";
+  if (installing) {
+    ctaLabel = "正在安装…";
+    ctaDisabled = true;
+    ctaIcon = <Loader2 size={14} className="animate-spin" />;
+    onCta = () => {};
+  } else if (downloaded) {
+    ctaLabel = auto ? "立即重启并安装" : "打开安装包";
     onCta = () => {
-      void install();
+      void (auto ? installNow() : install());
     };
   } else if (downloading) {
     ctaLabel = "下载中…";
@@ -54,7 +62,7 @@ export function ForceUpdateGate() {
     ctaIcon = <Loader2 size={14} className="animate-spin" />;
     onCta = () => {};
   } else if (available) {
-    ctaLabel = "下载安装包";
+    ctaLabel = auto ? "下载更新" : "下载安装包";
     onCta = () => {
       openUpdateDialog();
       void download();
@@ -65,10 +73,27 @@ export function ForceUpdateGate() {
     ctaIcon = <Loader2 size={14} className="animate-spin" />;
     onCta = () => {};
   } else if (status.phase === "error") {
-    ctaLabel = "重试下载";
-    onCta = () => {
-      void download();
-    };
+    if (status.stage === "check") {
+      ctaLabel = "重新检查";
+      onCta = () => {
+        void check();
+      };
+    } else if (status.stage === "install" && auto) {
+      ctaLabel = "重试安装";
+      onCta = () => {
+        void installNow();
+      };
+    } else if (status.stage === "install") {
+      ctaLabel = "打开安装包";
+      onCta = () => {
+        void install();
+      };
+    } else {
+      ctaLabel = "重试下载";
+      onCta = () => {
+        void download();
+      };
+    }
   }
 
   return (
@@ -108,6 +133,20 @@ export function ForceUpdateGate() {
               max={100}
             />
           </div>
+        ) : null}
+
+        {downloaded ? (
+          <p className="text-sm text-muted-foreground">
+            {auto
+              ? "更新已下载，重启应用将自动安装；退出应用时也会自动安装。"
+              : "安装包已保存到本机「下载」文件夹，打开后按向导完成安装。"}
+          </p>
+        ) : null}
+
+        {installing ? (
+          <p className="text-sm text-muted-foreground">
+            应用即将重启并完成安装，请稍候…
+          </p>
         ) : null}
 
         {status.phase === "error" ? (

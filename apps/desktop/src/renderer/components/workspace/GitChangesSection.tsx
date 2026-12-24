@@ -4,6 +4,7 @@
  */
 import { DiffRows } from "@/components/diff/DiffRows";
 import { Button, Textarea } from "@/components/ui";
+import { useChatPaneScope } from "@/lib/chatPaneContext";
 import type { PresentGitRepoStatus } from "@/lib/gitRepoStatus";
 import {
   deleteUntrackedFiles,
@@ -560,12 +561,13 @@ export function GitChangesSection({
   const messageRef = useRef<HTMLTextAreaElement>(null);
   const prevHasStagedRef = useRef(status.staged.length > 0);
   const openFileTab = useSidePanelStore((s) => s.openFileTab);
+  const conversationId = useChatPaneScope();
 
   const openRepoFile = useCallback(
     (repoPath: string) => {
-      openFileTab(repoPath, basename(repoPath));
+      openFileTab(repoPath, basename(repoPath), undefined, conversationId);
     },
-    [openFileTab],
+    [openFileTab, conversationId],
   );
 
   const hasStaged = status.staged.length > 0;

@@ -40,6 +40,7 @@ import {
   Download,
   Files,
   FlaskConical,
+  FolderGit2,
   FolderKey,
   FolderPlus,
   GitBranch,
@@ -49,7 +50,6 @@ import {
   KeyRound,
   Keyboard,
   type LucideIcon,
-  Mail,
   MessagesSquare,
   Monitor,
   Moon,
@@ -109,6 +109,7 @@ export interface PaletteCommand {
  * theme stay accurate) plus the router's navigate. */
 export interface CommandContext {
   navigate: NavigateFunction;
+  local?: boolean;
   theme: "light" | "dark" | "system";
   sidebarCollapsed: boolean;
   /**
@@ -416,12 +417,12 @@ export function buildPaletteCommands(ctx: CommandContext): PaletteCommand[] {
       run: go("/files"),
     },
     {
-      id: "nav-messages",
-      title: "消息",
+      id: "nav-repos",
+      title: "仓库项目",
       category: "前往",
-      icon: Mail,
-      keywords: ["messages", "im", "xiaoxi"],
-      run: go("/messages"),
+      icon: FolderGit2,
+      keywords: ["repos", "repositories", "github", "cangku", "cangku xiangmu"],
+      run: go("/repos"),
     },
     {
       id: "nav-toolbox",
@@ -584,16 +585,17 @@ export function buildPaletteCommands(ctx: CommandContext): PaletteCommand[] {
     },
     {
       id: "nav-settings-account",
-      title: "设置 · 账户",
+      title: "设置 · GitHub",
       category: "前往",
       icon: UserCog,
       keywords: [
         "settings",
         "account",
         "profile",
-        "password",
+        "github",
+        "git",
         "zhanghu",
-        "mima",
+        "cangku",
         "ziliao",
       ],
       run: go("/more/account"),
@@ -806,7 +808,14 @@ export function buildPaletteCommands(ctx: CommandContext): PaletteCommand[] {
 
   return commands.filter(
     (cmd) =>
-      !isNarrowHiddenPaletteId(cmd.id, { restrictNarrow, forceLightTheme }),
+      !isNarrowHiddenPaletteId(cmd.id, { restrictNarrow, forceLightTheme }) &&
+      ![
+        "nav-store",
+        "nav-official",
+        "nav-settings-search",
+        "nav-settings-subscription",
+      ].includes(cmd.id) &&
+      (restrictNarrow || cmd.id !== "nav-settings-model"),
   );
 }
 

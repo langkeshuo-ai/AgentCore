@@ -28,6 +28,8 @@ from ._helpers import _new_uuid
 class Conversation(Base):
     __tablename__ = "conversations"
     __table_args__ = (
+        CheckConstraint("parent_conversation_id <> id", name="ck_conversations_parent_not_self"),
+        CheckConstraint("side_chat_owner_id <> id", name="ck_conversations_side_owner_not_self"),
         # 一次发送只落一条会话。客户端并发多发 / 用户重按「新建」会把同一个意图发成
         # 两个 POST（线上实测最短间隔 14ms），两条各跑一整轮、双倍计费。客户端自铸
         # 的 ``client_request_id`` 是唯一去重依据（与 IM 的 ``client_msg_id`` 同款），
@@ -44,6 +46,23 @@ class Conversation(Base):
 
     id: Mapped[str] = mapped_column(PG_UUID(as_uuid=False), primary_key=True, default=_new_uuid)
     user_id: Mapped[str] = mapped_column(PG_UUID(as_uuid=False), index=True)
+    # Organization and side-chat ownership are independent of run/execution lineage.
+    # Hard deletion detaches children; neither relation grants permission or stops them.
+    parent_conversation_id: Mapped[str | None] = mapped_column(
+        PG_UUID(as_uuid=False),
+        ForeignKey("conversations.id", name="fk_conversations_parent", ondelete="SET NULL"),
+        nullable=True, index=True,
+    )
+    side_chat_owner_id: Mapped[str | None] = mapped_column(
+        PG_UUID(as_uuid=False),
+        ForeignKey("conversations.id", name="fk_conversations_side_owner", ondelete="SET NULL"),
+        nullable=True, index=True,
+    )
+    # Saving exposes this same row in the sidebar, never a clone or an archive.
+    side_chat_saved: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    # True when creation copied the owner's transcript into this side chat (snapshot).
+    # Legacy side chats keep reading the owner window live.
+    side_chat_context_copied: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     agent_id: Mapped[str] = mapped_column(
         PG_UUID(as_uuid=False),
         default="00000000-0000-0000-0000-000000000000",
@@ -56,6 +75,12 @@ class Conversation(Base):
         Boolean, server_default=text("false")
     )
     mode: Mapped[str] = mapped_column(String(20), default="chat", server_default=text("'chat'"))
+    # Trusted linked-chat material delivery. Null policy = enabled, both directions.
+    side_chat_auto_delivery: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    side_chat_auto_delivery_started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    side_chat_auto_delivery_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Conversation boundary (会话级权限 · 安全权限与治理):
     # {"boundary": "read"|"folder"|"computer"|"full"}. Runtime gates read THIS column.
     # users.autonomy_policy is last-picked (seeds new conversations only).

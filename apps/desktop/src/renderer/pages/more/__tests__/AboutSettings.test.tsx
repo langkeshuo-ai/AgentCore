@@ -14,6 +14,11 @@ import {
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const deployment = vi.hoisted(() => ({ local: false }));
+vi.mock("@/hooks/useLocalDeployment", () => ({
+  useLocalDeployment: () => deployment.local,
+}));
+
 vi.mock("@/lib/narrowLayout", () => ({
   useNarrowLayoutState: vi.fn(() => ({
     isNarrow: false,
@@ -59,6 +64,7 @@ function renderPage() {
 
 afterEach(() => {
   cleanup();
+  deployment.local = false;
   vi.mocked(useNarrowLayoutState).mockReturnValue({
     isNarrow: false,
     hideChrome: false,
@@ -119,6 +125,18 @@ describe("AboutSettings", () => {
         .getByRole("link", { name: "https://fashitianxia.xyz" })
         .getAttribute("href"),
     ).toBe("https://fashitianxia.xyz");
+  });
+
+  it("hides upstream discussion, complaint and legal links in a local build", () => {
+    deployment.local = true;
+    renderPage();
+    expect(screen.queryByRole("link", { name: "消息页内测群" })).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: "https://fashitianxia.xyz" }),
+    ).toBeNull();
+    expect(screen.queryByRole("link", { name: "隐私政策" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "用户协议" })).toBeNull();
+    expect(screen.getByText("客户端版本")).toBeTruthy();
   });
 
   it("opens the product manual from a quiet about-page row", () => {

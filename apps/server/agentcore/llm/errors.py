@@ -426,6 +426,10 @@ def inference_envelope_error(
     if envelope is None:
         return None
     context = envelope.context or {}
+    if envelope.code.startswith("MAGPIE_"):
+        from agentcore.llm.magpie import MagpieError
+
+        return MagpieError(envelope.code.removeprefix("MAGPIE_").lower(), envelope.message)
     # Prefer the vendor status / body the cloud leaf recorded: ours is only the
     # relay's number (same reason its ``message`` names the vendor's real status).
     upstream_status = context.get("upstream_status")
@@ -580,6 +584,7 @@ _AUTH_BODY_CODES = frozenset(
         "account_deactivated",
     }
 )
+_MODEL_ACCESS_CODES = frozenset({"model_access_denied"})
 _AUTH_BODY_MARKERS = re.compile(
     r"(api[\s_-]?key|access[\s_-]?token|unauthorized|authentication|"
     r"key[\s_-]?expired|expired|鉴权|无效.*key|key.*无效)",
@@ -960,6 +965,8 @@ def is_auth_rejection(status_code: int, body: bytes | str | None) -> bool:
         return False
     preview = body_preview(body)
     code = (_extract_upstream_code(preview) or "").lower()
+    if code in _MODEL_ACCESS_CODES:
+        return False
     if code in _AUTH_BODY_CODES:
         return True
     # Explicit non-auth 403s (model allowlist, etc.) stay as generic client errors.
@@ -1092,6 +1099,10 @@ def client_error_message(
     provider_name: str, status_code: int, body: bytes | str | None
 ) -> str:
     extracted = _extract_upstream_message(body_preview(body))
+    preview = body_preview(body)
+    code = (_extract_upstream_code(preview) or "").lower()
+    if status_code == 403 and code in _MODEL_ACCESS_CODES:
+        return f"{provider_name} 当前模型无权限，请更换模型后重试"
     if status_code == 404:
         if is_model_not_found_404(body):
             if extracted:

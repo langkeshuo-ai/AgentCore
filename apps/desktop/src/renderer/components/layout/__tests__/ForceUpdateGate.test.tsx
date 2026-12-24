@@ -31,6 +31,7 @@ beforeEach(() => {
     check: vi.fn(() => Promise.resolve()),
     download: vi.fn(() => Promise.resolve()),
     install: vi.fn(() => Promise.resolve()),
+    installNow: vi.fn(() => Promise.resolve()),
     openUpdateDialog: vi.fn(),
   });
 });
@@ -98,7 +99,7 @@ describe("ForceUpdateGate", () => {
     expect(check).toHaveBeenCalled();
   });
 
-  it("shows 下载安装包 and downloads when a version is available", () => {
+  it("shows 下载更新 and downloads on auto-install platforms", () => {
     const download = vi.fn(() => Promise.resolve());
     const openUpdateDialog = vi.fn();
     useUpdatesStore.setState({
@@ -111,7 +112,7 @@ describe("ForceUpdateGate", () => {
       },
     });
     render(<ForceUpdateGate />);
-    fireEvent.click(screen.getByRole("button", { name: "下载安装包" }));
+    fireEvent.click(screen.getByRole("button", { name: "下载更新" }));
     expect(openUpdateDialog).toHaveBeenCalled();
     expect(download).toHaveBeenCalled();
   });
@@ -138,18 +139,66 @@ describe("ForceUpdateGate", () => {
     ).toBeTruthy();
   });
 
-  it("shows 打开安装包 when downloaded", () => {
+  it("shows 立即重启并安装 for auto downloaded and calls installNow", () => {
+    const installNow = vi.fn(() => Promise.resolve());
+    useUpdatesStore.setState({
+      installNow,
+      status: {
+        phase: "downloaded",
+        version: "0.7.0",
+        installMode: "auto",
+        autoInstallCapable: true,
+      },
+    });
+    render(<ForceUpdateGate />);
+    expect(screen.getByText(/重启应用将自动安装/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "立即重启并安装" }));
+    expect(installNow).toHaveBeenCalled();
+  });
+
+  it("shows 打开安装包 for manual downloaded and calls install", () => {
     const install = vi.fn(() => Promise.resolve());
     useUpdatesStore.setState({
       install,
       status: {
         phase: "downloaded",
         version: "0.7.0",
-        autoInstallCapable: true,
+        installMode: "manual",
+        autoInstallCapable: false,
       },
     });
     render(<ForceUpdateGate />);
     fireEvent.click(screen.getByRole("button", { name: "打开安装包" }));
     expect(install).toHaveBeenCalled();
+  });
+
+  it("shows installing state with disabled CTA", () => {
+    useUpdatesStore.setState({
+      status: {
+        phase: "installing",
+        version: "0.7.0",
+        autoInstallCapable: true,
+      },
+    });
+    render(<ForceUpdateGate />);
+    expect(screen.getByText(/应用即将重启并完成安装/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "正在安装…" })).toBeTruthy();
+  });
+
+  it("install failure offers 重试安装 on auto platforms", () => {
+    const installNow = vi.fn(() => Promise.resolve());
+    useUpdatesStore.setState({
+      installNow,
+      status: {
+        phase: "error",
+        message: "自动安装未启动",
+        stage: "install",
+        retryable: true,
+        autoInstallCapable: true,
+      },
+    });
+    render(<ForceUpdateGate />);
+    fireEvent.click(screen.getByRole("button", { name: "重试安装" }));
+    expect(installNow).toHaveBeenCalled();
   });
 });

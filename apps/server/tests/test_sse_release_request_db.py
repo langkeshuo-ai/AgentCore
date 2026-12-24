@@ -138,7 +138,13 @@ async def test_inference_stream_releases_db_before_first_upstream_token(monkeypa
         "headers": [],
         "query_string": b"",
     }
-    request = Request(scope)
+    async def receive():
+        # The body is supplied below; the connected client has not disconnected.
+        import asyncio
+
+        await asyncio.Event().wait()
+
+    request = Request(scope, receive=receive)
 
     async def _json() -> dict:
         return {

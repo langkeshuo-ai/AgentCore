@@ -1,3 +1,4 @@
+import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   PROMPT_DRAG_MIME,
   PROMPT_SKILL_DRAG_MIME,
@@ -170,29 +171,31 @@ function renderCatalog(
     defaultOptions: { queries: { retry: false } },
   });
   const view = render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[path]}>
-        <Routes>
-          <Route
-            path="/toolbox/official"
-            element={<PromptCatalog data={data} />}
-          />
-          <Route
-            path="/toolbox/mine/skills"
-            element={<PromptCatalog data={data} />}
-          />
-          <Route
-            path="/toolbox/market"
-            element={<div data-testid="market-page" />}
-          />
-          <Route
-            path="/toolbox/guides"
-            element={<div data-testid="guides-page" />}
-          />
-          <Route path="/files" element={<div data-testid="files-page" />} />
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>,
+    <TooltipProvider>
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route
+              path="/toolbox/official"
+              element={<PromptCatalog data={data} />}
+            />
+            <Route
+              path="/toolbox/mine/skills"
+              element={<PromptCatalog data={data} />}
+            />
+            <Route
+              path="/toolbox/market"
+              element={<div data-testid="market-page" />}
+            />
+            <Route
+              path="/toolbox/guides"
+              element={<div data-testid="guides-page" />}
+            />
+            <Route path="/files" element={<div data-testid="files-page" />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </TooltipProvider>,
   );
   return view;
 }

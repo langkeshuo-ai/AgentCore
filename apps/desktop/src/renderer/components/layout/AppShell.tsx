@@ -3,15 +3,18 @@ import {
   usePendingFolderInvites,
   useSharedWithMeFolders,
 } from "@/hooks/useFolderSharing";
+import { useLocalDeployment } from "@/hooks/useLocalDeployment";
 import { startAndroidUpdates } from "@/lib/androidUpdates";
 import { bindAppNavigate } from "@/lib/appNavigate";
 import { AssemblyMcpBridge } from "@/lib/assemblyMcp";
-import { isWebClient } from "@/lib/capabilities";
+import { hasLocalEngine, isWebClient } from "@/lib/capabilities";
+import { setOsFloatWindowEnabled } from "@/lib/floatWindowApi";
 import { NarrowLayoutProvider, useNarrowLayoutState } from "@/lib/narrowLayout";
 import { startShellPresence } from "@/lib/nativeNotification";
 import { isRailHotkeyHintModifier } from "@/lib/railHotkeys";
 import {
   GLOBAL_SHORTCUTS,
+  matchesGlobalShortcut,
   resolveShortcutKey,
   shouldRunGlobalShortcut,
 } from "@/lib/shortcuts";
@@ -22,6 +25,7 @@ import {
   startFulfillStream,
   stopFulfillStream,
 } from "@/services/fulfillStream";
+import { startLocalDeliveryConsumer } from "@/services/localDeliveryConsumer";
 import { startRealtime, stopRealtime } from "@/services/realtime";
 import { startServerHealthMonitor } from "@/services/serverHealth";
 import {
@@ -29,8 +33,10 @@ import {
   startTeamActivityNotifications,
 } from "@/services/teamActivityNotifications";
 import { stopAllConversationFollows } from "@/services/turns/conversationFollow";
+import { useAuthStore } from "@/stores/auth";
 import { useProductNoticesStore } from "@/stores/productNotices";
 import { useSidePanelStore } from "@/stores/sidePanel";
+import { useUIStore } from "@/stores/ui";
 import { startUpdates } from "@/stores/updates";
 import { useUsageStore } from "@/stores/usage";
 import { useEffect, useRef } from "react";
@@ -41,6 +47,8 @@ import { ConnectGitDialogHost } from "../files/CloneRepoDialog";
 import { Sidebar } from "../sidebar/Sidebar";
 import { MergeLandingReviewHost } from "../workspace/MergeLandingReview";
 import { CommandPalette } from "./CommandPalette";
+import { ConversationTabBar } from "./ConversationTabBar";
+import { recallFloatingTabs } from "./DesktopFloatWindowBridge";
 import { DevSchemeGate } from "./DevSchemeGate";
 import { ForceUpdateGate } from "./ForceUpdateGate";
 import { NarrowTopBar } from "./NarrowTopBar";
@@ -61,8 +69,19 @@ export function AppShell() {
 }
 
 function AppShellFrame() {
+  const local = useLocalDeployment();
+  const deliveryAccountId = useAuthStore((state) =>
+    state.status === "authenticated" && state.sessionVerified
+      ? state.user?.id
+      : undefined,
+  );
+  useEffect(() => {
+    if (deliveryAccountId && hasLocalEngine())
+      return startLocalDeliveryConsumer(deliveryAccountId);
+  }, [deliveryAccountId]);
   const { isNarrow, conversationDrawerOpen, setConversationDrawerOpen } =
     useNarrowLayoutState();
+  const sidebarFloatEnabled = useUIStore((s) => s.sidebarFloatEnabled);
   // 窄屏 / Capacitor：不上 OS/应用内浮窗（产品页单树；勿从 capabilities 引 isNativeRuntime）。
   const floatsDisabled = isNarrow || window.__NATIVE__ === true;
   // Apply the persisted theme to the DOM and keep it in sync with the OS while
@@ -75,6 +94,12 @@ function AppShellFrame() {
     if (!floatsDisabled) return;
     useSidePanelStore.getState().clearFloats();
   }, [floatsDisabled]);
+
+  useEffect(() => {
+    void setOsFloatWindowEnabled(sidebarFloatEnabled);
+    if (sidebarFloatEnabled) return;
+    recallFloatingTabs();
+  }, [sidebarFloatEnabled]);
 
   useEffect(() => {
     if (!isNarrow || !conversationDrawerOpen) return;
@@ -114,14 +139,14 @@ function AppShellFrame() {
   // shell 卸载 = 退出登录 / 关窗，一并硬关，别把一条 SSE 留给下一个账号。
   useEffect(() => {
     primeDeviceId();
-    startRealtime();
+    if (!local) startRealtime();
     startFulfillStream();
     return () => {
-      stopRealtime();
+      if (!local) stopRealtime();
       stopFulfillStream();
       stopAllConversationFollows();
     };
-  }, []);
+  }, [local]);
 
   // Product notices (全局公告 banner + modal + inbox) — soft-poll; skip offline preview.
   useEffect(() => {
@@ -184,7 +209,9 @@ function AppShellFrame() {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const key = resolveShortcutKey(e);
-      const match = GLOBAL_SHORTCUTS.find((s) => s.keys.includes(key));
+      const match = GLOBAL_SHORTCUTS.find((s) =>
+        matchesGlobalShortcut(s, key, e.shiftKey),
+      );
       if (!match) return;
       if (!shouldRunGlobalShortcut(match.id, e.target)) return;
       // Rail 1–9 uses the same platform-mod as the digit hint (Win Ctrl / Mac Cmd).
@@ -204,7 +231,9 @@ function AppShellFrame() {
 
   return (
     <div className="relative flex h-screen w-screen flex-col overflow-hidden">
-      {!webClient && !isNarrow && <TitleBar />}
+      {!webClient && !isNarrow && (
+        <TitleBar tabBar={<ConversationTabBar embedded />} />
+      )}
       <AssemblyMcpBridge />
       <WorkspaceChannelBanner />
       <OutdatedAndroidBanner />

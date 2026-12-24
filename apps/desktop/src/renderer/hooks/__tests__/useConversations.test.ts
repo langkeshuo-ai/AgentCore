@@ -1,4 +1,5 @@
 import {
+  applyDeletedConversationLocally,
   bumpConversationCache,
   getConversations,
   patchConversationCache,
@@ -8,6 +9,7 @@ import {
 } from "@/hooks/useConversations";
 import { queryClient } from "@/lib/queryClient";
 import { conversationKeys } from "@/lib/queryKeys";
+import { isSidebarConversation } from "@/lib/sidebarRailVisibility";
 import {
   TITLE_MAX_CHARS,
   provisionalConversationTitle,
@@ -72,6 +74,37 @@ describe("conversation list cache helpers", () => {
       removeConversationFromCache("a");
       expect(getConversations().map((c) => c.id)).toEqual(["b"]);
     });
+  });
+
+  it("deleting an owner reveals its persisted side chats without cloning or losing config", () => {
+    seed([
+      mk("owner"),
+      {
+        ...mk("side"),
+        sideChatOwnerId: "owner",
+        sideChatSaved: false,
+        delegateMode: true,
+        messageCount: 7,
+      },
+      { ...mk("other-side"), sideChatOwnerId: "other", sideChatSaved: false },
+      { ...mk("child"), parentConversationId: "owner" },
+    ]);
+    applyDeletedConversationLocally("owner");
+    expect(getConversations().map((row) => row.id)).toEqual([
+      "side",
+      "other-side",
+      "child",
+    ]);
+    expect(getConversations().find((row) => row.id === "side")).toMatchObject({
+      sideChatSaved: true,
+      delegateMode: true,
+      messageCount: 7,
+    });
+    expect(
+      getConversations()
+        .filter(isSidebarConversation)
+        .map((row) => row.id),
+    ).toEqual(["side", "child"]);
   });
 
   describe("patchConversationCache", () => {

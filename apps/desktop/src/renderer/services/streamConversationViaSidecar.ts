@@ -105,6 +105,9 @@ export interface StreamViaSidecarOptions {
   /** 本轮用户气泡的乐观 id：回写落库后据此把它换成云端权威 id（仅当它仍是末条 user
    *  消息时——防用户在回写返回前又发了一条而误改）。 */
   optimisticUserId: string;
+  /** Accepted delivery identity; ordinary sends still mint fresh IDs. */
+  messageId?: string;
+  traceId?: string;
   /** 本发 outbox flush 成功时置 `committed`。Class B 回滚读这个事实，不嗅消息 id。 */
   turnCommit?: TurnCommitReport;
   /** Soft @Agent chips — prompt hint only; forwarded to startTurn. Empty / omit = none. */
@@ -353,6 +356,8 @@ export async function streamConversationViaSidecar({
   content,
   history: historyArg,
   optimisticUserId,
+  messageId = crypto.randomUUID(),
+  traceId = newTraceId(),
   agentMentions,
   attachments,
   signal,
@@ -360,15 +365,13 @@ export async function streamConversationViaSidecar({
   regenerate,
   replaceMaterials,
 }: StreamViaSidecarOptions): Promise<SidecarTurnResult> {
+  // Event/cancel routing remains separate from the stable assistant/journal ID.
   const turnId = newTurnId();
-  // 本回合 trace_id：贯穿云代理推理调用 + 回写落库，使推理日志↔气泡同 trace（打通气泡↔日志）。
-  const traceId = newTraceId();
-  // 助手行 id：与 userMessageId 同级，桌面铸造；sidecar 不得再 new_id()。
-  const messageId = crypto.randomUUID();
   // 云推理 / folders / account / workspaces 窄票：TTL+skew 内复用，临近过期才 mint；四张并行。
-  // 推理票：开跑前无票 → force remint 一次 → 仍无则 INFERENCE_TOKEN_EXPIRED、不发 RPC
-  // （引擎硬拒空凭据；无本机平台模型回退）。folders / account / workspaces 缺票仍可下发，工具侧诚实失败。
-  // 开跑前鉴权失败（尚无事件）可对各票 force remint 一次，不对每回合 force。
+  // 推理票：每回合开跑强制重铸一次，把服务端当前 provider/model 选择冻结进 token 快照；
+  // 回合进行中继续持有这枚旧 token，改模型不会影响在跑回合。无票 → force remint 一次 →
+  // 仍无则 INFERENCE_TOKEN_EXPIRED、不发 RPC（引擎硬拒空凭据；无本机平台模型回退）。
+  // folders / account / workspaces 缺票仍可下发，工具侧诚实失败；开跑前鉴权失败（尚无事件）可各票 force remint 一次。
   // 调用方已确认（含空窗）则不再拉；regenerate 必须等 occupy 截断后再由 sidecar 拉。
   // 先等上一轮 outbox 落云，再读 chat-context，避免停完立刻再发读到空助手行。
   await settlePriorOutbox(conversationId);
@@ -380,14 +383,14 @@ export async function streamConversationViaSidecar({
     workspacesAuthRaw,
     cookieWindow,
   ] = await Promise.all([
-    resolveSidecarInference({ conversationId }),
+    resolveSidecarInference({ force: true, conversationId }),
     resolveSidecarFoldersAuth(),
     resolveSidecarAccountAuth(),
     resolveSidecarWorkspacesAuth(),
     needCookieWindow
       ? fetchChatContext(conversationId).then(
           (rows) => ({ ok: true as const, rows }),
-          () => ({ ok: false as const }),
+          (error: unknown) => ({ ok: false as const, error }),
         )
       : Promise.resolve({ ok: true as const, rows: historyArg }),
   ]);
@@ -400,11 +403,29 @@ export async function streamConversationViaSidecar({
   if (cookieWindow.ok) {
     history = cookieWindow.rows;
   }
+  if (
+    !cookieWindow.ok &&
+    cookieWindow.error instanceof ApiError &&
+    (cookieWindow.error.code === "CONTEXT_OVERFLOW" ||
+      cookieWindow.error.status === 413)
+  ) {
+    // A model-window refusal is deterministic. Asking the sidecar to fetch the
+    // same window again only doubles the wait and buries the real reason.
+    throw new StreamError("sidecar", undefined, {
+      serverMessage:
+        cookieWindow.error.serverMessage ?? CHAT_CONTEXT_UNAVAILABLE_MESSAGE,
+      recoverable: false,
+    });
+  }
   const session = await resolveSidecarSession(conversationId);
   throwIfCannotOpenStream(conversationId, signal);
   if (!cookieWindow.ok && !accountAuth) {
+    const reason =
+      cookieWindow.error instanceof ApiError
+        ? cookieWindow.error.serverMessage
+        : undefined;
     throw new StreamError("sidecar", undefined, {
-      serverMessage: CHAT_CONTEXT_UNAVAILABLE_MESSAGE,
+      serverMessage: reason ?? CHAT_CONTEXT_UNAVAILABLE_MESSAGE,
       recoverable: false,
     });
   }
@@ -516,11 +537,11 @@ export async function resumeConversationViaSidecar({
   console.warn(
     `[Resume] resumeConversationViaSidecar start conversationId=${conversationId} messageId=${messageId} decision=${decision} rootId=${rootId} subpath=${subpath}`,
   );
-  // 续跑同 startTurn：TTL+skew 内复用四张窄票，并行解析；开跑前鉴权失败可各票 force remint 一次。
+  // 续跑同 startTurn：四张窄票并行解析；推理票每回合强制重铸以冻结当前 provider/model 快照。
   // inference 铸票带本会话 id，使 model 与该会话组合一致；无票同样 force remint → 仍无则诚实失败。
   const [inferenceRaw, foldersAuthRaw, accountAuthRaw, workspacesAuthRaw] =
     await Promise.all([
-      resolveSidecarInference({ conversationId }),
+      resolveSidecarInference({ force: true, conversationId }),
       resolveSidecarFoldersAuth(),
       resolveSidecarAccountAuth(),
       resolveSidecarWorkspacesAuth(),
@@ -870,7 +891,7 @@ export async function startQueuedSidecarTurn(
     }
     const [inferenceRaw, foldersAuthRaw, accountAuthRaw, workspacesAuthRaw] =
       await Promise.all([
-        resolveSidecarInference({ conversationId }),
+        resolveSidecarInference({ force: true, conversationId }),
         resolveSidecarFoldersAuth(),
         resolveSidecarAccountAuth(),
         resolveSidecarWorkspacesAuth(),

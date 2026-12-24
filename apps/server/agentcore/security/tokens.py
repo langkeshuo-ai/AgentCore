@@ -142,7 +142,54 @@ def decode_mfa_pending_token(token: str) -> MfaPendingClaims:
     return sub, aud, persist
 
 
-def create_inference_token(user_id: str, *, expires_delta: timedelta | None = None) -> str:
+class InferenceSelectionSnapshot(NamedTuple):
+    """Frozen provider/model selection carried by an inference token.
+
+    A turn mints its token once; the proxy resolves this snapshot instead of
+    re-reading the conversation/account default, so mid-turn model or provider
+    changes cannot move an in-flight task to another payer.
+    """
+
+    origin: str
+    provider_id: str | None
+    model: str
+
+
+class InferenceTokenClaims(NamedTuple):
+    """Decoded ``type=inference`` JWT: who + optional frozen selection."""
+
+    user_id: str
+    selection: InferenceSelectionSnapshot | None
+
+
+_SELECTION_ORIGINS = ("byok", "magpie", "platform")
+
+
+def _validated_selection_snapshot(
+    origin: object, provider_id: object, model: object
+) -> InferenceSelectionSnapshot:
+    """Strict shape check for snapshot claims (no forged/partial selections)."""
+    if not isinstance(origin, str) or origin not in _SELECTION_ORIGINS:
+        raise AuthenticationError("Invalid inference selection origin")
+    if not isinstance(model, str) or not model or model != model.strip():
+        raise AuthenticationError("Invalid inference selection model")
+    if provider_id is not None and (
+        not isinstance(provider_id, str) or not provider_id or provider_id != provider_id.strip()
+    ):
+        raise AuthenticationError("Invalid inference selection provider")
+    if origin == "byok" and provider_id is None:
+        raise AuthenticationError("Inference selection missing provider")
+    if origin != "byok" and provider_id is not None:
+        raise AuthenticationError("Inference selection provider not allowed")
+    return InferenceSelectionSnapshot(origin, provider_id, model)
+
+
+def create_inference_token(
+    user_id: str,
+    *,
+    expires_delta: timedelta | None = None,
+    selection: InferenceSelectionSnapshot | None = None,
+) -> str:
     """Mint a scoped token authorizing a local sidecar's LLM calls through the cloud
     inference proxy (双模式工作区 §一.1 / Slice 4a).
 
@@ -153,6 +200,10 @@ def create_inference_token(user_id: str, *, expires_delta: timedelta | None = No
     can ONLY authorize the inference proxy — :func:`decode_inference_token` refuses
     an access token and :func:`decode_access_token` refuses this one, so the two kinds
     can never be confused (a leaked inference token can't drive the cookie-auth API).
+
+    ``selection`` (claim ``sel``) freezes the provider/model resolved at mint time
+    for the lifetime of this turn. Omitted for legacy tokens (proxy falls back to
+    live resolution).
     """
     now = datetime.now(UTC)
     expire = now + (expires_delta or timedelta(minutes=settings.inference_token_expire_minutes))
@@ -162,15 +213,24 @@ def create_inference_token(user_id: str, *, expires_delta: timedelta | None = No
         "iat": int(now.timestamp()),
         "exp": int(expire.timestamp()),
     }
+    if selection is not None:
+        snap = _validated_selection_snapshot(
+            selection.origin, selection.provider_id, selection.model
+        )
+        claims["sel"] = {
+            "origin": snap.origin,
+            "provider_id": snap.provider_id,
+            "model": snap.model,
+        }
     return jwt.encode(claims, settings.jwt_secret_key, algorithm=_JWT_ALGORITHM)
 
 
-def decode_inference_token(token: str) -> str:
-    """Return the subject (user_id) of a valid inference token (Slice 4a).
+def decode_inference_token_claims(token: str) -> InferenceTokenClaims:
+    """Return ``(user_id, selection)`` from a valid inference token.
 
-    Raises ``AuthenticationError`` for any invalid, tampered, expired, or
-    wrong-type token (including a regular ``access`` token), so the proxy
-    translates it to a 401 uniformly.
+    ``selection`` is ``None`` for legacy tokens minted without a snapshot. Any
+    malformed snapshot claim rejects the whole token (fail closed) so a tampered
+    or partial selection can never reach the proxy.
     """
     try:
         claims = jwt.decode(token, settings.jwt_secret_key, algorithms=[_JWT_ALGORITHM])
@@ -180,9 +240,40 @@ def decode_inference_token(token: str) -> str:
     if claims.get("type") != "inference":
         raise AuthenticationError("Wrong token type")
     sub = claims.get("sub")
-    if not sub:
+    if not sub or not isinstance(sub, str):
         raise AuthenticationError("Token missing subject")
-    return sub
+    raw = claims.get("sel")
+    if raw is None:
+        return InferenceTokenClaims(sub, None)
+    if not isinstance(raw, dict):
+        raise AuthenticationError("Invalid inference selection claims")
+    selection = _validated_selection_snapshot(
+        raw.get("origin"), raw.get("provider_id"), raw.get("model")
+    )
+    return InferenceTokenClaims(sub, selection)
+
+
+def decode_inference_token(token: str) -> str:
+    """Return the subject (user_id) of a valid inference token (Slice 4a).
+
+    Raises ``AuthenticationError`` for any invalid, tampered, expired, or
+    wrong-type token (including a regular ``access`` token), so the proxy
+    translates it to a 401 uniformly.
+    """
+    return decode_inference_token_claims(token).user_id
+
+
+def inference_claims_from_authorization(
+    authorization: str | None,
+) -> InferenceTokenClaims | None:
+    """Decode inference claims from an ``Authorization: Bearer`` header, if present.
+
+    Missing/non-bearer headers return ``None`` (the route's auth dependency owns
+    the 401); a present bearer token is strictly decoded and raises on bad claims.
+    """
+    if not authorization or not authorization.lower().startswith("bearer "):
+        return None
+    return decode_inference_token_claims(authorization.split(" ", 1)[1].strip())
 
 
 def create_folders_token(user_id: str, *, expires_delta: timedelta | None = None) -> str:

@@ -338,6 +338,23 @@ def seed_model_for_vendor(vendor_id: str) -> str:
     return (preset.default_model or "").strip()
 
 
+def _preset_applies_to_provider(vendor_id: str, base_url: str) -> bool:
+    """Keep the official DeepSeek seed off unrelated OpenAI-compatible relays."""
+    preset = preset_for_vendor(vendor_id)
+    if preset is None:
+        return False
+    if preset.id != "deepseek":
+        return True
+    return match_byok_provider_preset(base_url) is preset
+
+
+def seed_model_for_provider(vendor_id: str, base_url: str) -> str:
+    """Preset seed only when the saved endpoint matches its official preset."""
+    if not _preset_applies_to_provider(vendor_id, base_url):
+        return ""
+    return seed_model_for_vendor(vendor_id)
+
+
 def preset_models_for_vendor(vendor_id: str) -> tuple[str, ...]:
     """Model ids from this vendor's preset, or empty when custom/unknown.
 
@@ -352,9 +369,23 @@ def preset_models_for_vendor(vendor_id: str) -> tuple[str, ...]:
     return preset.models
 
 
+def preset_models_for_provider(vendor_id: str, base_url: str) -> tuple[str, ...]:
+    """Preset catalog rows for one saved provider endpoint."""
+    if not _preset_applies_to_provider(vendor_id, base_url):
+        return ()
+    return preset_models_for_vendor(vendor_id)
+
+
 def hide_from_picker_ids_for_vendor(vendor_id: str) -> frozenset[str]:
     """Exact ids this vendor omits from new picker rows (empty if custom)."""
     preset = preset_for_vendor(vendor_id)
     if preset is None:
         return frozenset()
     return frozenset(preset.hide_from_picker)
+
+
+def hide_from_picker_ids_for_provider(vendor_id: str, base_url: str) -> frozenset[str]:
+    """Hidden preset ids only apply to the endpoint that owns the preset."""
+    if not _preset_applies_to_provider(vendor_id, base_url):
+        return frozenset()
+    return hide_from_picker_ids_for_vendor(vendor_id)

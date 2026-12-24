@@ -388,6 +388,11 @@ async def _react_and_capture(
         if streamed_content is not None:
             streamed_content.append(delta)
 
+    def _on_reset(reason: str) -> None:
+        sink.emit(run_output_reset(run_id, agent_id, reason))
+        if streamed_content is not None:
+            streamed_content.clear()
+
     def _on_tool_progress(tool: str, chars: int) -> None:
         sink.emit(run_tool_progress(run_id, agent_id, tool, chars))
         from agentcore.runtime.runs.run_phase_emit import emit_run_phase
@@ -406,7 +411,7 @@ async def _react_and_capture(
         on_content=_on_content,
         on_reasoning=lambda d: sink.emit(run_reasoning_delta(run_id, agent_id, d)),
         on_tool_progress=_on_tool_progress,
-        on_reset=lambda reason: sink.emit(run_output_reset(run_id, agent_id, reason)),
+        on_reset=_on_reset,
         raise_on_error=True,
         # [n] 造引用查仍关；#rN id 存在闸由 turn_evidence_ledger + 正文标记启用（Q5）。
         annotate_citations=False,

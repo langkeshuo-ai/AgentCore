@@ -170,6 +170,86 @@ class QueuedToCaptain:
     interjection_id: str = ""
 
 
+@dataclass(frozen=True, slots=True)
+class QueuedToTurn:
+    """Result of steering one queued line into the live turn.
+
+    ``delivered`` withdrew the FIFO row and parked/posted the line as a
+    ``user_interjection`` on the live turn. ``no_live_turn`` / ``no_steer_window``
+    leave the row queued. ``missing`` is unknown or already started.
+    """
+
+    status: Literal["delivered", "missing", "no_live_turn", "no_steer_window"]
+    interjection_id: str = ""
+
+
+async def _post_queued_to_captain(
+    conversation_id: str,
+    queue_id: str,
+    item: QueuedTurn,
+    coord: Any,
+) -> QueuedToCaptain:
+    """Stash + post one queued line as a coordination interjection; drop FIFO row.
+
+    Caller holds ``turn_queue.mutation_lock``. Emits ``received`` and
+    ``turn_queue_cancelled`` synchronously before awaiting the durable delete so
+    the captain cannot emit ``injected`` first (which would lose the remembered
+    ``user_message_id`` and let the later cancel drop the inserted user row).
+    """
+    from agentcore.runtime.coordination.session import (
+        CoordinationEvent,
+        CoordinationEventKind,
+    )
+    from agentcore.runtime.turn.durable import delete_durable_item
+
+    interjection_id = new_id()
+    mentions = list(item.agent_mentions or [])
+    attachments = list(item.attachments or [])
+    att_meta = interjection_attachment_meta(attachments)
+    coord.stash_interjection(
+        interjection_id,
+        {
+            "content": item.content,
+            "user_id": item.user_id,
+            "conversation_id": conversation_id,
+            "attachments": attachments,
+            "agent_mentions": mentions,
+        },
+    )
+    posted = coord.post(
+        CoordinationEvent(
+            kind=CoordinationEventKind.USER_INTERJECTION,
+            payload={
+                "interjection_id": interjection_id,
+                "content": item.content,
+                **({"attachments": att_meta} if att_meta else {}),
+                **({"agent_mentions": mentions} if mentions else {}),
+            },
+        )
+    )
+    if not posted:
+        coord.take_interjection(interjection_id)
+        return QueuedToCaptain("no_captain")
+    run = turn_runs.get(conversation_id)
+    live_sink = run.sink if run is not None and not run.task.done() else None
+    if live_sink is not None:
+        _emit_received_once(
+            live_sink,
+            interjection_id=interjection_id,
+            execution_id=str(getattr(coord, "execution_id", "") or ""),
+            content=item.content,
+            attachments_meta=att_meta,
+            agent_mentions=mentions,
+            user_message_id=item.user_message_id,
+        )
+    # post already handed the line to the captain. Drop the FIFO row so drain
+    # cannot also open a new turn. A durable-delete miss still drops memory;
+    # ``delete_durable_item`` logs that write failure itself.
+    cancel_queued_item(conversation_id, queue_id)
+    await delete_durable_item(queue_id)
+    return QueuedToCaptain("delivered", interjection_id=interjection_id)
+
+
 async def deliver_queued_item_to_captain(
     conversation_id: str, queue_id: str
 ) -> QueuedToCaptain:
@@ -180,65 +260,90 @@ async def deliver_queued_item_to_captain(
     No active session, or ``post`` refused → ``no_captain`` and the item stays.
     """
     from agentcore.runtime.coordination.session import (
-        CoordinationEvent,
-        CoordinationEventKind,
         active_coordination_for_conversation,
     )
-    from agentcore.runtime.turn.durable import delete_durable_item
 
     async with turn_queue.mutation_lock(conversation_id):
         item = turn_queue.find_pending(conversation_id, queue_id)
         if item is None:
             return QueuedToCaptain("missing")
+        if queue_id.startswith("delivery:"):
+            from agentcore.core.errors import ConflictError
+
+            raise ConflictError("已确认的投递须独立排队，不能改为主管插话。")
         coord = active_coordination_for_conversation(conversation_id)
         if coord is None or not getattr(coord, "active", False):
             return QueuedToCaptain("no_captain")
-        interjection_id = new_id()
-        mentions = list(item.agent_mentions or [])
-        attachments = list(item.attachments or [])
-        att_meta = interjection_attachment_meta(attachments)
-        coord.stash_interjection(
-            interjection_id,
-            {
-                "content": item.content,
-                "user_id": item.user_id,
-                "conversation_id": conversation_id,
-                "attachments": attachments,
-                "agent_mentions": mentions,
-            },
-        )
-        posted = coord.post(
-            CoordinationEvent(
-                kind=CoordinationEventKind.USER_INTERJECTION,
-                payload={
-                    "interjection_id": interjection_id,
-                    "content": item.content,
-                    **({"attachments": att_meta} if att_meta else {}),
-                    **({"agent_mentions": mentions} if mentions else {}),
-                },
-            )
-        )
-        if not posted:
-            coord.take_interjection(interjection_id)
-            return QueuedToCaptain("no_captain")
-        # post already handed the line to the captain. Drop the FIFO row so drain
-        # cannot also open a new turn. A durable-delete miss still drops memory;
-        # ``delete_durable_item`` logs that write failure itself.
-        await delete_durable_item(queue_id)
-        cancel_queued_item(conversation_id, queue_id)
+        return await _post_queued_to_captain(conversation_id, queue_id, item, coord)
+
+
+async def steer_queued_item(conversation_id: str, queue_id: str) -> QueuedToTurn:
+    """Move one pending queue item into the live turn (DSH-style steer).
+
+    Coordination live turn → captain interjection (same landing as
+    :func:`deliver_queued_item_to_captain`). Classic live turn → park for the
+    next ReAct step when the captain loop is accepting; otherwise the row stays
+    queued and the caller reports ``no_steer_window``. No live run at all →
+    ``no_live_turn``. The persisted user row stays; the FIFO row is dropped.
+    """
+    from agentcore.runtime.coordination.session import (
+        active_coordination_for_conversation,
+    )
+    from agentcore.runtime.turn.durable import delete_durable_item
+    from agentcore.runtime.turn.steer import try_enqueue as try_enqueue_steer
+
+    async with turn_queue.mutation_lock(conversation_id):
+        item = turn_queue.find_pending(conversation_id, queue_id)
+        if item is None:
+            return QueuedToTurn("missing")
+        if queue_id.startswith("delivery:"):
+            from agentcore.core.errors import ConflictError
+
+            raise ConflictError("已确认的投递须独立排队，不能改为引导。")
         run = turn_runs.get(conversation_id)
-        live_sink = run.sink if run is not None and not run.task.done() else None
-        if live_sink is not None:
-            _emit_received_once(
-                live_sink,
-                interjection_id=interjection_id,
-                execution_id=str(getattr(coord, "execution_id", "") or ""),
-                content=item.content,
-                attachments_meta=att_meta,
-                agent_mentions=mentions,
-                user_message_id=item.user_message_id,
+        if run is None or run.task.done():
+            return QueuedToTurn("no_live_turn")
+        coord = active_coordination_for_conversation(conversation_id)
+        if coord is not None and getattr(coord, "active", False):
+            result = await _post_queued_to_captain(
+                conversation_id, queue_id, item, coord
             )
-        return QueuedToCaptain("delivered", interjection_id=interjection_id)
+            if result.status == "delivered":
+                return QueuedToTurn("delivered", interjection_id=result.interjection_id)
+            return QueuedToTurn("no_steer_window")
+        parked = try_enqueue_steer(
+            conversation_id=conversation_id,
+            content=item.content,
+            user_id=item.user_id,
+            attachments=list(item.attachments or []),
+            agent_mentions=list(item.agent_mentions or []),
+            requires_tools=item.requires_tools,
+            x_client_platform=item.x_client_platform,
+            origin_device_id=item.origin_device_id,
+            llm_credentials=item.llm_credentials,
+            llm_supports_tools=item.llm_supports_tools,
+            user_message_id=item.user_message_id,
+            message_id=item.message_id,
+            trace_id=item.trace_id,
+        )
+        if parked is None:
+            return QueuedToTurn("no_steer_window")
+        att_meta = interjection_attachment_meta(parked.attachments)
+        # Emit received + drop the queue row synchronously before awaiting the
+        # durable delete: the captain loop must not drain and emit ``injected``
+        # before the client has remembered this interjection's user row id.
+        _emit_received_once(
+            run.sink,
+            interjection_id=parked.interjection_id,
+            execution_id=parked.execution_id,
+            content=item.content,
+            attachments_meta=att_meta,
+            agent_mentions=list(item.agent_mentions or []),
+            user_message_id=item.user_message_id,
+        )
+        cancel_queued_item(conversation_id, queue_id)
+        await delete_durable_item(queue_id)
+        return QueuedToTurn("delivered", interjection_id=parked.interjection_id)
 
 
 async def edit_queued_item(
@@ -263,6 +368,10 @@ async def edit_queued_item(
         item = turn_queue.find_pending(conversation_id, queue_id)
         if item is None:
             return None
+        if queue_id.startswith("delivery:"):
+            from agentcore.core.errors import ConflictError
+
+            raise ConflictError("已确认的投递不可编辑；请撤回后重新预览。")
         if item.user_message_id:
             wrote = await update_midflight_user_message(
                 conversation_id=conversation_id,

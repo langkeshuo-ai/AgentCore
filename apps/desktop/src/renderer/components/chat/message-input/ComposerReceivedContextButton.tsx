@@ -1,5 +1,4 @@
 import { ReceivedContextDialog } from "@/components/chat/ReceivedContext";
-import { IconButton } from "@/components/ui";
 import { SimpleTooltip } from "@/components/ui/tooltip";
 import { useModels } from "@/hooks/useModels";
 import { useChatPaneId, useChatPaneSliceKey } from "@/lib/chatPane";
@@ -35,55 +34,12 @@ function lastAssistant(messages: Message[]): Message | null {
   return null;
 }
 
-/** 与底排 Lucide 工具同几何：24 画布、16 绘制、stroke 2（＋/语音/发送都是 `size={16}`）。 */
-function WindowFillRing({
-  ratio,
-  warn,
-}: {
-  ratio: number | null;
-  warn: boolean;
-}) {
-  const size = 16;
-  const r = 10;
-  const c = 2 * Math.PI * r;
-  const filled = ratio == null ? 0 : Math.min(Math.max(ratio, 0), 1);
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-      className="shrink-0"
-    >
-      <circle
-        cx="12"
-        cy="12"
-        r={r}
-        fill="none"
-        className="stroke-muted-foreground/25"
-        strokeWidth="2"
-      />
-      <circle
-        cx="12"
-        cy="12"
-        r={r}
-        fill="none"
-        className={warn ? "stroke-warning" : "stroke-current"}
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeDasharray={`${filled * c} ${c}`}
-        transform="rotate(-90 12 12)"
-      />
-    </svg>
-  );
-}
-
 /**
- * 整块输入框外侧右边：当前这场 CEO「收到的上下文」。气泡底栏仍留当时快照，这里不替代。
- * 不占输入列宽（宿主绝对定位）。铬条尺寸与＋/语音同档 `md`，底排行盒对齐，不跟卡片边框底边对齐。
- * 第一帧 `run_context` 写进最后一条助手泡就亮，不等停笔；弹窗开着跟 blocks / process 变长。
- * 窗口环 = 本场一条水位 / 有效窗口（装配上调低的那一档，否则目录窗口）。每次 CEO 请求 usage 返回就
- * 改写这一个数；本场还没有观测时，用最近一条已落盘的水位。
+ * 输入框下方的上下文胶囊进度条：当前这场 CEO「收到的上下文」占有效窗口的比例。
+ * 气泡底栏仍留当时快照，这里不替代。第一帧 `run_context` 写进最后一条助手泡就亮，不等停笔；
+ * 弹窗开着跟 blocks / process 变长。每次 CEO 请求 usage 返回就改写水位（实时变化）。
+ * 条宽 = 本场水位 / 有效窗口（装配上调低的那一档，否则目录窗口）；本场还没有观测时，
+ * 用最近一条已落盘的水位。点击打开收到的上下文弹窗。
  */
 export function ComposerReceivedContextButton() {
   const conversationId = useChatPaneId();
@@ -124,24 +80,27 @@ export function ComposerReceivedContextButton() {
 
   if (blocks.length === 0) return null;
 
+  const percent = fill ? Math.max(0, Math.min(100, fill.percent)) : 0;
+  const warn = Boolean(fill && fill.ratio >= WINDOW_FILL_WARN_RATIO);
   return (
     <>
       <SimpleTooltip label={label}>
-        <IconButton
-          size="md"
+        <button
+          type="button"
           aria-label="收到的上下文"
           data-testid="composer-received-context"
           data-window-percent={fill ? String(fill.percent) : undefined}
-          className={cn(
-            fill && fill.ratio >= WINDOW_FILL_WARN_RATIO && "text-warning",
-          )}
           onClick={() => setOpen(true)}
+          className="block h-1.5 w-full overflow-hidden rounded-full bg-muted/70"
         >
-          <WindowFillRing
-            ratio={fill?.ratio ?? null}
-            warn={Boolean(fill && fill.ratio >= WINDOW_FILL_WARN_RATIO)}
+          <span
+            className={cn(
+              "block h-full rounded-full transition-[width] duration-300",
+              warn ? "bg-warning" : "bg-primary/70",
+            )}
+            style={{ width: `${percent}%` }}
           />
-        </IconButton>
+        </button>
       </SimpleTooltip>
       <ReceivedContextDialog
         blocks={blocks}

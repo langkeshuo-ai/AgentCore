@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 /**
- * TurnComposer：空草稿卡片上方常显工作区 · 权限 · 能力 · 统筹，＋打开引用目录。
+ * TurnComposer：空草稿卡片上方常显工作区 · 权限 · 能力；策略统一在更多，＋打开引用目录。
  * 有会话后世界行与＋收进「更多」。`bar` 输入与按钮同一行。
  * 收到的上下文贴在整块输入框外侧右边。
  */
 
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ChatPaneProvider } from "@/lib/chatPane";
 import { NarrowLayoutProvider } from "@/lib/narrowLayout";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -19,6 +20,15 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/services/stopTurn", () => ({
+  stopConversation: vi.fn(async () => undefined),
+}));
+vi.mock("@/services/rewrite", () => ({ rewriteSelection: vi.fn() }));
+vi.mock("@/lib/toast", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/toast")>()),
+  notifyError: vi.fn(),
+}));
 
 vi.mock("@/hooks/useLlmProviders", () => ({
   useLlmProviders: () => ({
@@ -102,6 +112,7 @@ const folderLists = vi.hoisted(() => ({
     lastMessagePreview: string | null;
     folderId?: string | null;
     assemblyId?: string | null;
+    delegateMode?: boolean;
   }[],
 }));
 
@@ -110,7 +121,8 @@ vi.mock("@/hooks/useFolders", () => ({
   getFolders: () => folderLists.accessible,
   useCreateFolder: () => ({ mutateAsync: vi.fn() }),
 }));
-vi.mock("@/hooks/useConversations", () => ({
+vi.mock("@/hooks/useConversations", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/useConversations")>()),
   useConversations: () => folderLists.conversations,
   getConversations: () => folderLists.conversations,
   useGroupedConversations: () => ({
@@ -243,6 +255,11 @@ const handleSendMock = vi.hoisted(() => vi.fn());
 const sendingMock = vi.hoisted(() => ({ value: false }));
 const mentionToggleMock = vi.hoisted(() => vi.fn());
 const openBrowseMock = vi.hoisted(() => vi.fn());
+const steerAllMock = vi.hoisted(() => vi.fn());
+
+vi.mock("@/services/turns/cancelQueuedTurn", () => ({
+  steerAllQueuedTurns: steerAllMock,
+}));
 
 vi.mock("@/components/chat/message-input/useComposerSend", () => ({
   useComposerSend: () => ({
@@ -294,7 +311,10 @@ import {
 import { setComposerDraftDelegateMode } from "@/lib/composerDelegateMode";
 import { useComposerProfileDraftStore } from "@/lib/composerModelProfile";
 import { LLM_RATE_LIMIT_MESSAGE, LLM_RATE_LIMIT_WHY } from "@/lib/errors";
+import { notifyError } from "@/lib/toast";
 import type { FolderMeta } from "@/services/folders";
+import { rewriteSelection } from "@/services/rewrite";
+import { draftKeyFor } from "@/stores/composer";
 import {
   setComposerSendError,
   useComposerSendErrorStore,
@@ -307,6 +327,8 @@ import {
 import { DRAFT_KEY, EMPTY_RUNTIME } from "@/stores/conversation/runtime";
 import { type ExecutionPlan, useExecutionStore } from "@/stores/execution";
 import { useFoldersStore } from "@/stores/folders";
+import { useInteractionStore } from "@/stores/interactions";
+import { useQueuedTurnsStore } from "@/stores/queuedTurns";
 import { useServerHealthStore } from "@/stores/serverHealth";
 import { useUIStore } from "@/stores/ui";
 import { TurnComposer } from "../TurnComposer";
@@ -458,7 +480,7 @@ function seedLiveDebate() {
   useExecutionStore.getState().startExecution(LIVE_DEBATE_PLAN, DEBATE_MID);
 }
 
-function renderComposer(variant?: "card" | "bar") {
+function renderComposer(variant?: "card" | "bar", paneId?: string | null) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -466,7 +488,13 @@ function renderComposer(variant?: "card" | "bar") {
     <QueryClientProvider client={client}>
       <MemoryRouter>
         <TooltipProvider>
-          <TurnComposer variant={variant} />
+          {paneId === undefined ? (
+            <TurnComposer variant={variant} />
+          ) : (
+            <ChatPaneProvider id={paneId}>
+              <TurnComposer variant={variant} />
+            </ChatPaneProvider>
+          )}
         </TooltipProvider>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -544,8 +572,12 @@ beforeEach(async () => {
   genMock.value = false;
   sendingMock.value = false;
   handleSendMock.mockClear();
+  steerAllMock.mockClear();
+  useQueuedTurnsStore.setState({ byConversation: {} });
   mentionToggleMock.mockClear();
   openBrowseMock.mockClear();
+  vi.mocked(rewriteSelection).mockReset();
+  vi.mocked(notifyError).mockClear();
   dropMock.handlePaste.mockClear();
   dropMock.handleDrop.mockClear();
   dropMock.dropError = null;
@@ -553,6 +585,7 @@ beforeEach(async () => {
     currentConversationId: null,
     byId: {},
   } as never);
+  useInteractionStore.setState({ byId: new Map() });
   useExecutionStore.setState({ byId: {} });
   useComposerSendErrorStore.setState({ byKey: {} });
   useServerHealthStore.setState({
@@ -573,36 +606,164 @@ beforeEach(async () => {
     modelOverride: null,
   });
   useFoldersStore.setState({ draftWorkspaceIntent: { kind: "quick_cloud" } });
-  useUIStore.setState({ sendOnEnter: true });
+  useUIStore.setState({
+    sendOnEnter: true,
+    promptEnhanceEnabled: true,
+    promptEnhanceRules: "",
+    promptEnhanceReferenceContext: false,
+    messageStreamOptimization: true,
+  });
   folderLists.accessible = [];
   folderLists.grouped = [];
   folderLists.conversations = [];
   profileRows.data = [{ ...PROFILE_FULL }];
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 function expectWorldThenSend(root: ParentNode = document) {
   const workspace = screen.getByLabelText("在哪工作");
   const assembly = screen.getByLabelText(/能力：/);
-  const delegate = screen.getByRole("switch", { name: "统筹" });
+  const more = screen.getByRole("button", { name: "更多" });
   const permission = screen.getByLabelText(/权限：/);
   const model = screen.getByLabelText(/模型：/);
   const order = [...root.querySelectorAll("button, [aria-label]")];
   expect(order.indexOf(workspace)).toBeGreaterThanOrEqual(0);
   expect(order.indexOf(permission)).toBeGreaterThan(order.indexOf(workspace));
   expect(order.indexOf(assembly)).toBeGreaterThan(order.indexOf(permission));
-  expect(order.indexOf(delegate)).toBeGreaterThan(order.indexOf(assembly));
-  expect(order.indexOf(model)).toBeGreaterThan(order.indexOf(delegate));
+  expect(order.indexOf(more)).toBeGreaterThan(order.indexOf(assembly));
+  expect(order.indexOf(model)).toBeGreaterThan(order.indexOf(more));
 }
 
 describe("TurnComposer variants", () => {
+  it.each(["streaming", "stopping"] as const)(
+    "freezes delegation strategy while %s without clearing its preference",
+    (phase) => {
+      genMock.value = phase === "streaming";
+      setComposerDraftDelegateMode(true);
+      useConversationStore.setState({
+        byId: { [DRAFT_KEY]: { ...EMPTY_RUNTIME, turnPhase: phase } },
+      });
+      renderComposer();
+      expect(
+        screen.getByRole("status", { name: "优先委派已开启" }),
+      ).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "更多" }));
+      const strategy = screen.getByRole("switch", { name: "优先委派" });
+      expect((strategy as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(strategy);
+      expect(strategy.getAttribute("aria-checked")).toBe("true");
+    },
+  );
+
+  it("draft strategy lives in More and enabled status stays visible", () => {
+    setComposerDraftDelegateMode(true);
+    renderComposer();
+    expect(screen.queryByRole("switch", { name: "优先委派" })).toBeNull();
+    expect(screen.getByRole("status", { name: "优先委派已开启" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "更多" }));
+    const strategy = within(screen.getByTestId("composer-plus-menu")).getByRole(
+      "switch",
+      { name: "优先委派" },
+    );
+    expect(strategy.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("scoped side-chat stop freezes only that conversation, never page focus", () => {
+    genMock.value = true;
+    useConversationStore.setState({
+      currentConversationId: "main",
+      byId: {
+        main: { ...EMPTY_RUNTIME, isGenerating: true, turnPhase: "streaming" },
+        side: { ...EMPTY_RUNTIME, isGenerating: true, turnPhase: "streaming" },
+      },
+    });
+    renderComposer("bar", "side");
+    fireEvent.click(screen.getByRole("button", { name: "停止生成" }));
+    expect(useConversationStore.getState().byId.side.turnPhase).toBe(
+      "stopping",
+    );
+    expect(useConversationStore.getState().byId.main.turnPhase).toBe(
+      "streaming",
+    );
+    expect(useConversationStore.getState().byId.main.isGenerating).toBe(true);
+    expect(useConversationStore.getState().currentConversationId).toBe("main");
+  });
+
+  it("explicit draft stop never falls back to the focused independent conversation", () => {
+    genMock.value = true;
+    useConversationStore.setState({
+      currentConversationId: "main",
+      byId: {
+        main: { ...EMPTY_RUNTIME, isGenerating: true, turnPhase: "streaming" },
+        [DRAFT_KEY]: {
+          ...EMPTY_RUNTIME,
+          isGenerating: true,
+          turnPhase: "preflight",
+        },
+      },
+    });
+    renderComposer("bar", null);
+    fireEvent.click(screen.getByRole("button", { name: "停止生成" }));
+    expect(useConversationStore.getState().byId[DRAFT_KEY].turnPhase).toBe(
+      "stopping",
+    );
+    expect(useConversationStore.getState().byId.main.turnPhase).toBe(
+      "streaming",
+    );
+  });
+
+  it.each([
+    ["side", false],
+    ["side", true],
+    [null, false],
+    [null, true],
+  ] as const)(
+    "dismisses only pane %s errors with composer slot=%s",
+    (paneId, composerSlot) => {
+      useConversationStore.setState({
+        currentConversationId: "main",
+        byId: {
+          main: { ...EMPTY_RUNTIME, error: "主聊保留" },
+          [paneId ?? DRAFT_KEY]: { ...EMPTY_RUNTIME, error: "本栏错误" },
+        },
+      });
+      if (composerSlot)
+        setComposerSendError(paneId ?? "__draft__", {
+          message: "本栏发送错误",
+          action: null,
+        });
+      renderComposer("bar", paneId);
+      fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+      expect(screen.queryByTestId("composer-failure-banner")).toBeNull();
+      expect(
+        useConversationStore.getState().byId[paneId ?? DRAFT_KEY].error,
+      ).toBeNull();
+      expect(useConversationStore.getState().byId.main.error).toBe("主聊保留");
+    },
+  );
+
+  it.each([false, true])(
+    "local strategy remains available in existing conversation=%s",
+    (existing) => {
+      vi.stubGlobal("__LOCAL_RUNTIME__", true);
+      if (existing) seedOpenConversation("c-local");
+      renderComposer();
+      fireEvent.click(screen.getByRole("button", { name: "更多" }));
+      expect(screen.getByRole("switch", { name: "优先委派" })).toBeTruthy();
+      expect(screen.getByLabelText(/能力：/)).toBeTruthy();
+      expect(screen.getByLabelText(/权限：/)).toBeTruthy();
+    },
+  );
   it("defaults to card: world row outside the card, model in send cluster", () => {
     const { container } = renderComposer();
     expect(
       container.querySelector('[data-composer-variant="card"]'),
     ).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "更多" })).toBeNull();
+    expect(screen.getByRole("button", { name: "更多" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "添加" })).toBeTruthy();
     expect(screen.getByLabelText("在哪工作")).toBeTruthy();
     expect(screen.getByLabelText(/模型：/)).toBeTruthy();
@@ -623,30 +784,33 @@ describe("TurnComposer variants", () => {
     const assembly = screen.getByLabelText(/能力：/);
     const permission = screen.getByLabelText(/权限：/);
     const send = screen.getByRole("button", { name: "发送" });
-    const delegate = screen.getByRole("switch", { name: "统筹" });
+    const more = screen.getByRole("button", { name: "更多" });
     const attach = screen.getByRole("button", { name: "添加" });
     expect(world?.contains(workspace)).toBe(true);
     expect(world?.contains(assembly)).toBe(true);
-    expect(world?.contains(delegate)).toBe(true);
+    expect(world?.contains(more)).toBe(false);
     expect(world?.contains(permission)).toBe(true);
     expect(card?.contains(workspace)).toBe(false);
     expect(card?.contains(assembly)).toBe(false);
-    expect(card?.contains(delegate)).toBe(false);
+    expect(card?.contains(more)).toBe(true);
     expect(actions?.contains(attach)).toBe(true);
     expect(actions?.contains(send)).toBe(true);
     expect(sendCluster?.contains(model)).toBe(true);
-    expect(sendCluster?.contains(delegate)).toBe(false);
+    expect(sendCluster?.contains(more)).toBe(false);
     expect(sendCluster?.contains(send)).toBe(true);
     expect(sendCluster?.contains(workspace)).toBe(false);
     expect(sendCluster?.contains(assembly)).toBe(false);
-    expect(delegate.getAttribute("aria-checked")).toBe("false");
-    expect((delegate as HTMLButtonElement).disabled).toBe(false);
     expectWorldThenSend(container);
     const order = [...container.querySelectorAll("button, [aria-label]")];
     expect(order.indexOf(permission)).toBeGreaterThan(order.indexOf(workspace));
     expect(order.indexOf(assembly)).toBeGreaterThan(order.indexOf(permission));
-    expect(order.indexOf(delegate)).toBeGreaterThan(order.indexOf(assembly));
+    expect(order.indexOf(more)).toBeGreaterThan(order.indexOf(assembly));
     expect(order.indexOf(send)).toBeGreaterThan(order.indexOf(model));
+    expect(screen.queryByRole("switch", { name: "优先委派" })).toBeNull();
+    fireEvent.click(more);
+    const delegate = screen.getByRole("switch", { name: "优先委派" });
+    expect(delegate.getAttribute("aria-checked")).toBe("false");
+    expect((delegate as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("＋ opens mention browse, does not insert @ into the body", () => {
@@ -659,17 +823,46 @@ describe("TurnComposer variants", () => {
     );
   });
 
-  it("极简时统筹灰掉", () => {
-    profileRows.data = [{ ...PROFILE_FULL }, { ...PROFILE_CHAT }];
+  it("极简能力方案禁止优先委派", () => {
+    profileRows.data = [
+      { ...PROFILE_FULL, disabled_tools: ["delegate"] },
+      { ...PROFILE_CHAT },
+    ];
     folderLists.conversations = [
       { ...listedConv("c-chat", null), assemblyId: "sys-chat" },
     ];
     seedOpenConversation("c-chat");
     renderComposer();
     fireEvent.click(screen.getByRole("button", { name: "更多" }));
-    const btn = screen.getByRole("switch", { name: "统筹" });
+    const btn = screen.getByRole("switch", { name: "优先委派" });
     expect((btn as HTMLButtonElement).disabled).toBe(true);
     expect(btn.getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("自定义能力方案禁用委派时保留偏好但不允许切换", () => {
+    profileRows.data = [
+      {
+        ...PROFILE_FULL,
+        kind: "user",
+        recipe: null,
+        disabled_tools: ["delegate"],
+      },
+    ];
+    folderLists.conversations = [
+      {
+        ...listedConv("c-custom", null),
+        assemblyId: "sys-52",
+        delegateMode: true,
+      },
+    ];
+    seedOpenConversation("c-custom");
+    renderComposer();
+    fireEvent.click(screen.getByRole("button", { name: "更多" }));
+    const btn = screen.getByRole("switch", { name: "优先委派" });
+    expect((btn as HTMLButtonElement).disabled).toBe(true);
+    expect(btn.getAttribute("title")).toContain("已保存");
+    expect(folderLists.conversations[0].delegateMode).toBe(true);
+    expect(screen.queryByRole("status", { name: "优先委派已开启" })).toBeNull();
   });
 
   it("bar draft: world row stays visible; ＋ opens browse, not a settings dump", () => {
@@ -677,7 +870,7 @@ describe("TurnComposer variants", () => {
     expect(
       document.querySelector('[data-composer-variant="bar"]'),
     ).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "更多" })).toBeNull();
+    expect(screen.getByRole("button", { name: "更多" })).toBeTruthy();
     expect(screen.queryByTestId("composer-plus-menu")).toBeNull();
     expect(screen.getByRole("button", { name: "添加" })).toBeTruthy();
     expect(screen.getByLabelText("在哪工作")).toBeTruthy();
@@ -685,7 +878,7 @@ describe("TurnComposer variants", () => {
     expect(screen.getByLabelText(/能力：/)).toBeTruthy();
     expect(screen.getByLabelText(/权限：/)).toBeTruthy();
     expect(screen.queryByLabelText("@ 引用")).toBeNull();
-    expect(screen.getByRole("switch", { name: "统筹" })).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: "优先委派" })).toBeNull();
     expect(screen.getByRole("button", { name: "发送" })).toBeTruthy();
     const world = document.querySelector("[data-composer-world]");
     const card = document.querySelector('[data-composer-variant="bar"]');
@@ -707,7 +900,7 @@ describe("TurnComposer variants", () => {
     expect(document.querySelector("[data-composer-world]")).toBeNull();
     expect(screen.queryByRole("button", { name: "添加" })).toBeNull();
     expect(screen.queryByLabelText(/能力：/)).toBeNull();
-    expect(screen.queryByRole("switch", { name: "统筹" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "优先委派" })).toBeNull();
     const more = screen.getByRole("button", { name: "更多" });
     const actions = document.querySelector("[data-composer-actions]");
     expect(actions?.contains(more)).toBe(true);
@@ -718,7 +911,9 @@ describe("TurnComposer variants", () => {
     const add = within(menu).getByTestId("composer-more-add");
     const permissionInMenu = within(menu).getByLabelText(/权限：/);
     const assemblyInMenu = within(menu).getByLabelText(/能力：/);
-    const delegateInMenu = within(menu).getByRole("switch", { name: "统筹" });
+    const delegateInMenu = within(menu).getByRole("switch", {
+      name: "优先委派",
+    });
     expect(add).toBeTruthy();
     const menuOrder = [...menu.querySelectorAll("button, [aria-label]")];
     expect(menuOrder.indexOf(permissionInMenu)).toBeGreaterThan(
@@ -742,13 +937,14 @@ describe("TurnComposer variants", () => {
     expect(mentionToggleMock).not.toHaveBeenCalled();
   });
 
-  it("bar: 收到的上下文 sits outside the input card, not in send cluster or ＋ — even while streaming", () => {
+  it("bar: 收到的上下文位于输入框下方，不进入发送簇或＋，流式期间也保持", () => {
     genMock.value = true;
     useConversationStore.setState({
       currentConversationId: OUTCOME_CID,
       byId: {
         [OUTCOME_CID]: {
           ...EMPTY_RUNTIME,
+          ceoWindowTokens: 100_000,
           isGenerating: true,
           messages: [
             {
@@ -776,7 +972,7 @@ describe("TurnComposer variants", () => {
         },
       },
     });
-    renderComposer("bar");
+    renderComposer("bar", OUTCOME_CID);
     const card = document.querySelector('[data-composer-variant="bar"]');
     const endcap = document.querySelector('[data-composer-endcap="bar"]');
     const ctx = screen.getByTestId("composer-received-context");
@@ -786,12 +982,12 @@ describe("TurnComposer variants", () => {
     expect(card?.contains(ctx)).toBe(false);
     expect(card?.contains(stop)).toBe(true);
     expect(endcap?.contains(ctx)).toBe(true);
-    expect(card?.parentElement?.nextElementSibling).toBe(endcap);
-    expect(endcap?.classList.contains("absolute")).toBe(true);
-    expect(endcap?.classList.contains("left-[calc(100%+0.25rem)]")).toBe(true);
-    expect(endcap?.classList.contains("py-1")).toBe(true);
-    expect(endcap?.classList.contains("items-end")).toBe(true);
-    expect(ctx.classList.contains("size-8")).toBe(true);
+    expect(card?.nextElementSibling).toBe(endcap);
+    expect(endcap?.classList.contains("mt-1.5")).toBe(true);
+    expect(endcap?.classList.contains("px-1")).toBe(true);
+    expect(endcap?.classList.contains("absolute")).toBe(false);
+    expect(ctx.classList.contains("size-8")).toBe(false);
+    expect(ctx.className).toContain("w-full");
     const shell = card?.parentElement?.parentElement;
     expect(shell?.getAttribute("data-composer-shell")).toBe("");
     expect(shell?.classList.contains("w-full")).toBe(true);
@@ -879,6 +1075,45 @@ describe("TurnComposer variants", () => {
     expect(offline.className).not.toContain("destructive");
   });
 
+  it.each([
+    ["offline", () => {
+      useServerHealthStore.setState({ status: "offline", reason: "unreachable", justRecovered: false });
+    }],
+    ["read-only folder", () => {
+      const folder = cloudDesk("folder-readonly", "只读桌", "viewer");
+      folderLists.accessible = [folder];
+      folderLists.conversations = [listedConv("readonly-conv", folder.id)];
+      seedOpenConversation("readonly-conv");
+      useFoldersStore.setState({ draftWorkspaceIntent: { kind: "folder", folderId: folder.id } });
+    }],
+    ["send in flight", () => {
+      sendingMock.value = true;
+    }],
+  ] as const)("send button is disabled while %s", async (_label, setup) => {
+    setup();
+    const { useComposerDraftStore } = await import("@/stores/composer");
+    const conversationId = useConversationStore.getState().currentConversationId;
+    useComposerDraftStore.getState().setValue(conversationId ?? "__draft__", "待发送");
+    renderComposer("bar");
+    expect((screen.getByRole("button", { name: "发送" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("CEO awaiting arbitration keeps send available and invokes send", async () => {
+    seedOpenConversation("ceo-arbitrating");
+    useInteractionStore.setState({
+      byId: new Map([
+        ["esc-ceo", { id: "esc-ceo", kind: "escalation", status: "pending", conversationId: "ceo-arbitrating", messageId: "m-ceo", payload: { awaiting: "ceo" } }],
+      ]),
+    });
+    const { useComposerDraftStore } = await import("@/stores/composer");
+    useComposerDraftStore.getState().setValue("ceo-arbitrating", "待发送");
+    renderComposer("bar");
+    const send = screen.getByRole("button", { name: "发送" });
+    expect((send as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(send);
+    expect(handleSendMock).toHaveBeenCalledWith();
+  });
+
   it("drop failure row is muted, not destructive", () => {
     dropMock.dropError = "上传附件到云端工作区失败";
     renderComposer();
@@ -927,7 +1162,7 @@ describe("TurnComposer variants", () => {
     expect(screen.queryByRole("button", { name: "停止生成" })).toBeNull();
   });
 
-  it("stopping + draft: 发送 remains, no 排队/插队; stop button is 停止中…", async () => {
+  it("stopping + draft: 发送 remains, no 排队/插队; single icon (no stop button)", async () => {
     genMock.value = true;
     useConversationStore.setState({
       byId: {
@@ -938,11 +1173,13 @@ describe("TurnComposer variants", () => {
     useComposerDraftStore.getState().setValue("__draft__", "下一句");
     renderComposer("bar");
     const send = screen.getByRole("button", { name: "发送" });
-    expect(send.getAttribute("title")).toBe("排队至本回合结束后发送");
+    expect(send.getAttribute("title")).toBe(
+      "插话发送（送入当前回合，Enter）；Ctrl/Cmd+Enter 同样插话",
+    );
     expect(screen.queryByRole("button", { name: "排队" })).toBeNull();
     expect(screen.queryByRole("button", { name: "排队发送" })).toBeNull();
     expect(screen.queryByRole("button", { name: "插队" })).toBeNull();
-    expect(screen.getByRole("button", { name: "停止中…" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "停止中…" })).toBeNull();
     expect(screen.queryByRole("button", { name: "停止生成" })).toBeNull();
   });
 
@@ -963,10 +1200,11 @@ describe("TurnComposer variants", () => {
     expect(screen.queryByRole("button", { name: "停止中…" })).toBeNull();
     const stop = screen.getByRole("button", { name: "停止生成" });
     expect(stop.getAttribute("aria-busy")).toBeNull();
-    expect(stop.querySelector(".animate-spin")).toBeNull();
+    // 未输入时主图标是转圈圆（停止）。
+    expect(stop.querySelector(".animate-spin")).toBeTruthy();
   });
 
-  it("generating + draft: 发送 + 停止生成, no 排队/插队", async () => {
+  it("generating + draft: 发送 only（单图标）, no 排队/插队", async () => {
     genMock.value = true;
     const { useComposerDraftStore } = await import("@/stores/composer");
     useComposerDraftStore.getState().setValue("__draft__", "下一句");
@@ -975,11 +1213,13 @@ describe("TurnComposer variants", () => {
     expect(send.className).toContain("bg-foreground");
     expect(send.className).not.toContain("bg-primary");
     expect(send.className).toContain("size-8");
-    expect(send.getAttribute("title")).toBe("排队至本回合结束后发送");
+    expect(send.getAttribute("title")).toBe(
+      "插话发送（送入当前回合，Enter）；Ctrl/Cmd+Enter 同样插话",
+    );
     expect(screen.queryByRole("button", { name: "排队" })).toBeNull();
     expect(screen.queryByRole("button", { name: "排队发送" })).toBeNull();
     expect(screen.queryByRole("button", { name: "插队" })).toBeNull();
-    expect(screen.getByRole("button", { name: "停止生成" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "停止生成" })).toBeNull();
     expect(screen.queryByRole("button", { name: "插入" })).toBeNull();
 
     fireEvent.click(send);
@@ -1007,7 +1247,23 @@ describe("TurnComposer variants", () => {
     expect(dropMock.handleDrop).toHaveBeenCalled();
   });
 
-  it("generating + draft: centered card also shows 发送 + 停止, no 排队", async () => {
+  it("发送按钮右键显示发送、插话、排队；点击分别传递契约参数，注明引导缺失", async () => {
+    genMock.value = true;
+    const { useComposerDraftStore } = await import("@/stores/composer");
+    useComposerDraftStore.getState().setValue("__draft__", "补充任务细节");
+    renderComposer("bar");
+    const send = screen.getByRole("button", { name: "发送" });
+    fireEvent.contextMenu(send);
+    expect(screen.getByRole("menu", { name: "发送方式" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: "排队" }));
+    expect(handleSendMock).toHaveBeenCalledWith({ delivery: "queue" });
+
+    fireEvent.contextMenu(send);
+    fireEvent.click(screen.getByRole("menuitem", { name: "插话" }));
+    expect(handleSendMock).toHaveBeenCalledWith({ delivery: "steer" });
+  });
+
+  it("generating + draft: centered card also shows 发送 only, no 排队", async () => {
     genMock.value = true;
     const { useComposerDraftStore } = await import("@/stores/composer");
     useComposerDraftStore.getState().setValue("__draft__", "下一句");
@@ -1015,17 +1271,17 @@ describe("TurnComposer variants", () => {
     expect(screen.getByRole("button", { name: "发送" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "排队" })).toBeNull();
     expect(screen.queryByRole("button", { name: "排队发送" })).toBeNull();
-    expect(screen.getByRole("button", { name: "停止生成" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "停止生成" })).toBeNull();
   });
 
-  it("generating + draft: Ctrl/Cmd+Enter queues like Enter on classic prose", async () => {
+  it("generating + draft: Ctrl/Cmd+Enter steers (interject on) like Enter on classic prose", async () => {
     genMock.value = true;
     const { useComposerDraftStore } = await import("@/stores/composer");
     useComposerDraftStore.getState().setValue("__draft__", "插一句");
     renderComposer("bar");
     const body = screen.getByTestId("composer-body");
     fireEvent.keyDown(body, { key: "Enter", ctrlKey: true });
-    expect(handleSendMock).toHaveBeenCalledWith({ delivery: "queue" });
+    expect(handleSendMock).toHaveBeenCalledWith({ delivery: "steer" });
   });
 
   it("经典工具步还在执行：Ctrl/Cmd+Enter 送进当前回合", async () => {
@@ -1064,7 +1320,7 @@ describe("TurnComposer variants", () => {
     renderComposer("bar");
     expect(
       screen.getByRole("button", { name: "发送" }).getAttribute("title"),
-    ).toBe("排队至本回合结束后发送（Enter）；Ctrl/Cmd+Enter 送进当前回合");
+    ).toBe("插话发送（送入当前回合，Enter）；Ctrl/Cmd+Enter 同样插话");
     fireEvent.keyDown(screen.getByTestId("composer-body"), {
       key: "Enter",
       ctrlKey: true,
@@ -1072,7 +1328,7 @@ describe("TurnComposer variants", () => {
     expect(handleSendMock).toHaveBeenCalledWith({ delivery: "steer" });
   });
 
-  it("协调活跃 + 草稿：发送 + 停止，排队不另放字钮", async () => {
+  it("协调活跃 + 草稿：发送 only，排队不另放字钮", async () => {
     genMock.value = true;
     seedCoordinationActive();
     const { useComposerDraftStore } = await import("@/stores/composer");
@@ -1081,7 +1337,7 @@ describe("TurnComposer variants", () => {
     expect(screen.getByRole("button", { name: "发送" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "排队" })).toBeNull();
     expect(screen.queryByRole("button", { name: "插队" })).toBeNull();
-    expect(screen.getByRole("button", { name: "停止生成" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "停止生成" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "发送" }));
     expect(handleSendMock).toHaveBeenCalledWith();
@@ -1101,7 +1357,7 @@ describe("TurnComposer variants", () => {
     expect(handleSendMock).toHaveBeenCalledWith({ delivery: "steer" });
   });
 
-  it("灯灭但队还在：发送 + 停止，无排队字钮", async () => {
+  it("灯灭但队还在：发送 only，无排队字钮", async () => {
     genMock.value = false;
     seedCoordinationLampOff();
     const { useComposerDraftStore } = await import("@/stores/composer");
@@ -1110,7 +1366,7 @@ describe("TurnComposer variants", () => {
     expect(screen.getByRole("button", { name: "发送" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "排队" })).toBeNull();
     expect(screen.queryByRole("button", { name: "插队" })).toBeNull();
-    expect(screen.getByRole("button", { name: "停止生成" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "停止生成" })).toBeNull();
   });
 
   it("idle: Ctrl/Cmd+Enter matches Enter (no fake queue)", async () => {
@@ -1171,12 +1427,12 @@ describe("TurnComposer variants", () => {
     renderComposer("bar");
     expect(
       screen.getByRole("button", { name: "发送" }).getAttribute("title"),
-    ).toBe("排队至本回合结束后发送；Ctrl/Cmd+Enter 送进当前回合");
+    ).toBe("插话发送（送入当前回合）；Ctrl/Cmd+Enter 同样插话");
     fireEvent.keyDown(screen.getByTestId("composer-body"), { key: "Enter" });
     expect(handleSendMock).not.toHaveBeenCalled();
   });
 
-  it("live debate + generating: hides 排队/插队/出结论, send+stop", async () => {
+  it("live debate + generating: hides 排队/插队/出结论, send only", async () => {
     genMock.value = true;
     seedLiveDebate();
     const { useComposerDraftStore } = await import("@/stores/composer");
@@ -1186,7 +1442,7 @@ describe("TurnComposer variants", () => {
     expect(screen.queryByRole("button", { name: "插队" })).toBeNull();
     expect(screen.queryByRole("button", { name: "出结论" })).toBeNull();
     expect(screen.getByRole("button", { name: "发送" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "停止生成" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "停止生成" })).toBeNull();
     expect(
       screen.getByRole("textbox", { name: COMPOSER_DEBATE_STEER_PLACEHOLDER }),
     ).toBeTruthy();
@@ -1351,6 +1607,59 @@ describe("TurnComposer variants", () => {
     expect(screen.getByText(DEFAULT_PLACEHOLDER)).toBeTruthy();
   });
 
+  it("wide window adapts each composer to its own column width", () => {
+    const callbacks: ResizeObserverCallback[] = [];
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: ResizeObserverCallback) {
+          callbacks.push(callback);
+        }
+        observe = vi.fn();
+        unobserve = vi.fn();
+        disconnect = disconnect;
+      },
+    );
+    const width = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue({ width: 400 } as DOMRect);
+    try {
+      const view = renderComposer("bar");
+      const editor = screen.getByRole("textbox", { name: DEFAULT_PLACEHOLDER });
+      const shell = editor.closest("[data-composer-shell]") as HTMLElement;
+      const resize = (nextWidth: number) => {
+        width.mockReturnValue({ width: nextWidth } as DOMRect);
+        act(() => {
+          for (const callback of callbacks) callback([], {} as ResizeObserver);
+        });
+      };
+      expect(screen.queryByText(DEFAULT_PLACEHOLDER)).toBeNull();
+      expect(
+        shell.querySelector("[data-composer-actions]")?.contains(editor),
+      ).toBe(false);
+      fireEvent.input(editor, { target: { textContent: "第一行\n第二行" } });
+      resize(800);
+      expect(
+        shell
+          .querySelector("[data-composer-actions]")
+          ?.contains(screen.getByRole("textbox")),
+      ).toBe(true);
+      expect(screen.getByRole("textbox").textContent).toBe("第一行\n第二行");
+      resize(400);
+      expect(
+        shell
+          .querySelector("[data-composer-actions]")
+          ?.contains(screen.getByRole("textbox")),
+      ).toBe(false);
+      expect(screen.getByRole("textbox").textContent).toBe("第一行\n第二行");
+      view.unmount();
+    } finally {
+      width.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("narrow layout hides the default placeholder copy", () => {
     const view = renderNarrowComposer();
     try {
@@ -1375,8 +1684,8 @@ describe("TurnComposer variants", () => {
       expect(world?.contains(workspace)).toBe(true);
       expect(world?.contains(assembly)).toBe(true);
       expect(
-        world?.contains(screen.getByRole("switch", { name: "统筹" })),
-      ).toBe(true);
+        world?.contains(screen.getByRole("button", { name: "更多" })),
+      ).toBe(false);
       expect(world?.contains(screen.getByLabelText(/权限：/))).toBe(true);
       expect(world?.querySelector(".composer-fill-git")).toBeTruthy();
       expect(world?.contains(model)).toBe(false);
@@ -1391,9 +1700,9 @@ describe("TurnComposer variants", () => {
         actions?.contains(screen.getByRole("button", { name: "发送" })),
       ).toBe(true);
       expect(
-        actions?.contains(screen.getByRole("switch", { name: "统筹" })),
-      ).toBe(false);
-      expect(screen.queryByRole("button", { name: "更多" })).toBeNull();
+        actions?.contains(screen.getByRole("button", { name: "更多" })),
+      ).toBe(true);
+      expect(screen.getByRole("button", { name: "更多" })).toBeTruthy();
       expect(screen.queryByLabelText("@ 引用")).toBeNull();
       expect(actions?.contains(screen.getByTestId("composer-body"))).toBe(
         false,
@@ -1430,13 +1739,13 @@ describe("TurnComposer variants", () => {
         plus.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
       expect(
-        actions?.contains(screen.getByRole("switch", { name: "统筹" })),
-      ).toBe(false);
+        actions?.contains(screen.getByRole("button", { name: "更多" })),
+      ).toBe(true);
       expect(
         document
           .querySelector("[data-composer-world]")
-          ?.contains(screen.getByRole("switch", { name: "统筹" })),
-      ).toBe(true);
+          ?.contains(screen.getByRole("button", { name: "更多" })),
+      ).toBe(false);
       expect(document.querySelector("[data-composer-name-row]")).toBeNull();
       expect(screen.getByLabelText("在哪工作")).toBeTruthy();
       expect(
@@ -1840,5 +2149,110 @@ describe("TurnComposer variants", () => {
     expect(within(menu).queryByTestId("composer-more-add")).toBeNull();
     fireEvent.click(within(menu).getByTestId("attach-source-cite"));
     expect(openBrowseMock).toHaveBeenCalled();
+  });
+});
+
+describe("TurnComposer · 提示词增强不覆盖新草稿", () => {
+  const draftKey = draftKeyFor(null);
+
+  async function startEnhance() {
+    let resolve!: (text: string) => void;
+    vi.mocked(rewriteSelection).mockImplementation(
+      () =>
+        new Promise<string>((done) => {
+          resolve = done;
+        }),
+    );
+    const { useComposerDraftStore } = await import("@/stores/composer");
+    useComposerDraftStore.getState().setValue(draftKey, "写个总结");
+    renderComposer("bar");
+    fireEvent.click(screen.getByRole("button", { name: "增强提示词" }));
+    return { store: useComposerDraftStore, resolve };
+  }
+
+  it("hides the enhance button when prompt enhancement is disabled", async () => {
+    const { useComposerDraftStore } = await import("@/stores/composer");
+    useComposerDraftStore.getState().setValue(draftKey, "写个总结");
+    useUIStore.setState({ promptEnhanceEnabled: false });
+    renderComposer("bar");
+    expect(screen.queryByRole("button", { name: "增强提示词" })).toBeNull();
+  });
+
+  it("keeps text typed while enhancement is pending", async () => {
+    const { store, resolve } = await startEnhance();
+    act(() => store.getState().setValue(draftKey, "写个总结，只要三条"));
+    await act(async () => {
+      resolve("迟到的增强结果");
+      await Promise.resolve();
+    });
+    expect(store.getState().drafts[draftKey]?.value).toBe("写个总结，只要三条");
+    expect(screen.getByRole("button", { name: "增强提示词" })).toBeTruthy();
+  });
+
+  it("does not resurrect a draft that was sent while enhancement was pending", async () => {
+    const { store, resolve } = await startEnhance();
+    act(() => store.getState().setValue(draftKey, ""));
+    await act(async () => {
+      resolve("迟到的增强结果");
+      await Promise.resolve();
+    });
+    expect(store.getState().drafts[draftKey]?.value ?? "").toBe("");
+  });
+
+  it("drops the undo snapshot after the enhanced draft is edited", async () => {
+    vi.mocked(rewriteSelection).mockResolvedValueOnce("增强后的内容");
+    const { useComposerDraftStore } = await import("@/stores/composer");
+    useComposerDraftStore.getState().setValue(draftKey, "写个总结");
+    renderComposer("bar");
+    fireEvent.click(screen.getByRole("button", { name: "增强提示词" }));
+    await waitFor(() => {
+      expect(useComposerDraftStore.getState().drafts[draftKey]?.value).toBe(
+        "增强后的内容",
+      );
+    });
+    expect(screen.getByRole("button", { name: "撤销提示词增强" })).toBeTruthy();
+    act(() =>
+      useComposerDraftStore
+        .getState()
+        .setValue(draftKey, "增强后的内容，再补一句"),
+    );
+    expect(screen.getByRole("button", { name: "增强提示词" })).toBeTruthy();
+    expect(useComposerDraftStore.getState().drafts[draftKey]?.value).toBe(
+      "增强后的内容，再补一句",
+    );
+  });
+});
+
+describe("TurnComposer · 空草稿引导全部排队", () => {
+  it("空草稿 + 排队项 + 在跑回合：占位提示，Ctrl/Cmd+Enter 逐条引导", () => {
+    useConversationStore.setState({
+      currentConversationId: OUTCOME_CID,
+      byId: {
+        [OUTCOME_CID]: {
+          ...EMPTY_RUNTIME,
+          isGenerating: true,
+          turnPhase: "streaming",
+        },
+      },
+    });
+    useQueuedTurnsStore.getState().upsert({
+      queueId: "q1",
+      conversationId: OUTCOME_CID,
+      content: "一",
+      position: 1,
+      queueDepth: 1,
+    });
+    renderComposer("bar");
+    expect(
+      screen.getByRole("textbox", {
+        name: "Cmd/Ctrl+Enter 引导全部排队消息",
+      }),
+    ).toBeTruthy();
+    fireEvent.keyDown(screen.getByTestId("composer-body"), {
+      key: "Enter",
+      ctrlKey: true,
+    });
+    expect(steerAllMock).toHaveBeenCalledWith(OUTCOME_CID);
+    expect(handleSendMock).not.toHaveBeenCalled();
   });
 });

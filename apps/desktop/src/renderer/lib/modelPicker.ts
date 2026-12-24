@@ -2,6 +2,7 @@ import {
   type DefaultModelOption,
   type DefaultProviderGroup,
   encodePointer,
+  isByokGroupId,
   isPlatformGroupId,
   unavailableReasonCopy,
 } from "@/lib/llmDefaults";
@@ -55,7 +56,7 @@ export function isPickerEnabled(
 ): boolean {
   const hidden = new Set(opts.hiddenRefs ?? []);
   if (hidden.has(pointer)) return false;
-  if (origin === "platform") return true;
+  if (origin === "platform" || origin === "magpie") return true;
   const enabled = new Set(opts.enabledRefs ?? []);
   return enabled.has(pointer);
 }
@@ -86,7 +87,7 @@ export function channelHasListedModels(
 export function byokHandFillGroups(
   groups: readonly DefaultProviderGroup[],
 ): DefaultProviderGroup[] {
-  return groups.filter((g) => !g.orphan && !isPlatformGroupId(g.providerId));
+  return groups.filter((g) => !g.orphan && isByokGroupId(g.providerId));
 }
 
 export function isHandFilledOption(opt: DefaultModelOption): boolean {
@@ -120,7 +121,7 @@ export function emptyByokGroups(
   return groups.filter(
     (g) =>
       !g.orphan &&
-      !isPlatformGroupId(g.providerId) &&
+      isByokGroupId(g.providerId) &&
       listedModels(g.models).length === 0,
   );
 }
@@ -273,5 +274,5 @@ export function settingsChannelGroups(
         };
       }),
     }))
-    .filter((section) => section.rows.length > 0);
+    .filter((section) => section.rows.length > 0 || isByokGroupId(section.group.providerId));
 }

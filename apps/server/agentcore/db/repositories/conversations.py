@@ -4,7 +4,7 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any, cast
 
-from sqlalchemy import and_, case, delete, exists, func, or_, select, update
+from sqlalchemy import and_, case, delete, exists, func, or_, select, text, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -78,12 +78,103 @@ class ConversationRepository:
     def __init__(self, session: AsyncSession):
         self._session = session
 
+    async def _relationship_target(self, conversation_id: str, *, user_id: str) -> Conversation:
+        """Organization is owner-only, not the accepted desk-member read boundary."""
+        from agentcore.core.errors import NotFoundError
+
+        if not is_uuid_id(conversation_id):
+            raise NotFoundError("对话不存在")
+        result = await self._session.execute(
+            select(Conversation)
+            .where(
+                Conversation.id == conversation_id,
+                Conversation.user_id == user_id,
+                Conversation.deleted_at.is_(None),
+            )
+            .execution_options(populate_existing=True)
+        )
+        conv = result.scalar_one_or_none()
+        if conv is None:
+            raise NotFoundError("对话不存在")
+        return conv
+
+    async def relationship_folder(
+        self,
+        *,
+        user_id: str,
+        folder_id: str | None,
+        parent_conversation_id: str | None = None,
+        side_chat_owner_id: str | None = None,
+        inherit_folder: bool = True,
+    ) -> str | None:
+        """Resolve a new row's birth project; neither edge grants project access."""
+        from agentcore.core.errors import ConflictError
+
+        targets = [
+            await self._relationship_target(cid, user_id=user_id)
+            for cid in dict.fromkeys(
+                cid for cid in (parent_conversation_id, side_chat_owner_id) if cid is not None
+            )
+        ]
+        if targets and inherit_folder and folder_id is None:
+            folder_id = targets[0].folder_id
+        if any(target.folder_id != folder_id for target in targets):
+            raise ConflictError("关联会话必须属于同一出生项目")
+        return folder_id
+
+    async def set_parent(
+        self,
+        conversation_id: str,
+        parent_conversation_id: str | None,
+        *,
+        user_id: str,
+        commit: bool = True,
+    ) -> Conversation:
+        """Check and write one edge under the owner's transaction-scoped graph lock.
+
+        Lock before re-reading: two opposite reparents must not both validate the
+        same old graph. SQL UNION terminates even for a damaged historical cycle.
+        """
+        from agentcore.core.errors import ConflictError
+
+        await self._session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:scope))"),
+            {"scope": f"conversation-tree:{user_id}"},
+        )
+        conv = await self._relationship_target(conversation_id, user_id=user_id)
+        if parent_conversation_id is not None:
+            parent = await self._relationship_target(parent_conversation_id, user_id=user_id)
+            if parent.folder_id != conv.folder_id:
+                raise ConflictError("组织关系不能改变会话的出生项目")
+            ancestors = (
+                select(Conversation.id, Conversation.parent_conversation_id)
+                .where(Conversation.id == parent.id)
+                .cte("conversation_ancestors", recursive=True)
+            )
+            ancestors = ancestors.union(
+                select(Conversation.id, Conversation.parent_conversation_id).join(
+                    ancestors, Conversation.id == ancestors.c.parent_conversation_id
+                )
+            )
+            cycle = await self._session.execute(
+                select(ancestors.c.id).where(ancestors.c.id == conv.id)
+            )
+            if cycle.first() is not None:
+                raise ConflictError("组织关系不能形成循环")
+        conv.parent_conversation_id = parent_conversation_id
+        await commit_or_flush(self._session, commit=commit)
+        if commit:
+            await self._session.refresh(conv)
+        return conv
+
     async def create(
         self,
         *,
         user_id: str,
         title: str | None = None,
         folder_id: str | None = None,
+        parent_conversation_id: str | None = None,
+        side_chat_owner_id: str | None = None,
         mode: str = "chat",
         local_container_root_id: str | None = None,
         permission_axes: dict | None = None,
@@ -116,7 +207,18 @@ class ConversationRepository:
         # callers go through :meth:`create_idempotent` rather than here.
         #
         # Pass ``commit=False`` when pairing with HandoffJobRepository.create.
-        conv = Conversation(id=new_id(), user_id=user_id)
+        if parent_conversation_id is not None or side_chat_owner_id is not None:
+            folder_id = await self.relationship_folder(
+                user_id=user_id,
+                folder_id=folder_id,
+                parent_conversation_id=parent_conversation_id,
+                side_chat_owner_id=side_chat_owner_id,
+            )
+        conv = Conversation(
+            id=new_id(), user_id=user_id,
+            parent_conversation_id=parent_conversation_id,
+            side_chat_owner_id=side_chat_owner_id,
+        )
         if title is not None:
             conv.title = title
         if folder_id is not None:
@@ -170,6 +272,8 @@ class ConversationRepository:
         client_request_id: str,
         title: str | None = None,
         folder_id: str | None = None,
+        parent_conversation_id: str | None = None,
+        side_chat_owner_id: str | None = None,
         local_container_root_id: str | None = None,
         permission_axes: dict | None = None,
         assembly_id: str | None = None,
@@ -202,6 +306,8 @@ class ConversationRepository:
                     user_id=user_id,
                     title=title,
                     folder_id=folder_id,
+                    parent_conversation_id=parent_conversation_id,
+                    side_chat_owner_id=side_chat_owner_id,
                     local_container_root_id=local_container_root_id,
                     permission_axes=permission_axes,
                     assembly_id=assembly_id,
@@ -927,6 +1033,75 @@ class ConversationRepository:
             await self._upsert_preference(conversation_id, user_id, archived=archived)
         return conv
 
+    async def set_folder(
+        self,
+        conversation_id: str,
+        folder_id: str | None,
+        *,
+        user_id: str,
+        commit: bool = True,
+    ) -> Conversation:
+        """Move an existing chat into a folder, or back to quick chat (``None``).
+
+        Membership-only move: messages, title, preferences and workspace files stay
+        where they are. The target folder's existence and write access are checked
+        by the route (same gate as create-in-folder). Here: the caller must be the
+        chat's creator (a desk role never confers moving someone else's thread),
+        the row must be a plain live chat, and any parent/child/side-chat edge
+        blocks the move because those relations require one shared birth folder.
+        """
+        from agentcore.core.errors import AuthorizationError, ConflictError, NotFoundError
+
+        conv = await self.get_by_id(conversation_id, user_id=user_id)
+        if conv is None:
+            raise NotFoundError("对话不存在")
+        if conv.user_id != user_id:
+            raise AuthorizationError("只有对话创建者可以移动对话")
+        if conv.folder_id == folder_id:
+            return conv
+        if conv.mode != "chat" or conv.archived_by_folder_delete:
+            raise ConflictError("该对话不能移到其他文件夹")
+        if conv.parent_conversation_id is not None or conv.side_chat_owner_id is not None:
+            raise ConflictError("有关联的对话不能单独移动，请先解除关联，或新开一条对话")
+        linked = await self._session.scalar(
+            select(func.count())
+            .select_from(Conversation)
+            .where(
+                or_(
+                    Conversation.parent_conversation_id == conversation_id,
+                    Conversation.side_chat_owner_id == conversation_id,
+                )
+            )
+        )
+        if linked:
+            raise ConflictError("有子会话或旁聊的对话不能单独移动，请先解除关联，或新开一条对话")
+        conv.folder_id = folder_id
+        await commit_or_flush(self._session, commit=commit)
+        if commit:
+            await self._session.refresh(conv)
+        return conv
+
+    async def save_side_chat(self, conversation_id: str, *, user_id: str) -> Conversation:
+        """Expose the existing side chat. Desk visibility does not confer ownership."""
+        from agentcore.core.errors import ConflictError
+
+        conv = await self._relationship_target(conversation_id, user_id=user_id)
+        if conv.side_chat_owner_id is None:
+            raise ConflictError("该对话不是旁聊")
+        conv.side_chat_saved = True
+        await self._session.commit()
+        await self._session.refresh(conv)
+        return conv
+
+    async def detach_side_chat(self, conversation_id: str, *, user_id: str) -> Conversation:
+        """Idempotently promote the same row; keep its birth project and execution."""
+        conv = await self.set_parent(conversation_id, None, user_id=user_id, commit=False)
+        conv.side_chat_owner_id = None
+        conv.side_chat_saved = True
+        await self._session.commit()
+        await self._session.refresh(conv)
+        return conv
+
     async def soft_delete(self, conversation_id: str, *, user_id: str) -> bool:
         """Owner-scoped soft delete (user-facing, recoverable from 最近删除).
 
@@ -963,6 +1138,16 @@ class ConversationRepository:
         await RunSessionRepository(self._session).delete_for_conversation(conversation_id)
         await self._session.execute(
             delete(TurnQueueItem).where(TurnQueueItem.conversation_id == conversation_id)
+        )
+        # A side chat has its own history/runtime; losing its host must not hide it.
+        await self._session.execute(
+            update(Conversation)
+            .where(
+                Conversation.side_chat_owner_id == conversation_id,
+                Conversation.user_id == conv.user_id,
+                Conversation.deleted_at.is_(None),
+            )
+            .values(side_chat_saved=True, updated_at=Conversation.updated_at)
         )
         await self._session.execute(
             update(Conversation)

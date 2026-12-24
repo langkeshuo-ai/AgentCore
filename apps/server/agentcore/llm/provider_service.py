@@ -19,6 +19,7 @@ from agentcore.billing.preference import (
     platform_catalog_visible,
 )
 from agentcore.config import settings
+from agentcore.config.local import is_local_mode
 from agentcore.core.errors import (
     BYOKKeyMissingError,
     KeyStorageUnavailableError,
@@ -37,7 +38,7 @@ from agentcore.llm.byok_provider_presets import (
     canonicalize_byok_api_root,
     parse_vendor_id,
     preset_for_vendor,
-    seed_model_for_vendor,
+    seed_model_for_provider,
 )
 from agentcore.llm.factory import build_provider
 from agentcore.llm.model_profiles import ProfileSlot
@@ -151,6 +152,8 @@ async def load_official_deepseek_provider(user_id: str) -> OfficialDeepSeekProvi
 
 
 async def _first_official_deepseek_row(user_id: str):
+    if is_local_mode():
+        return None
     if not _UUID_RE.fullmatch(user_id or ""):
         return None
     async with async_session_factory() as session:
@@ -214,7 +217,7 @@ class LlmProviderService:
         user = await self._users.get_by_id(user_id)
         rows = await self._repo.list_for_user(user_id)
         providers = [self._view(row, enc=enc) for row in rows]
-        platform_available = platform_catalog_visible()
+        platform_available = not is_local_mode() and platform_catalog_visible()
         return LlmProvidersView(
             providers=providers,
             default_assembly_id=(
@@ -255,12 +258,14 @@ class LlmProviderService:
             raise ValidationError("未知的厂商预设")
         preset = preset_for_vendor(parsed_vendor)
         resolved_base_url = (base_url or "").strip() or (
-            preset.base_url if preset is not None else settings.platform_base_url
+            preset.base_url
+            if preset is not None
+            else ("" if is_local_mode() else settings.platform_base_url)
         )
         if not resolved_base_url:
             raise ValidationError("Base URL 不能为空")
         resolved_base_url = canonicalize_byok_api_root(resolved_base_url)
-        seed = seed_model_for_vendor(parsed_vendor)
+        seed = seed_model_for_provider(parsed_vendor, resolved_base_url)
 
         was_empty = (await self._repo.count_for_user(user_id)) == 0
         row = await self._repo.create(
@@ -271,7 +276,7 @@ class LlmProviderService:
             vendor_id=parsed_vendor,
             default_model=seed,
         )
-        if was_empty and seed:
+        if was_empty and seed and not is_local_mode():
             from agentcore.llm.model_profiles import LlmModelProfileService
 
             profiles = LlmModelProfileService(self._session)
@@ -322,14 +327,17 @@ class LlmProviderService:
             if parsed_vendor is None:
                 raise ValidationError("未知的厂商预设")
             kwargs["vendor_id"] = parsed_vendor
-            kwargs["default_model"] = seed_model_for_vendor(parsed_vendor)
+            next_base = str(
+                kwargs.get("base_url") or getattr(existing, "base_url", "") or ""
+            )
+            kwargs["default_model"] = seed_model_for_provider(parsed_vendor, next_base)
         if "base_url" in fields_set:
-            resolved = (base_url or settings.platform_base_url).strip()
+            resolved = (base_url or ("" if is_local_mode() else settings.platform_base_url)).strip()
             if not resolved:
                 raise ValidationError("Base URL 不能为空")
             kwargs["base_url"] = canonicalize_byok_api_root(resolved)
             next_vendor = kwargs.get("vendor_id") or existing.vendor_id
-            kwargs.setdefault("default_model", seed_model_for_vendor(str(next_vendor)))
+            kwargs["default_model"] = seed_model_for_provider(str(next_vendor), resolved)
 
         row = await self._repo.update(provider_id, user_id=user_id, **kwargs)  # type: ignore[arg-type]
         assert row is not None
@@ -345,9 +353,13 @@ class LlmProviderService:
         if not removed:
             raise NotFoundError("服务商不存在")
 
+        if is_local_mode():
+            # Keep stale main AND worker selections: clearing them changes the payer.
+            invalidate_allowance(user_id, reason="byok_provider_changed")
+            return
         fallback = await self._repo.first_for_user(user_id)
         if fallback is not None:
-            seed = seed_model_for_vendor(fallback.vendor_id)
+            seed = seed_model_for_provider(fallback.vendor_id, fallback.base_url or "")
             await self._profiles.retarget_main_provider(
                 user_id,
                 from_provider_id=provider_id,

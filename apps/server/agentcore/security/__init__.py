@@ -26,6 +26,8 @@ if TYPE_CHECKING:
         hash_refresh_token,
     )
     from agentcore.security.tokens import (
+        InferenceSelectionSnapshot,
+        InferenceTokenClaims,
         create_access_token,
         create_account_token,
         create_folders_token,
@@ -40,9 +42,11 @@ if TYPE_CHECKING:
         decode_account_token,
         decode_folders_token,
         decode_inference_token,
+        decode_inference_token_claims,
         decode_mfa_pending_token,
         decode_preview_token,
         decode_workspaces_token,
+        inference_claims_from_authorization,
     )
 
 __all__ = [
@@ -63,6 +67,10 @@ __all__ = [
     "decode_account_token",
     "decode_folders_token",
     "decode_inference_token",
+    "decode_inference_token_claims",
+    "inference_claims_from_authorization",
+    "InferenceSelectionSnapshot",
+    "InferenceTokenClaims",
     "decode_workspaces_token",
     "decode_mfa_pending_token",
     "decode_preview_token",
@@ -103,6 +111,19 @@ _LAZY: dict[str, tuple[str, str]] = {
     "decode_account_token": ("agentcore.security.tokens", "decode_account_token"),
     "decode_folders_token": ("agentcore.security.tokens", "decode_folders_token"),
     "decode_inference_token": ("agentcore.security.tokens", "decode_inference_token"),
+    "decode_inference_token_claims": (
+        "agentcore.security.tokens",
+        "decode_inference_token_claims",
+    ),
+    "inference_claims_from_authorization": (
+        "agentcore.security.tokens",
+        "inference_claims_from_authorization",
+    ),
+    "InferenceSelectionSnapshot": (
+        "agentcore.security.tokens",
+        "InferenceSelectionSnapshot",
+    ),
+    "InferenceTokenClaims": ("agentcore.security.tokens", "InferenceTokenClaims"),
     "decode_workspaces_token": (
         "agentcore.security.tokens",
         "decode_workspaces_token",

@@ -15,7 +15,14 @@ import {
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/hooks/useLlmProviders", () => ({ useLlmProviders: vi.fn() }));
+vi.mock("@/hooks/useLlmProviders", () => ({
+  useLlmProviders: vi.fn(),
+  useMagpieStatus: () => ({
+    data: { backend: "configured", state: "disabled" },
+    isLoading: false,
+    isError: false,
+  }),
+}));
 vi.mock("@/hooks/useLlmModelProfiles", () => ({
   useLlmModelProfiles: vi.fn(),
 }));
@@ -1884,5 +1891,104 @@ describe("ModelSettings (profiles)", () => {
         name: "思考强度",
       }).textContent,
     ).toContain("max");
+  });
+});
+
+describe("ProfileEditor Magpie effort without a documented default", () => {
+  const magpieCatalog = {
+    ...defaultCatalog(),
+    models: [
+      ...defaultCatalog().models,
+      {
+        id: "gateway/chat",
+        origin: "magpie" as const,
+        display_name: "Gateway Chat",
+        vendor: "magpie",
+        provider_id: null,
+        capabilities: ["reasoning"],
+        available: true,
+        reasoning_effort: { options: ["low", "high"], default: "" },
+      },
+    ],
+  };
+
+  it("exposes 思考强度 with a 默认 option and saves the picked level", async () => {
+    const onSave = vi.fn(async () => undefined);
+    render(
+      <MemoryRouter>
+        <TooltipProvider>
+          <ProfileEditor
+            title="编辑组合"
+            providers={providersResponse().providers}
+            catalog={magpieCatalog as never}
+            catalogModels={magpieCatalog.models as never}
+            initial={{
+              name: "Magpie",
+              main: {
+                origin: "magpie",
+                provider_id: null,
+                model: "gateway/chat",
+              },
+              worker: null,
+              reasoning_effort: null,
+              context_budget: null,
+            }}
+            pending={false}
+            onCancel={() => undefined}
+            onSave={onSave}
+          />
+        </TooltipProvider>
+      </MemoryRouter>,
+    );
+    const effort = screen.getByRole("combobox", { name: "思考强度" });
+    expect(
+      within(effort).getByRole("option", { name: "默认（由模型决定）" }),
+    ).toBeTruthy();
+    expect(within(effort).getByRole("option", { name: "low" })).toBeTruthy();
+    expect(within(effort).getByRole("option", { name: "high" })).toBeTruthy();
+    fireEvent.change(effort, { target: { value: "high" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({ reasoning_effort: "high" }),
+      ),
+    );
+  });
+
+  it("shelf also exposes the effort control for Magpie", () => {
+    render(
+      <MemoryRouter>
+        <TooltipProvider>
+          <ProfileEditor
+            surface="shelf"
+            title=""
+            showTitle={false}
+            showCancel={false}
+            framed={false}
+            providers={providersResponse().providers}
+            catalog={magpieCatalog as never}
+            catalogModels={magpieCatalog.models as never}
+            initial={{
+              name: "Magpie",
+              main: {
+                origin: "magpie",
+                provider_id: null,
+                model: "gateway/chat",
+              },
+              worker: null,
+              reasoning_effort: null,
+              context_budget: null,
+            }}
+            pending={false}
+            onCancel={() => undefined}
+            onSave={vi.fn(async () => undefined)}
+          />
+        </TooltipProvider>
+      </MemoryRouter>,
+    );
+    const detail = screen.getByTestId("composer-model-detail");
+    expect(
+      within(detail).getByRole("button", { name: "思考强度" }),
+    ).toBeTruthy();
   });
 });

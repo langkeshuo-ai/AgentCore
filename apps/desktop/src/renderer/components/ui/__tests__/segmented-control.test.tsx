@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { Monitor, Moon, Sun } from "lucide-react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SegmentedControl } from "../segmented-control";
@@ -110,6 +111,55 @@ describe("SegmentedControl", () => {
     expect(
       screen.getByRole("tab", { name: "低" }).getAttribute("aria-selected"),
     ).toBe("false");
+  });
+
+  it("supports compact icon-only capsules without losing accessible names", () => {
+    const onChange = vi.fn();
+    render(
+      <SegmentedControl
+        aria-label="主题"
+        size="sm"
+        value="light"
+        onChange={onChange}
+        items={[
+          {
+            value: "system",
+            label: "跟随系统",
+            icon: <Monitor size={14} />,
+            iconOnly: true,
+          },
+          {
+            value: "light",
+            label: "浅色",
+            icon: <Sun size={14} />,
+            iconOnly: true,
+          },
+          {
+            value: "dark",
+            label: "深色",
+            icon: <Moon size={14} />,
+            iconOnly: true,
+          },
+        ]}
+      />,
+    );
+    const list = screen.getByRole("tablist", { name: "主题" });
+    expect(list.className).toContain("rounded-full");
+    expect(list.className).toContain("p-0.5");
+    for (const name of ["浅色", "跟随系统", "深色"]) {
+      const tab = screen.getByRole("tab", { name });
+      expect(tab.getAttribute("title")).toBe(name);
+      expect(tab.textContent).toBe("");
+      expect(tab.querySelector("svg")).toBeTruthy();
+      expect(tab.className).toContain("h-7");
+      expect(tab.className).toContain("rounded-full");
+      expect(tab.querySelector('span[aria-hidden="true"]')).toBeTruthy();
+    }
+    expect(
+      screen.getByRole("tab", { name: "浅色" }).getAttribute("aria-selected"),
+    ).toBe("true");
+    fireEvent.click(screen.getByRole("tab", { name: "深色" }));
+    expect(onChange).toHaveBeenCalledWith("dark");
   });
 
   it("fits every segment on one line when asked", () => {

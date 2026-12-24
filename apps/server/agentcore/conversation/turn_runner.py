@@ -77,6 +77,7 @@ async def run_and_persist(
     agent_mentions: list[dict] | None = None,
     continue_message_id: str | None = None,
     inherited_journal_entries: list[dict] | None = None,
+    pinned_message_id: str | None = None,
 ) -> dict | None:
     """Run the pipeline, then persist the assistant reply (+ derived title / stage_card).
 
@@ -100,7 +101,7 @@ async def run_and_persist(
 
     folder_id = conversation.folder_id
     continuing = bool(continue_message_id)
-    message_id = continue_message_id or new_id()
+    message_id = continue_message_id or pinned_message_id or new_id()
     # attempt_id = this run of the turn (resume mints a fresh one); ≠ journal turn_id
     # (journal/audit turn_id ≡ message_id). Log context key is attempt_id; turn_metrics
     # still stores the value under its DB column ``turn_id``.

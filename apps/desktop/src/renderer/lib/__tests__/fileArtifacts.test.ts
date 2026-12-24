@@ -366,4 +366,16 @@ describe("splitExportedSources（口径同后端 fold_exported_sources）", () =
     ]);
     expect(intermediate).toEqual([]);
   });
+
+  it("caches process artifacts by process array identity", () => {
+    const process = [
+      toolStep("write", { file_path: "a.md", content: "hello" }),
+    ];
+    const first = fileArtifactsFromProcess(process);
+    expect(fileArtifactsFromProcess(process)).toBe(first);
+    const next = [...process];
+    const second = fileArtifactsFromProcess(next);
+    expect(second).not.toBe(first);
+    expect(second).toEqual(first);
+  });
 });

@@ -163,6 +163,38 @@ describe("inferenceToken", () => {
     expect((err as ApiError).code).toBe("CSRF_FAILED");
   });
 
+  it.each([
+    "MAGPIE_UNAVAILABLE",
+    "MAGPIE_INCOMPATIBLE",
+    "MAGPIE_AUTH_REQUIRED",
+    "MAGPIE_EMPTY_CATALOG",
+    "MAGPIE_POLICY_BLOCKED",
+  ])(
+    "rethrows %s without turning it into token expiry or replaying",
+    async (code) => {
+      const failure = new ApiError(
+        424,
+        JSON.stringify({
+          error: { code, message: "Magpie dependency failed" },
+        }),
+      );
+      apiPost.mockRejectedValue(failure);
+      await expect(
+        resolveSidecarInference({ force: true, conversationId: "local" }),
+      ).rejects.toBe(failure);
+      expect(apiPost).toHaveBeenCalledTimes(1);
+      apiPost.mockResolvedValue({
+        token: "new-local-token",
+        expires_in_sec: 3600,
+        model: "route/team/model",
+      });
+      expect(
+        (await resolveSidecarInference({ conversationId: "local" }))?.model,
+      ).toBe("route/team/model");
+      expect(apiPost).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it("clearSidecarInference drops cache so next resolve remints", async () => {
     apiPost
       .mockResolvedValueOnce({

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -62,7 +63,7 @@ def test_fixed_click_copy_green_with_shared_pythonpath(tmp_path: Path):
     )
 
     cmd = [
-        "python",
+        sys.executable,
         "-m",
         "pytest",
         "tests/test_basic.py::test_boolean_conversion",

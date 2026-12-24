@@ -3,6 +3,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { notifyInfo } from "@/lib/toast";
 import type { Conversation } from "@/stores/conversation";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -23,6 +24,7 @@ import {
 const mocks = vi.hoisted(() => ({
   deleteAsync: vi.fn().mockResolvedValue(undefined),
   restore: vi.fn(),
+  moveMutate: vi.fn(),
 }));
 
 vi.mock("@/hooks/useConversations", () => ({
@@ -32,10 +34,20 @@ vi.mock("@/hooks/useConversations", () => ({
   useRestoreConversation: () => ({ mutate: mocks.restore }),
   useTogglePin: () => ({ mutate: vi.fn() }),
   useUnarchiveConversation: () => ({ mutate: vi.fn() }),
+  useMoveConversation: () => ({ mutate: mocks.moveMutate, isPending: false }),
 }));
 
 vi.mock("@/hooks/useFolders", () => ({
-  useFolders: () => [],
+  useFolders: () => [
+    {
+      id: "f-target",
+      name: "目标文件夹",
+      mode: "cloud",
+      localRootId: null,
+      localSubpath: null,
+      myRole: "owner",
+    },
+  ],
 }));
 
 vi.mock("@/lib/toast", () => ({
@@ -139,6 +151,7 @@ beforeEach(() => {
   mocks.deleteAsync.mockReset();
   mocks.deleteAsync.mockResolvedValue(undefined);
   mocks.restore.mockReset();
+  mocks.moveMutate.mockReset();
   vi.mocked(notifyInfo).mockReset();
 });
 
@@ -174,5 +187,31 @@ describe("ConversationManageRow delete", () => {
 
     await waitFor(() => expect(mocks.deleteAsync).toHaveBeenCalledWith("c1"));
     expectNoConfirmStep();
+  });
+
+  it("offers 移到文件夹 in both menus and submits the picked folder", async () => {
+    renderRow();
+    fireEvent.contextMenu(rowGroup());
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "移到文件夹…" }),
+    );
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "目标文件夹" }));
+    expect(mocks.moveMutate).toHaveBeenCalledTimes(1);
+    expect(mocks.moveMutate.mock.calls[0][0]).toEqual({
+      id: "c1",
+      folderId: "f-target",
+    });
+    act(() => mocks.moveMutate.mock.calls[0][1].onSuccess());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.mouseEnter(rowGroup());
+    const more = screen.getByLabelText("更多操作");
+    fireEvent.pointerDown(more);
+    fireEvent.click(more);
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "移到文件夹…" }),
+    );
+    expect(await screen.findByRole("dialog")).toBeTruthy();
   });
 });

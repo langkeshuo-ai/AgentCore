@@ -7,6 +7,7 @@ import { UploadMenu } from "@/components/files/UploadMenu";
 import { EmptyHint } from "@/components/files/parts";
 import { IconButton } from "@/components/ui";
 import { SimpleTooltip } from "@/components/ui/tooltip";
+import { useChatPaneScope } from "@/lib/chatPaneContext";
 import type { FileSource } from "@/lib/fileSource";
 import { useSidePanelStore } from "@/stores/sidePanel";
 import {
@@ -52,6 +53,7 @@ export function FileBrowser({
   onCreateWorkroomEntry?: () => boolean | Promise<boolean>;
 }) {
   const showFile = useSidePanelStore((s) => s.showFile);
+  const conversationId = useChatPaneScope();
   const treeRef = useRef<FileTreeHandle>(null);
   const [chrome, setChrome] = useState<FileTreeChromeState>({
     uploading: false,
@@ -136,7 +138,11 @@ export function FileBrowser({
             hideToolbar
             emptyText={emptyTreeHint}
             onChromeState={setChrome}
-            onOpenFile={(path, name) => showFile(path, name)}
+            onOpenFile={(path, name) =>
+              conversationId === undefined
+                ? showFile(path, name)
+                : showFile(path, name, undefined, conversationId)
+            }
             renderWorkroomLead={renderWorkroomLead}
             onCreateWorkroomEntry={onCreateWorkroomEntry}
           />

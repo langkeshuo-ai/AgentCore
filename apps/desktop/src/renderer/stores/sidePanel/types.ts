@@ -66,6 +66,17 @@ export const SIDE_PANEL_MAX_FLOATS = MAX_FLOATS;
 /** Reserved id of the fixed 「工作区」 home tab (always first; 不可销毁、可 detach). */
 export const WORKSPACE_TAB_ID = "workspace";
 
+/** Fixed activity home; it is not a closable DetailTab. */
+export const ACTIVITY_TAB_ID = "activity";
+
+export type ActivitySection =
+  | "activity"
+  | "orchestration"
+  | "context"
+  | "files"
+  | "changes"
+  | "stats";
+
 /**
  * Reserved id of the 「改动」 tab（§十 · P0c 按需打开：仅 `showChanges` /
  * 顶栏 `+` 显式打开；可关、可 detach；写盘 / 基线 / 深链不自动挂）。
@@ -101,6 +112,8 @@ export function browserDismissKey(conversationId: string | null): string {
  * message so two turns that each pin a run never collide in the strip (§9.3).
  */
 export interface RunDetailTab {
+  /** Captured owner, independent of the currently focused chat. */
+  conversationId?: string | null;
   /** Discriminator: a worker run's structured detail (RunDetailBody). */
   kind: "run";
   /** Dedup identity: `run-detail:<messageId>:<chainRootOrRunId>`. */
@@ -126,6 +139,7 @@ export type EndpointKind = "prompt" | "answer";
  * lights that graph's endpoint node; `contentMessageId` is the bubble rendered.
  */
 export interface ContentDetailTab {
+  conversationId?: string | null;
   /** Discriminator: a chat bubble rendered as Markdown (no run). */
   kind: "content";
   /** Dedup identity: `content-detail:<messageId>:<contentMessageId>`. */
@@ -147,6 +161,7 @@ export interface ContentDetailTab {
  * `run` (前端UX设计.md §四 详情面板（右坞）).
  */
 export interface SimpleTurnDetailTab {
+  conversationId?: string | null;
   /** Discriminator: full Q&A for a no-execution turn. */
   kind: "simple-turn";
   /** Dedup identity: `simple-turn:<messageId>`. */
@@ -176,6 +191,8 @@ export type FileTabChannel = "document";
 
 /** Top-bar File content tab — path reference only; body keep-alives FileDetail. */
 export interface FileDetailTab {
+  /** Captured owner; an absent owner must not follow another chat's focus. */
+  conversationId?: string | null;
   kind: "file";
   /** Dedup identity: see {@link fileTabId}. */
   id: string;
@@ -224,7 +241,17 @@ export interface TurnTraceTab {
   conversationId: string;
 }
 
-/** A side-panel content tab (详情 / 终端 / 文件 / 浏览器 / 这一回合). */
+/** Dock-only ordinary Conversation view; the host is not its execution owner. */
+export interface SideChatDetailTab {
+  kind: "side-chat";
+  id: string;
+  title: string;
+  conversationId: string;
+  ownerConversationId: string;
+  accountId: string;
+}
+
+/** A side-panel content tab (详情 / 终端 / 文件 / 浏览器 / 这一回合 / 旁聊). */
 export type DetailTab =
   | RunDetailTab
   | ContentDetailTab
@@ -232,7 +259,8 @@ export type DetailTab =
   | TerminalDetailTab
   | FileDetailTab
   | BrowserDetailTab
-  | TurnTraceTab;
+  | TurnTraceTab
+  | SideChatDetailTab;
 
 /** Kinds that may leave the dock as an in-app float (Move). */
 export type FloatableTabKind = "run" | "file" | "workspace" | "changes";
@@ -287,9 +315,13 @@ export const fileTabId = (
   path: string,
   workspaceId?: string | null,
   channel?: FileTabChannel | null,
+  conversationId?: string | null,
 ): string => {
   if (channel) return `file:${channel}:${path}`;
-  return workspaceId ? `file:${workspaceId}:${path}` : `file:${path}`;
+  const deskPath = workspaceId ? `${workspaceId}:${path}` : path;
+  return conversationId === undefined
+    ? `file:${deskPath}`
+    : `file:owner:${encodeURIComponent(conversationId ?? "")}:${deskPath}`;
 };
 
 /** Build a File content tab for a document entry (右坞工作区设定轨). */
@@ -316,6 +348,46 @@ export function sidePanelFocusTabId(state: {
   return state.focusSurface.type === "float"
     ? state.focusSurface.tabId
     : state.activeTabId;
+}
+
+/** Resolve the selected surface, never the unrelated focused chat for task tabs. */
+export function sidePanelConversationId(
+  state: Pick<
+    SidePanelState,
+    | "tabs"
+    | "workspaceConversationId"
+    | "changesConversationId"
+    | "activityConversationId"
+  >,
+  tabId: string,
+  fallback: string | null,
+): string | null {
+  if (tabId === ACTIVITY_TAB_ID) {
+    return state.activityConversationId === undefined
+      ? fallback
+      : state.activityConversationId;
+  }
+  if (tabId === WORKSPACE_TAB_ID) {
+    return state.workspaceConversationId === undefined
+      ? fallback
+      : state.workspaceConversationId;
+  }
+  if (tabId === CHANGES_TAB_ID) {
+    return state.changesConversationId === undefined
+      ? fallback
+      : state.changesConversationId;
+  }
+  const tab = state.tabs.find((entry) => entry.id === tabId);
+  if (tab && "conversationId" in tab) return tab.conversationId ?? null;
+  // A task/file with missing metadata is not a license to use another chat.
+  if (
+    tab?.kind === "run" ||
+    tab?.kind === "file" ||
+    tab?.kind === "content" ||
+    tab?.kind === "simple-turn"
+  )
+    return null;
+  return fallback;
 }
 
 export interface SidePanelState {
@@ -351,6 +423,12 @@ export interface SidePanelState {
    * 切对话时应清掉（避免旧 messageId 在新对话上错误聚焦）。
    */
   changesFocusMessageId: string | null;
+  /** Undefined follows the page; explicit null must never borrow another owner. */
+  workspaceConversationId?: string | null;
+  changesConversationId?: string | null;
+  /** Selected activity section's captured conversation owner. */
+  activityConversationId?: string | null;
+  activitySection: ActivitySection;
   /**
    * Session-level memory of contexts where the user explicitly closed the panel,
    * blocking auto-surface until the panel is opened again or the context clears.
@@ -396,7 +474,12 @@ export interface SidePanelState {
    * highlights whatever run tab is active for that turn, so opening / switching
    * / closing tabs keeps the graph in sync (§9.3).
    */
-  showRunDetail: (messageId: string, runId: string, title?: string) => void;
+  showRunDetail: (
+    messageId: string,
+    runId: string,
+    title?: string,
+    conversationId?: string | null,
+  ) => void;
   /**
    * Pin an endpoint chat bubble (the turn's prompt / final answer) and reveal it.
    * The 全屏放大态 surfaces an endpoint here (no chat column alongside); the inline
@@ -407,6 +490,7 @@ export interface SidePanelState {
     contentMessageId: string,
     title: string,
     endpoint: EndpointKind,
+    conversationId?: string | null,
   ) => void;
   /**
    * Pin a simple-turn Q&A (user prompt + assistant answer) and reveal it. Used for
@@ -417,6 +501,7 @@ export interface SidePanelState {
     promptMessageId: string,
     answerMessageId: string,
     title?: string,
+    conversationId?: string | null,
   ) => void;
   /** Open the developer-mode ledger for one assistant message. */
   showTurnTrace: (conversationId: string, messageId: string) => void;
@@ -440,12 +525,20 @@ export interface SidePanelState {
    */
   openPanel: () => void;
   /** Reveal the panel on the 工作区 home tab (the chat toggle / Ctrl+J). */
-  showWorkspace: () => void;
+  showWorkspace: (conversationId?: string | null) => void;
+  /** Reveal the activity surface without replacing content tabs. */
+  showActivity: (
+    section?: ActivitySection,
+    conversationId?: string | null,
+  ) => void;
   /**
    * 揭示面板并激活「改动」tab（无货时仍可先挂再看）；可选聚焦某回合。
    * 置 `changesOpen` —— 仅此与顶栏 `+` → 改动 可挂 tab。
    */
-  showChanges: (messageId?: string | null) => void;
+  showChanges: (
+    messageId?: string | null,
+    conversationId?: string | null,
+  ) => void;
   /** 关闭「改动」tab（顶栏 × / 应用内浮窗 ×）；不关整坞。 */
   closeChanges: () => void;
   /** 清除改动深链聚焦（切对话时调用）。 */
@@ -454,15 +547,21 @@ export interface SidePanelState {
    * Open / focus a File content tab (path reference); reveals the panel.
    * Optional `workspaceId` scopes the tab to that landing desk (产物预览跟落地桌).
    */
-  showFile: (path: string, name: string, workspaceId?: string | null) => void;
+  showFile: (
+    path: string,
+    name: string,
+    workspaceId?: string | null,
+    conversationId?: string | null,
+  ) => void;
   /**
-   * `+` → 文件：无路径时合理空态（打开一个占位文件 tab，提示从工作区点选）。
-   * 有路径时等同 {@link showFile}。
+   * 打开 / 聚焦一个具体文件的 File content tab（等同 {@link showFile}）。
+   * 空路径忽略：不再创建无路径占位文件 tab。
    */
   openFileTab: (
-    path?: string,
-    name?: string,
+    path: string,
+    name: string,
     workspaceId?: string | null,
+    conversationId?: string | null,
   ) => void;
   /** `+` → 终端：开/聚焦唯一 Terminal 壳；可选绑定 preferred session。 */
   openTerminalTab: (opts?: {

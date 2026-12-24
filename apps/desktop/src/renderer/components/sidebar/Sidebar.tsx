@@ -10,16 +10,13 @@ import { isWebClient } from "@/lib/capabilities";
 import { startNewConversation } from "@/lib/newConversation";
 import { RailHotkeySlotsProvider } from "@/lib/railHotkeys";
 import { cn } from "@/lib/utils";
-import { useUnreadTotal } from "@/stores/messaging";
 import { SIDEBAR_COLLAPSED_WIDTH, useSidebarStore } from "@/stores/sidebar";
 import { useUIStore } from "@/stores/ui";
 import {
-  Files,
-  Mail,
-  MessageSquare,
+  type LucideIcon,
   PanelLeft,
   PanelLeftClose,
-  Wrench,
+  Plus,
   X,
 } from "lucide-react";
 import type { ReactNode, PointerEvent as ReactPointerEvent } from "react";
@@ -32,12 +29,15 @@ import {
 import { UserMenu } from "./UserMenu";
 import { WorkspaceGroups } from "./WorkspaceGroups";
 
-const NAV_ITEMS = [
-  { icon: MessageSquare, label: "新对话", route: "/" },
-  { icon: Files, label: "文件", route: "/files" },
-  { icon: Mail, label: "消息", route: "/messages" },
-  { icon: Wrench, label: "工具箱", route: "/toolbox" },
-] as const;
+type NavItem = {
+  icon: LucideIcon;
+  label: string;
+  route: string;
+};
+
+const NAV_ITEMS: readonly NavItem[] = [
+  { icon: Plus, label: "新对话", route: "/" },
+];
 
 /** 折叠侧栏图标按钮：右侧 tip，与 UserMenu 习惯一致。 */
 function CollapsedNavTip({
@@ -70,16 +70,12 @@ export function Sidebar({
   const resetWidth = useSidebarStore((s) => s.resetWidth);
   const toggleCollapsed = useSidebarStore((s) => s.toggleCollapsed);
   const openSearch = useUIStore((s) => s.openSearch);
-  const unread = useUnreadTotal();
   const navigate = useNavigate();
   const { pathname } = useLocation();
 
   // 浏览器版没有桌面顶栏（AppShell 已隐藏），品牌 / 折叠按钮改由侧栏顶部承载。
   // 搜索假入口两端都在侧栏（桌面顶栏不再放）。桌面 & 离线预览仍用顶栏放品牌/折叠。
   const webClient = isWebClient();
-  const navItems = overlay
-    ? NAV_ITEMS.filter((item) => item.route !== "/toolbox")
-    : NAV_ITEMS;
 
   // 顶栏区段跟路由；对话行选中态也跟路由（`conversationLocationId`），避免非对话页
   // 与上场会话双高亮。`/` 兼「新建」与对话区段指示：仅空白草稿与「全部对话」页高亮，
@@ -181,22 +177,24 @@ export function Sidebar({
         </div>
       )}
 
-      {/* 搜索假入口与主导航同一栈（字段感靠浅底 + ⌘K，不是单独成块/分隔线）。 */}
+      {/* 搜索假入口与主导航同一栈（字段感靠浅底 + ⌘K，不是单独成块/分隔线）。
+          桌面 Electron 的搜索在顶栏工具条，侧栏不再重复渲染；web / 窄屏抽屉仍放这里。 */}
       <nav className="space-y-0.5 px-2 pt-2 pb-2">
-        <SearchTrigger
-          collapsed={collapsed}
-          onClick={() => {
-            openSearch();
-            onDismiss?.();
-          }}
-        />
-        {navItems.map((item) => {
+        {(webClient || overlay) && (
+          <SearchTrigger
+            collapsed={collapsed}
+            onClick={() => {
+              openSearch();
+              onDismiss?.();
+            }}
+          />
+        )}
+        {NAV_ITEMS.map((item) => {
           const active = isNavActive(item.route);
-          const showBadge = item.route === "/messages" && unread > 0;
           // 折叠仅图标：补 aria-label + SimpleTooltip，与用户区习惯一致。
           if (collapsed) {
             return (
-              <CollapsedNavTip key={item.route} label={item.label}>
+              <CollapsedNavTip key={item.label} label={item.label}>
                 <SurfaceRowButton
                   active={active}
                   aria-label={item.label}
@@ -204,12 +202,6 @@ export function Sidebar({
                   className="touch-row relative h-8 justify-center px-0 font-medium"
                 >
                   <item.icon size={16} className="shrink-0" />
-                  {showBadge && (
-                    <span
-                      aria-label={`${unread} 条未读`}
-                      className="absolute right-2 top-1.5 size-2 rounded-full bg-primary"
-                    />
-                  )}
                 </SurfaceRowButton>
               </CollapsedNavTip>
             );
@@ -224,12 +216,7 @@ export function Sidebar({
               className="touch-row relative h-8 font-medium"
             >
               <item.icon size={16} className="shrink-0" />
-              <span>{item.label}</span>
-              {showBadge && (
-                <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-xs font-medium text-primary-foreground">
-                  {unread > 99 ? "99+" : unread}
-                </span>
-              )}
+              <span className="flex-1 text-left">{item.label}</span>
             </SurfaceRowButton>
           );
         })}
@@ -252,7 +239,7 @@ export function Sidebar({
       </div>
 
       {/* Footer: User menu */}
-      <UserMenu />
+      <UserMenu overlay={overlay} />
     </aside>
   );
 }

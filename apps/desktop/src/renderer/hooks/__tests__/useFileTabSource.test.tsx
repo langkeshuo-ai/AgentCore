@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
+import type { FileSource } from "@/lib/fileSource";
 import type { FolderMeta } from "@/services/folders";
 import type { WorkspaceInfo } from "@/services/workspaces";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -57,6 +58,7 @@ vi.mock("@/services/workspace", () => ({
 
 import {
   useConversationFileSource,
+  useConversationFileSourceState,
   useFileTabSource,
   useFileTabSourceState,
 } from "@/hooks/useConversationFileSource";
@@ -115,6 +117,49 @@ function resetMocks() {
   }));
   resolveConversationLocalFileSource.mockResolvedValue(null);
 }
+
+describe("useFileTabSource — local owner switch", () => {
+  beforeEach(resetMocks);
+
+  it("never exposes the previous owner's resolved local source, even before passive effects", async () => {
+    vi.mocked(useConversationWorkspace).mockReturnValue(null);
+    convState.list = ["owner-a", "owner-b"].map((id) => ({
+      id,
+      title: id,
+      updatedAt: "2026-12-07T00:00:00Z",
+      messageCount: 0,
+      lastMessagePreview: null,
+      localContainerRootId: `root-${id}`,
+    }));
+    resolveConversationLocalFileSource.mockResolvedValueOnce({
+      id: "local:owner-a",
+    } as FileSource);
+    resolveConversationLocalFileSource.mockImplementation(
+      () => new Promise(() => {}),
+    );
+    const observed: { owner: string; source: string | undefined }[] = [];
+    const { result, rerender } = renderHook(
+      ({ owner }) => {
+        const state = useFileTabSourceState(owner);
+        observed.push({ owner, source: state.source?.id });
+        return state;
+      },
+      { initialProps: { owner: "owner-a" }, wrapper },
+    );
+    await waitFor(() =>
+      expect(result.current.source?.id).toBe("local:owner-a"),
+    );
+
+    await act(async () => rerender({ owner: "owner-b" }));
+
+    expect(
+      observed
+        .filter((entry) => entry.owner === "owner-b")
+        .every((entry) => entry.source !== "local:owner-a"),
+    ).toBe(true);
+    expect(result.current).toEqual({ source: null, pending: true });
+  });
+});
 
 describe("useFileTabSource — 产物 File tab 跟落地桌", () => {
   beforeEach(resetMocks);
@@ -234,6 +279,48 @@ describe("useFileTabSource — 元数据未到位时不得猜云端（浮窗冷�
       expect.objectContaining({ location: "local", rootId: "root-1" }),
       true,
     );
+  });
+
+  it("hides a resolved local source immediately when the same conversation changes root", async () => {
+    metaState.settled = true;
+    vi.mocked(useConversationWorkspace).mockReturnValue(null);
+    convState.list = [
+      { id: "owner", localContainerRootId: "root-a" } as Conversation,
+    ];
+    resolveConversationLocalFileSource.mockResolvedValueOnce({
+      id: "local:root-a",
+    } as FileSource);
+    resolveConversationLocalFileSource.mockImplementation(
+      () => new Promise(() => {}),
+    );
+    const observed: Array<{
+      root: string | null | undefined;
+      source: string | undefined;
+    }> = [];
+    const { result, rerender } = renderHook(
+      () => {
+        const state = useConversationFileSourceState("owner");
+        observed.push({
+          root: convState.list[0].localContainerRootId,
+          source: state.source?.id,
+        });
+        return state;
+      },
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.source?.id).toBe("local:root-a"));
+    act(() => {
+      convState.list = [
+        { id: "owner", localContainerRootId: "root-b" } as Conversation,
+      ];
+      rerender();
+    });
+    expect(
+      observed
+        .filter((entry) => entry.root === "root-b")
+        .every((entry) => entry.source !== "local:root-a"),
+    ).toBe(true);
+    expect(result.current).toEqual({ source: null, pending: true });
   });
 
   it("名册已到位但确实查无此桌时，仍按原样回退云 REST", () => {

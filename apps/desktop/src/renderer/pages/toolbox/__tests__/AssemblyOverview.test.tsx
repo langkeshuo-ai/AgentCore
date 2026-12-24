@@ -1,3 +1,4 @@
+import { TooltipProvider } from "@/components/ui/tooltip";
 // @vitest-environment jsdom
 import {
   cleanup,
@@ -90,11 +91,13 @@ function renderPage() {
     defaultOptions: { queries: { retry: false } },
   });
   return render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={["/toolbox"]}>
-        <AssemblyOverview />
-      </MemoryRouter>
-    </QueryClientProvider>,
+    <TooltipProvider>
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/toolbox"]}>
+          <AssemblyOverview />
+        </MemoryRouter>
+      </QueryClientProvider>
+    </TooltipProvider>,
   );
 }
 
@@ -114,6 +117,18 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+describe("unresolved assembly", () => {
+  it("lets the user explicitly bind an available assembly", () => {
+    editing.profile = null;
+    renderPage();
+    expect(
+      screen.getByText("请先为这场选择能力方案。未绑定时不会编辑其他方案。"),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "写稿" }));
+    expect(select).toHaveBeenCalledWith("mine");
+  });
 });
 
 describe("装配摘要文案", () => {
@@ -145,6 +160,16 @@ describe("装配摘要文案", () => {
 });
 
 describe("装配胶囊", () => {
+  it("states editing object, shared scope, and new-from-standard rule", () => {
+    editing.profile = mine;
+    renderPage();
+    expect(screen.getByText("正在编辑能力方案「写稿」")).toBeTruthy();
+    expect(screen.getByText(/所有引用这份方案的会话/)).toBeTruthy();
+    expect(
+      screen.getByText(/新建始终以标准为起点，不复制当前方案/),
+    ).toBeTruthy();
+  });
+
   it("名字胶囊含当前这份，点名字换这份", () => {
     renderPage();
     expect(screen.queryByText(/改的是星标这份/)).toBeNull();
@@ -308,7 +333,9 @@ describe("装配胶囊", () => {
     expect(screen.queryByRole("button", { name: "空白" })).toBeNull();
     expect(screen.queryByRole("button", { name: "从完整复制" })).toBeNull();
     expect(screen.queryByRole("button", { name: "极简" })).toBeNull();
-    expect(screen.getByText("标准不能改。要自己关工具，点新建。")).toBeTruthy();
+    expect(screen.getByText(/「标准」是只读官方模板.*内置技能/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "新建我的方案并编辑" }));
+    expect(create).toHaveBeenCalledTimes(2);
   });
 
   it("这场用极简时胶囊不选中，说明只聊天", () => {
@@ -351,7 +378,7 @@ describe("装配胶囊", () => {
       screen.getByRole("button", { name: "完整", pressed: false }),
     ).toBeTruthy();
     expect(
-      screen.getByText("这场只聊天，不能改。要自己关工具，点新建。"),
+      screen.getByText(/这场只聊天.*不能改工具、信封或内置技能/),
     ).toBeTruthy();
   });
 
@@ -388,11 +415,13 @@ describe("装配胶囊", () => {
       </div>
     );
     render(
-      <QueryClientProvider client={client}>
-        <MemoryRouter>
-          <AssemblyOverview renderNames={renderNames} />
-        </MemoryRouter>
-      </QueryClientProvider>,
+      <TooltipProvider>
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <AssemblyOverview renderNames={renderNames} />
+          </MemoryRouter>
+        </QueryClientProvider>
+      </TooltipProvider>,
     );
     const slot = screen.getByTestId("assembly-title-slot");
     const row = screen.getByTestId("assembly-name-row");

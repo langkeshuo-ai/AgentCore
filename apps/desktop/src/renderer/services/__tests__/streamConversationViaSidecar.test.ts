@@ -76,6 +76,7 @@ import {
   looksLikeAccountTokenFailure,
   resolveSidecarAccountAuth,
 } from "@/services/accountToken";
+import { ApiError } from "@/services/api";
 import {
   CHAT_CONTEXT_UNAVAILABLE_MESSAGE,
   fetchChatContext,
@@ -292,7 +293,31 @@ function seedOriginalUserBubble(
 }
 
 describe("streamConversationViaSidecar", () => {
-  it("mints inference with conversationId on startTurn", async () => {
+  it("uses the accepted message and trace through the ordinary sidecar RPC and outbox", async () => {
+    seedOriginalUserBubble("c1", "accepted-user", "forwarded source");
+    startTurnMock.mockResolvedValue({
+      ...turnResult(),
+      messageId: "accepted-assistant",
+    });
+    await streamConversationViaSidecar({
+      conversationId: "c1",
+      rootId: "r1",
+      content: "forwarded source",
+      history: [],
+      optimisticUserId: "accepted-user",
+      messageId: "accepted-assistant",
+      traceId: "a".repeat(32),
+    });
+    expect(startTurnMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: "c1",
+        userMessageId: "accepted-user",
+        messageId: "accepted-assistant",
+        traceId: "a".repeat(32),
+      }),
+    );
+  });
+  it("force-mints inference with conversationId on startTurn", async () => {
     seedOriginalUserBubble("c1", "u-opt", "你好");
     startTurnMock.mockResolvedValue(turnResult());
 
@@ -305,6 +330,7 @@ describe("streamConversationViaSidecar", () => {
     });
 
     expect(resolveSidecarInferenceMock).toHaveBeenCalledWith({
+      force: true,
       conversationId: "c1",
     });
     expect(startTurnMock).toHaveBeenCalledWith(
@@ -345,6 +371,7 @@ describe("streamConversationViaSidecar", () => {
     });
 
     expect(resolveSidecarInferenceMock).toHaveBeenNthCalledWith(1, {
+      force: true,
       conversationId: "c1",
     });
     expect(resolveSidecarInferenceMock).toHaveBeenNthCalledWith(2, {
@@ -773,6 +800,67 @@ describe("streamConversationViaSidecar", () => {
     expect(startTurnMock).toHaveBeenCalledWith(
       expect.objectContaining({ userId: "local" }),
     );
+  });
+
+  it("pins a side chat's own mode and capability while its accepted RPC is in flight", async () => {
+    getConversationsMock.mockReturnValue([
+      { id: "main", delegateMode: true, assemblyId: "asm-main" } as never,
+      {
+        id: "c1",
+        sideChatOwnerId: "main",
+        delegateMode: false,
+        assemblyId: "asm-side",
+      } as never,
+    ]);
+    const main = testAssemblyProfile("asm-main");
+    const side = {
+      ...testAssemblyProfile("asm-side"),
+      disabled_tools: ["web"],
+      is_default: false,
+    };
+    queryClient.setQueryData(llmModelProfileKeys.list, {
+      data: [main, side],
+      default_assembly_id: main.id,
+    });
+    seedOriginalUserBubble("c1", "u-opt", "你好");
+    useConversationStore.setState({ currentConversationId: "main" });
+    let accept!: () => void;
+    const accepted = new Promise<void>((done) => {
+      accept = done;
+    });
+    let finish!: (result: SidecarTurnResult) => void;
+    startTurnMock.mockImplementationOnce(() => {
+      accept();
+      return new Promise((done) => {
+        finish = done;
+      });
+    });
+    const sending = streamConversationViaSidecar({
+      conversationId: "c1",
+      rootId: "r1",
+      content: "你好",
+      optimisticUserId: "u-opt",
+      history: [],
+    });
+    await accepted;
+    getConversationsMock.mockReturnValue([
+      {
+        id: "c1",
+        sideChatOwnerId: "main",
+        delegateMode: true,
+        assemblyId: "asm-main",
+      } as never,
+    ]);
+    const request = startTurnMock.mock.calls[0][0];
+    expect(request.session).toMatchObject({
+      delegateMode: false,
+      capability: { assemblyId: "asm-side", disabledTools: ["web"] },
+    });
+    expect(request.conversationId).toBe("c1");
+    finish(turnResult());
+    await sending;
+    expect(request.session.delegateMode).toBe(false);
+    expect(useConversationStore.getState().currentConversationId).toBe("main");
   });
 
   it("forwards conversation delegateMode on startTurn", async () => {
@@ -1210,6 +1298,63 @@ describe("streamConversationViaSidecar", () => {
     expect(startTurnMock.mock.calls[0]?.[0]).not.toHaveProperty("history");
   });
 
+  it("surfaces a terminal chat-context API reason immediately instead of retrying in sidecar", async () => {
+    const overflow =
+      "这条对话对当前模型太长了。请开新对话，或换一个更能装长对话的模型。";
+    fetchChatContextMock.mockRejectedValue(
+      new ApiError(
+        413,
+        JSON.stringify({
+          error: { code: "CONTEXT_OVERFLOW", message: overflow },
+        }),
+      ),
+    );
+    resolveSidecarAccountAuthMock.mockResolvedValue({
+      baseUrl: "https://api.test.example/v1/account",
+      apiKey: "account-jwt",
+    });
+    seedOriginalUserBubble("c1", "u-opt", "你好");
+    startTurnMock.mockResolvedValue(turnResult());
+
+    const err = await streamConversationViaSidecar({
+      conversationId: "c1",
+      rootId: "r1",
+      content: "你好",
+      optimisticUserId: "u-opt",
+    }).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(StreamError);
+    expect((err as StreamError).serverMessage).toBe(overflow);
+    expect((err as StreamError).recoverable).toBe(false);
+    expect(startTurnMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the backend API reason when no account ticket is available", async () => {
+    const unavailable = "对话历史暂时不可用，请稍后再试。";
+    fetchChatContextMock.mockRejectedValue(
+      new ApiError(
+        503,
+        JSON.stringify({
+          error: { code: "SERVICE_UNAVAILABLE", message: unavailable },
+        }),
+      ),
+    );
+    resolveSidecarAccountAuthMock.mockResolvedValue(null);
+    seedOriginalUserBubble("c1", "u-opt", "你好");
+
+    const err = await streamConversationViaSidecar({
+      conversationId: "c1",
+      rootId: "r1",
+      content: "你好",
+      optimisticUserId: "u-opt",
+    }).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(StreamError);
+    expect((err as StreamError).serverMessage).toBe(unavailable);
+    expect((err as StreamError).recoverable).toBe(false);
+    expect(startTurnMock).not.toHaveBeenCalled();
+  });
+
   it("surfaces sidecar chat-context failure as a non-recoverable banner", async () => {
     resolveSidecarAccountAuthMock.mockResolvedValue({
       baseUrl: "https://api.test.example/v1/account",
@@ -1360,13 +1505,14 @@ describe("resumeConversationViaSidecar", () => {
     );
   });
 
-  it("mints inference with conversationId on resume", async () => {
+  it("force-mints inference with conversationId on resume", async () => {
     seedOriginalUserBubble("c1", "u-orig", "原始问题");
     resumeMock.mockResolvedValue(turnResult());
 
     await resumeConversationViaSidecar(baseRequest);
 
     expect(resolveSidecarInferenceMock).toHaveBeenCalledWith({
+      force: true,
       conversationId: "c1",
     });
   });
@@ -1392,6 +1538,7 @@ describe("resumeConversationViaSidecar", () => {
     await resumeConversationViaSidecar(baseRequest);
 
     expect(resolveSidecarInferenceMock).toHaveBeenNthCalledWith(1, {
+      force: true,
       conversationId: "c1",
     });
     expect(resolveSidecarInferenceMock).toHaveBeenNthCalledWith(2, {

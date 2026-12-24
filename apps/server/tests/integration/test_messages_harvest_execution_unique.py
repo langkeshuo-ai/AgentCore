@@ -78,6 +78,7 @@ async def test_upgrade_builds_index_when_historical_duplicates_exist(session_fac
         await conn.run_sync(_run_upgrade)
         await session.commit()
 
+        await session.execute(text("SET LOCAL TIME ZONE 'UTC'"))
         defn = (
             await session.execute(
                 text(

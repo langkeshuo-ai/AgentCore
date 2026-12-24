@@ -93,6 +93,8 @@ function pickTeamAgents(
 }
 
 const EMPTY_MESSAGES: { id: string; role: string }[] = [];
+const EMPTY_EXEC_BY_ID: ReturnType<typeof useExecutionStore.getState>["byId"] =
+  {};
 /** 钻入后的条数上限；空态仍用 composerAttachments 的 EMPTY_MENTION_INDEX_LIMIT。 */
 const MENTION_DRILL_INDEX_LIMIT = 50;
 
@@ -144,11 +146,16 @@ export function useMentionMenu({
   /** 手打 @ → 团队；工具栏 @ → 附件。打开后不因索引加载改高亮。 */
   const highlightPrefRef = useRef<"team" | "attach">("team");
 
+  // 流式性能：菜单关闭时不需要团队候选，别订阅 messages / execution.byId——
+  // 否则每次流式 delta / run 帧都会重渲染整个 TurnComposer（含全部芯片）。
+  const menuOpen = menuMode !== null;
   const messages = useConversationStore((s) => {
-    if (!conversationId) return EMPTY_MESSAGES;
+    if (!menuOpen || !conversationId) return EMPTY_MESSAGES;
     return s.byId[conversationId]?.messages ?? EMPTY_MESSAGES;
   });
-  const execById = useExecutionStore((s) => s.byId);
+  const execById = useExecutionStore((s) =>
+    menuOpen ? s.byId : EMPTY_EXEC_BY_ID,
+  );
 
   const teamAgents = useMemo(
     () => pickTeamAgents(messages, execById),

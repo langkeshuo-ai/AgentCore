@@ -17,6 +17,7 @@ vi.mock("@/hooks/useFolders", () => ({
   useDeleteFolder: () => ({ mutate: vi.fn() }),
   usePermanentDeleteFolder: () => ({ mutate: vi.fn() }),
   useRestoreFolder: () => ({ mutate: vi.fn() }),
+  useUpdateFolder: () => ({ mutate: vi.fn() }),
   useFolderTrash: () => ({ data: undefined }),
   releaseFolderConversations: vi.fn(() => false),
 }));
