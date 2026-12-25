@@ -1,4 +1,4 @@
-import { sidePanelFloatTitle } from "@/components/layout/SidePanelSurfaceBody";
+import { sidePanelFloatTitle } from "@/components/layout/sidePanelFloatTitle";
 import {
   canUseOsFloatWindow,
   floatWindowDestroy,

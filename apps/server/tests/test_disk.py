@@ -136,10 +136,31 @@ def test_high_watermark_coalesces_within_interval(monkeypatch, reset_alerts):
     )
     disk_mod._maybe_alert(sample, now_mono=0.0)
     disk_mod._maybe_alert(sample, now_mono=1.0)
-    disk_mod._maybe_alert(sample, now_mono=10.0)
+    disk_mod._maybe_alert(sample, now_mono=disk_mod.HIGH_WATERMARK_INTERVAL_S)
     events = [name for name, _ in spy.events]
     assert events == ["disk.high_watermark", "disk.high_watermark"]
     assert spy.events[1][1]["suppressed"] == 1
+
+
+def test_high_watermark_does_not_repeat_every_10s(monkeypatch, reset_alerts):
+    spy = LogSpy()
+    monkeypatch.setattr(disk_mod, "logger", spy)
+    sample = DiskSample(
+        path="/data",
+        used_pct=85.0,
+        total_bytes=1000,
+        free_bytes=150,
+        fstype="ext4",
+    )
+    for now in range(0, 61, 10):
+        disk_mod._maybe_alert(sample, now_mono=float(now))
+    assert [name for name, _ in spy.events] == ["disk.high_watermark"]
+    disk_mod._maybe_alert(sample, now_mono=disk_mod.HIGH_WATERMARK_INTERVAL_S)
+    assert [name for name, _ in spy.events] == [
+        "disk.high_watermark",
+        "disk.high_watermark",
+    ]
+    assert spy.events[1][1]["suppressed"] == 6
 
 
 def test_below_threshold_does_not_log(monkeypatch, reset_alerts):

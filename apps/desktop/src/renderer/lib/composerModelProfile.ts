@@ -324,7 +324,7 @@ export function contextBudgetForConversation(
 type VisionProfile = {
   main?: {
     model: string;
-    origin: "platform" | "byok";
+    origin: ModelCatalogItem["origin"];
     provider_id?: string | null;
   } | null;
 };

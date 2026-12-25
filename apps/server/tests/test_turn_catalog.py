@@ -67,6 +67,27 @@ def test_catalog_from_wire_roundtrip() -> None:
     assert restored.models[0].available is True
 
 
+def test_catalog_from_wire_accepts_magpie_origin_and_empty_current() -> None:
+    payload = {
+        "current": {"id": "", "origin": "magpie"},
+        "byok_configured": False,
+        "models": [
+            {
+                "id": "team/route/model",
+                "origin": "magpie",
+                "display_name": "Gateway chat",
+                "vendor": "magpie",
+                "available": True,
+            }
+        ],
+    }
+    restored = catalog_from_wire(payload)
+    assert restored.current.id == ""
+    assert restored.current.origin == "magpie"
+    assert restored.models[0].origin == "magpie"
+    assert restored.models[0].id == "team/route/model"
+
+
 def test_debate_needs_catalog_only_when_matchup_or_names() -> None:
     sides = [
         DebateSide(key="a", name="正", stance="支持"),

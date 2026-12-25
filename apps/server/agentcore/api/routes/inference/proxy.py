@@ -3,17 +3,15 @@
 from __future__ import annotations
 
 import json
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import get_cost_event_repo, get_db
 from agentcore.api.routes.inference.token import inference_user
 from agentcore.api.sse import release_request_db_before_sse
-from agentcore.billing.call_meter import PROXY_LLM_SCENARIO
-from agentcore.billing.gate import preflight_llm_credentials
-from agentcore.conversation.inference_rate_limit import enforce_inference_proxy_rate_limit
+from agentcore.config.local import is_local_mode
 from agentcore.core.error_codes import ErrorCode
 from agentcore.core.errors import (
     BYOK_KEY_REQUIRED_MESSAGE,
@@ -24,16 +22,12 @@ from agentcore.core.errors import (
 )
 from agentcore.core.log_context import log_context
 from agentcore.core.logging import get_logger
-from agentcore.db.models import User
-from agentcore.db.repositories import CostEventRepository
 from agentcore.llm.credentials import (
     INFERENCE_CONVERSATION_HEADER,
     INFERENCE_MESSAGE_HEADER,
     INFERENCE_TRACE_HEADER,
     LLMCredentials,
 )
-from agentcore.llm.factory import build_provider
-from agentcore.llm.profiles import PLATFORM_PROVIDER_SENTINEL
 from agentcore.llm.provider.protocol import (
     LLMMessage,
     LLMRequest,
@@ -43,17 +37,37 @@ from agentcore.llm.provider.protocol import (
     ToolCallFunction,
     normalize_thinking_blocks,
 )
-from agentcore.llm.resolve import (
-    ModelConfig,
-    ModelSelection,
-    platform_llm_credentials,
-    resolve_conversation_model_selection,
-)
-from agentcore.runtime.error_fields import error_fields_for
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.models import User
+    from agentcore.db.repositories import CostEventRepository
+    from agentcore.llm.resolve import ModelConfig, ModelSelection
 
 logger = get_logger(__name__)
 
 router = APIRouter()
+
+
+async def preflight_llm_credentials(*args, **kwargs):
+    from agentcore.billing.gate import preflight_llm_credentials as _impl
+
+    return await _impl(*args, **kwargs)
+
+
+async def enforce_inference_proxy_rate_limit(*args, **kwargs):
+    from agentcore.conversation.inference_rate_limit import (
+        enforce_inference_proxy_rate_limit as _impl,
+    )
+
+    return await _impl(*args, **kwargs)
+
+
+def build_provider(*args, **kwargs):
+    from agentcore.llm.factory import build_provider as _impl
+
+    return _impl(*args, **kwargs)
 
 _CONVERSATION_HEADER = INFERENCE_CONVERSATION_HEADER
 _TRACE_HEADER = INFERENCE_TRACE_HEADER
@@ -86,10 +100,11 @@ def _credentials_from_config(cfg: ModelConfig, *, conversation_id: str | None, t
         base_url=cfg.base_url,
         default_model=cfg.model,
         extra_headers=extra or None,
-        source="platform" if cfg.source == "platform" else "user",
+        source="user" if cfg.source == "byok" else cfg.source,
         background_model=cfg.background_model,
         provider_id=cfg.provider_id,
         label=cfg.label,
+        vendor_id=cfg.vendor_id,
     )
 
 
@@ -99,7 +114,41 @@ def _explicit_selection_from_requested(requested: str | None) -> ModelSelection 
     Bare mint / chat model ids are not explicit — callers keep role-slot defaults.
     Vendor router prefixes (``doubao/`` …) are not catalog identity triples; ignore.
     """
+    from agentcore.llm.profiles import PLATFORM_PROVIDER_SENTINEL
+    from agentcore.llm.resolve import ModelSelection
+
     raw = (requested or "").strip()
+    if is_local_mode():
+        if not raw:
+            return None
+        from agentcore.llm.model_ref import parse_model_input
+
+        parsed = parse_model_input(raw)
+        if parsed.kind == "ref":
+            if parsed.origin == "magpie":
+                return ModelSelection(model=parsed.model, origin="magpie")
+            if parsed.origin == "byok" and parsed.provider_id:
+                return ModelSelection(model=parsed.model, origin="byok", provider_id=parsed.provider_id)
+            raise ValidationError("本地模式不使用平台模型，请重新选择模型来源。")
+        # Internal worker routes carry a provider UUID. Other slashes belong to
+        # Magpie's opaque ID and must never be split into guessed vendors.
+        prefix, separator, rest = raw.partition("/")
+        if separator and rest:
+            from uuid import UUID
+
+            try:
+                UUID(prefix)
+            except ValueError:
+                pass
+            else:
+                return ModelSelection(model=rest, origin="byok", provider_id=prefix)
+        if parsed.kind == "mention":
+            # Bare model ids are not an explicit source: a BYOK model must not be
+            # guessed as Magpie. Fall through to conversation/account resolution.
+            return None
+        raise ValidationError("请重新选择完整的模型引用。")
+    if raw.lower().startswith("@magpie/"):
+        raise ValidationError("Magpie 模型仅适用于本地模式")
     if not raw or "/" not in raw:
         return None
     prefix, _, rest = raw.partition("/")
@@ -126,8 +175,11 @@ async def _resolve_inference_credentials(
     from agentcore.db.repositories import ConversationRepository, UserRepository
     from agentcore.llm.catalog import validate_model_choice
     from agentcore.llm.resolve import (
+        ModelConfig,
+        platform_llm_credentials,
         resolve_account_default_model,
         resolve_account_worker_selection,
+        resolve_conversation_model_selection,
     )
     from agentcore.runtime.costing import ROLE_MEMBER, ROLE_VISION
 
@@ -140,11 +192,13 @@ async def _resolve_inference_credentials(
         conv = await ConversationRepository(session).get_by_id(
             conversation_id, user_id=user.user_id
         )
-    if conv is not None:
+    explicit = _explicit_selection_from_requested(requested_model)
+    if is_local_mode() and explicit is not None:
+        selection = explicit
+    elif conv is not None:
         selection = await resolve_conversation_model_selection(session, conv, user.user_id)
     else:
         selection = await resolve_account_default_model(session, user.user_id)
-    explicit = _explicit_selection_from_requested(requested_model)
     if explicit is not None:
         enabled: tuple[str, ...] = ()
         if session is not None:
@@ -189,17 +243,19 @@ async def _resolve_inference_credentials(
         byok_missing_message=BYOK_KEY_REQUIRED_MESSAGE,
         model_origin=selection.origin,
         provider_id=selection.provider_id,
+        **({"model": selection.model} if is_local_mode() else {}),
     )
     if credentials is not None:
         cfg = ModelConfig(
             model=selection.model,
             base_url=credentials.base_url,
             api_key=credentials.api_key,
-            source="byok",
+            source="magpie" if credentials.source == "magpie" else "byok",
             purpose="chat",
             background_model=credentials.background_model,
             provider_id=credentials.provider_id,
             label=credentials.label,
+            vendor_id=credentials.vendor_id,
         )
     else:
         # Per-model platform credential (「一 key 一模型」): the selected model's
@@ -272,6 +328,8 @@ async def _record_proxy_spend(
 
 
 def _error_json(exc: Exception) -> JSONResponse:
+    from agentcore.runtime.error_fields import error_fields_for
+
     code, message, context = error_fields_for(
         exc,
         fallback_code=ErrorCode.LLM_ERROR,
@@ -310,9 +368,14 @@ async def _resolve_profile_reasoning_effort(
     session: AsyncSession,
     user_id: str,
     conversation_id: str | None,
+    *,
+    selected_model: str | None = None,
+    selected_origin: str | None = None,
+    selected_provider_id: str | None = None,
 ) -> str | None:
     """Combination-level vendor token. Sidecar has no combo DB — proxy stamps it."""
     from agentcore.db.repositories import ConversationRepository
+    from agentcore.llm.magpie import MagpieError
     from agentcore.llm.model_profiles import LlmModelProfileService
 
     conv = None
@@ -321,10 +384,29 @@ async def _resolve_profile_reasoning_effort(
             conversation_id, user_id=user_id
         )
     svc = LlmModelProfileService(session)
-    if conv is not None:
-        expanded = await svc.expand_for_conversation(user_id, conv)
-    else:
-        expanded = await svc.expand(user_id, None)
+    try:
+        if conv is not None:
+            expanded = await svc.expand_for_conversation(user_id, conv)
+        else:
+            expanded = await svc.expand(user_id, None)
+    except (ValidationError, MagpieError) as exc:
+        # An explicit, already-validated local choice must not inherit knobs
+        # (or selection errors) from an old profile. Gateway failures still fail.
+        if not (is_local_mode() and selected_model):
+            raise
+        if selected_origin == "byok":
+            return None
+        if isinstance(exc, MagpieError) and exc.state != "policy_blocked":
+            raise
+        return None
+    if is_local_mode() and selected_model:
+        if expanded.main.model != selected_model:
+            return None
+        if selected_origin is not None and (
+            expanded.main.origin != selected_origin
+            or expanded.main.provider_id != selected_provider_id
+        ):
+            return None
     return expanded.reasoning_effort
 
 
@@ -366,6 +448,8 @@ def _llm_request_from_payload(
         effort = reasoning_effort if isinstance(reasoning_effort, str) else None
     else:
         effort = payload_effort
+    from agentcore.billing.call_meter import PROXY_LLM_SCENARIO
+
     return LLMRequest(
         messages=messages,
         # Server-resolved model is authoritative: the sidecar may still send
@@ -451,13 +535,18 @@ async def inference_chat_completions(
         from agentcore.llm.credentials import bind_credential_pricing_context
 
         bind_credential_pricing_context(creds)
-        provider = build_provider(creds)
         profile_effort = await _resolve_profile_reasoning_effort(
-            session, user.user_id, conversation_id
+            session, user.user_id, conversation_id,
+            **({
+                "selected_model": cfg.model,
+                "selected_origin": cfg.source,
+                "selected_provider_id": cfg.provider_id,
+            } if is_local_mode() else {}),
         )
         llm_request = _llm_request_from_payload(
             payload, cfg, reasoning_effort=profile_effort
         )
+        provider = build_provider(creds)
 
         # Credentials + gate are done and spend recording goes through the proxy
         # queue, so nothing below needs this session. Release it before waiting on

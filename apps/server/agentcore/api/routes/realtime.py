@@ -23,13 +23,14 @@ disconnected is re-synced on reconnect via the chat's ``last_read_message_id``
 (离线补偿), so the stream is best-effort, not durable.
 """
 
+from __future__ import annotations
+
 import asyncio
 import json
 from collections.abc import AsyncIterator, Callable, Coroutine
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Depends, Header, Query
-from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import StreamingResponse
 
 from agentcore.api.dependencies import AuthUser, get_db
@@ -37,6 +38,9 @@ from agentcore.api.sse import release_request_db_before_sse
 from agentcore.core.logging import get_logger
 from agentcore.messaging.hub import ChatHub, Subscription, default_chat_hub
 from agentcore.messaging.presence import broadcast_presence
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = get_logger(__name__)
 

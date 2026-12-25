@@ -1,10 +1,6 @@
 import type { SSEEvent } from "@/types/events";
 import { isPreviewFixture } from "@agentcore/protocol-conformance/fixtureKind";
-import {
-  type FoldReplaySource,
-  openEventDocument,
-  prepareFoldSource,
-} from "./source";
+import { type FoldReplaySource, prepareFoldSource } from "./source";
 
 export interface PreviewFixture {
   name: string;
@@ -28,12 +24,21 @@ export const PREVIEW_FIXTURES: PreviewFixture[] = Object.entries(modules)
   .map(([, mod]) => mod.default)
   .filter(isPreviewFixture)
   .map((fx) => {
-    const doc = openEventDocument(fx);
-    const source = prepareFoldSource(fx);
+    let source: FoldReplaySource | null = null;
+    const getSource = (): FoldReplaySource => {
+      if (source === null) source = prepareFoldSource(fx);
+      return source;
+    };
+    const metaTitle = (fx as { meta?: { title?: unknown } }).meta?.title;
     return {
-      name: doc.name ?? fx.name,
-      description: doc.description ?? fx.description ?? "",
-      events: source.events,
-      source,
+      name: fx.name,
+      description:
+        fx.description ?? (typeof metaTitle === "string" ? metaTitle : ""),
+      get events(): SSEEvent[] {
+        return getSource().events;
+      },
+      get source(): FoldReplaySource {
+        return getSource();
+      },
     };
   });

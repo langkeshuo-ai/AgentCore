@@ -235,6 +235,7 @@ export const REST_PATH_TEMPLATES = [
   "/v1/users/me/llm-providers",
   "/v1/users/me/llm-providers/{provider_id}",
   "/v1/users/me/llm-providers/{provider_id}/test",
+  "/v1/users/me/magpie",
   "/v1/users/me/mcp-servers",
   "/v1/users/me/mcp-servers/oauth/callback",
   "/v1/users/me/mcp-servers/{server_id}",

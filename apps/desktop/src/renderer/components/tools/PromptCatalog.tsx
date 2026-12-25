@@ -209,7 +209,11 @@ export function PromptCatalog({ data }: { data: Capabilities }) {
   const { data: llmProviders } = useLlmProviders();
   const { data: modelCatalog } = useModels();
   const showToolsHint = needsToolsGateHint(
-    defaultChatSupportsTools(llmProviders, modelCatalog?.current?.provider_id),
+    defaultChatSupportsTools(
+      llmProviders,
+      modelCatalog?.current?.provider_id,
+      modelCatalog,
+    ),
   );
 
   const mineRows = useMemo(

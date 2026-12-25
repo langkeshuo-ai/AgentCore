@@ -336,20 +336,21 @@ def _fold_before_keep(
     token_budget: int,
     min_fold: int,
     journals: dict | None = None,
-) -> list[Message]:
+) -> tuple[list[Message], int]:
     """Oldest rows strictly before the newest-side keep window, if ≥ ``min_fold``.
 
     ``newest`` is a recent-biased scan (true near end). ``oldest`` is an oldest-first
     cap after the watermark (incremental catch-up). When they are the same full tail,
-    this matches ``_select_fold``.
+    this matches ``_select_fold``. Returns ``(fold, keep_from)`` so callers can log
+    the kept count without re-running the recency scan.
     """
     if not newest:
-        return []
+        return [], 0
     keep_from = recency_keep_index(
         newest, token_budget=token_budget, journals=journals
     )
     if keep_from >= len(newest):
-        return []
+        return [], keep_from
     cutoff = newest[keep_from].created_at
     fold = [
         m
@@ -359,8 +360,8 @@ def _fold_before_keep(
     while fold and getattr(fold[-1], "role", None) == "user":
         fold.pop()
     if len(fold) < min_fold:
-        return []
-    return fold
+        return [], keep_from
+    return fold, keep_from
 
 
 async def _load_fold_windows(conversation_id: str) -> tuple[list[Message], list[Message], str]:
@@ -402,9 +403,10 @@ async def _plan_fold(
     budget = (
         settings.compaction_recency_token_budget if token_budget is None else token_budget
     )
-    return _fold_before_keep(
+    fold, _keep_from = _fold_before_keep(
         newest, oldest, token_budget=budget, min_fold=min_fold, journals=journals
     )
+    return fold
 
 
 async def _is_message_due(conversation_id: str) -> bool:
@@ -479,7 +481,7 @@ async def compact_conversation(
             journals = await TurnJournalRepository(session).load_map(
                 _assistant_turn_ids([*newest, *oldest])
             )
-            fold_msgs = _fold_before_keep(
+            fold_msgs, keep_from = _fold_before_keep(
                 newest,
                 oldest,
                 token_budget=settings.compaction_recency_token_budget,
@@ -565,9 +567,7 @@ async def compact_conversation(
             "compaction.done",
             conversation_id=conversation_id,
             folded=len(fold_msgs),
-            kept=max(0, len(newest) - recency_keep_index(
-                newest, token_budget=settings.compaction_recency_token_budget
-            )),
+            kept=max(0, len(newest) - keep_from),
             summary_chars=len(stored),
             trigger_input_tokens=trigger_input_tokens,
         )

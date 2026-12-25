@@ -17,16 +17,6 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 
-from agentcore.runtime.events.payloads import (
-    browser,
-    chat,
-    debate,
-    interaction,
-    process,
-    run,
-    shared,
-    workspace,
-)
 from agentcore.runtime.events.payloads._base import (
     TsAlias,
     TsExport,
@@ -36,305 +26,333 @@ from agentcore.runtime.events.payloads._base import (
 )
 from agentcore.runtime.events.types import EventType
 
-# ── Ordered TS emission plan (mirrors the hand-written events.ts layout) ──────────────
 
-TS_EXPORTS: tuple[TsExport, ...] = (
-    TsInterface(chat.MessageStartPayload),
-    TsInterface(chat.ContentDeltaPayload),
-    TsAlias(
-        "ResetReason",
-        chat.ResetReason,
-        doc=(
-            "Why a `content_reset` / `run_output_reset` fired. Every reason clears\n"
-            "the streamed draft and leaves no process trace:\n"
-            "`finish_guard`（交付前核验回炉；对话气泡当前无命中项）· `retry`（LLM 流式透明重试）·\n"
-            "`soft_gate`（captain 软门控打回）· `narration`（worker 旁白回滚）·\n"
-            "`ask_user`（blocking ask_user 吸收）."
-        ),
-    ),
-    TsInterface(chat.ContentResetPayload),
-    TsInterface(chat.ReasoningDeltaPayload),
-    TsInterface(chat.ToolProgressPayload),
-    TsAlias(
-        "ToolPhase",
-        chat.ToolPhase,
-        doc=(
-            "A running tool's coarse EXECUTION phase (工具执行阶段进度). Known values:\n"
-            "web_search → queued / querying / fallback; web_fetch → fetching / reading /\n"
-            "blocked; code_execute / test_run → executing; git → git_queued (waiting behind\n"
-            "another write on the same repo) / git_credentials (PAT / gh token lookup) /\n"
-            "git_remote (push·pull·fetch network leg, create_pr's GitHub REST) / executing\n"
-            "(local git command). Kept as a widened `string` on the wire so the backend can\n"
-            "add phases without a client bump — an unknown value maps to a generic「处理中」."
-        ),
-    ),
-    TsInterface(chat.ToolUseProgressPayload),
-    TsInterface(chat.ToolUseStartPayload),
-    TsRaw(
-        "ToolDisplay",
-        "Record<string, unknown>",
-        doc=(
-            "A tool's OPTIONAL render-oriented payload (工具结果富渲染), distinct from the\n"
-            "model-facing `result` text. Opaque on the wire (snake_case)."
-        ),
-    ),
-    TsInterface(
-        chat.ToolFailure,
-        doc=(
-            "User-facing tool face on `tool_use_end` when status is error or redirect.\n"
-            "`code` is always present. `message` is Chinese product copy; absent when\n"
-            "the agent self-heals or the compact row title is the whole user face.\n"
-            "Model-facing technical detail stays in `result`."
-        ),
-    ),
-    TsInterface(chat.ToolUseEndPayload),
-    TsInlineUnion(
-        "ProcessStep",
-        process.PROCESS_STEP_MEMBERS,
-        doc=(
-            "One step in a turn's 思考·正文·工具·协作 inline timeline (统一团队时间线).\n"
-            "reasoning/content + tool are the CEO bubble's own narrative; the rest\n"
-            "are POSITIONAL MARKERS — zero-width anchors fixing WHERE a non-text element\n"
-            "renders (payload looked up from the turn's side channels by id)."
-        ),
-    ),
-    TsAlias(
-        "ApprovalDecision",
-        interaction.ApprovalDecision,
-        doc=(
-            "The user's settlement of a paused GRANTABLE tool call; mirrors the backend\n"
-            "`ApprovalDecision`."
-        ),
-    ),
-    TsInterface(interaction.ApprovalRequiredPayload),
-    TsInterface(interaction.ApprovalResolvedPayload),
-    TsAlias(
-        "CheckpointDecision",
-        interaction.CheckpointDecision,
-        doc="The user's settlement of a checkpoint the CEO raised (ask_user).",
-    ),
-    TsInterface(interaction.AskOption),
-    TsInterface(interaction.AskQuestion),
-    TsAlias("CheckpointIntent", interaction.AskCheckpointIntent),
-    TsInterface(interaction.CheckpointRequiredPayload),
-    TsInterface(interaction.CheckpointResolvedPayload),
-    TsAlias("PlanRevisionKind", run.PlanRevisionKind),
-    TsInterface(run.PlanRevision),
-    TsInterface(run.PlanRevisedPayload),
-    TsInterface(run.PlanAgentPayload),
-    TsInterface(run.RunPlanNode),
-    TsAlias("ActKind", run.ActKind),
-    TsInterface(run.RunPlanAct),
-    TsInterface(run.RunPlanPayload),
-    TsAlias("RunKind", run.RunKind),
-    TsAlias("Stance", run.Stance),
-    TsInterface(run.RunStartedPayload),
-    TsInterface(run.ContextBlockWire),
-    TsInterface(run.RunContextPayload),
-    TsInterface(run.RunOutputDeltaPayload),
-    TsInterface(run.RunOutputResetPayload),
-    TsInterface(run.RunReasoningDeltaPayload),
-    TsInterface(run.RunToolProgressPayload),
-    TsAlias("WorkerRunPhase", run.WorkerRunPhase),
-    TsInterface(run.RunSpendPayload),
-    TsInterface(run.RunPhasePayload),
-    TsAlias("EscalationKind", run.EscalationKind),
-    TsAlias("RunFailureKind", run.RunFailureKind),
-    TsInterface(run.RunEscalationPayload),
-    TsInterface(run.RunEscalationGatePayload),
-    TsInterface(interaction.EscalationRequiredPayload),
-    TsInterface(interaction.EscalationResolvedPayload),
-    TsInterface(interaction.InteractionOrphanedPayload),
-    TsInterface(run.CoordinationWaitPayload),
-    TsInterface(run.WorkspaceLockWaitPayload),
-    TsInterface(run.DeskProvisionWaitPayload),
-    TsAlias(
-        "DeliveryState",
-        run.DeliveryState,
-        doc=(
-            "Overall verdict of a delegate batch's delivery reconciliation (交付诚实性):\n"
-            "delivered = 无缺口且有落盘产物; partial = 有产物也有缺口; blocked = 有缺口且\n"
-            "无落盘产物."
-        ),
-    ),
-    TsInterface(run.DeliveryGap),
-    TsInterface(run.DeliveryAction),
-    TsInterface(run.DeliveryArtifact),
-    TsInterface(run.DeliveryStatusPayload),
-    TsInterface(run.UserInterjectionAttachment),
-    TsInterface(run.UserInterjectionAgentMention),
-    TsInterface(run.UserInterjectionPayload),
-    TsInterface(run.TurnQueuedPayload),
-    TsInterface(run.MessageAttachment),
-    TsInterface(run.AgentMention),
-    TsInterface(run.TurnQueueStartedPayload),
-    TsInterface(run.TurnQueueCancelledPayload),
-    TsInterface(run.ResumeDeferredPayload),
-    TsInterface(run.ResumeSettledPayload),
-    TsInterface(run.ExecutionDetachedPayload),
-    TsInterface(run.ExecutionCompletedPayload),
+def _build_registry() -> tuple[tuple[TsExport, ...], dict[EventType, type[BaseModel]]]:
+    from agentcore.runtime.events.payloads import (
+        browser,
+        chat,
+        debate,
+        interaction,
+        process,
+        run,
+        shared,
+        workspace,
+    )
 
-    TsInterface(run.UsageBreakdown),
-    TsInterface(run.CostBreakdown),
-    TsAlias(
-        "DebateForm",
-        shared.DebateForm,
-        doc=(
-            "辩论形态成员集单源（``runtime.debate.types.DebateForm``）；"
-            "wire / schema / 标签键同集。"
+    ts_exports: tuple[TsExport, ...] = (
+        TsInterface(chat.MessageStartPayload),
+        TsInterface(chat.ContentDeltaPayload),
+        TsAlias(
+            "ResetReason",
+            chat.ResetReason,
+            doc=(
+                "Why a `content_reset` / `run_output_reset` fired. Every reason clears\n"
+                "the streamed draft and leaves no process trace:\n"
+                "`finish_guard`（交付前核验回炉；对话气泡当前无命中项）· "
+                "`retry`（LLM 流式透明重试）·\n"
+                "`soft_gate`（captain 软门控打回）· `narration`（worker 旁白回滚）·\n"
+                "`ask_user`（blocking ask_user 吸收）."
+            ),
         ),
-    ),
-    TsInterface(shared.MotionCardSide),
-    TsInterface(shared.MotionCard),
-    TsInterface(run.RunDebrief),
-    TsInterface(run.RunCompletedPayload),
-    TsInterface(run.RunFailedPayload),
-    TsInterface(run.RunCancelledPayload),
-    TsInterface(run.RunSkippedPayload),
-    TsInterface(run.RunProgressPayload),
-    TsInterface(run.NodeTimingPayload),
-    TsInterface(run.BatchMetricsPayload),
-    TsInterface(debate.DebateSideInfo),
-    TsInterface(debate.DebateSpeechArgument),
-    TsInterface(debate.DebateRoundSide),
-    TsInterface(debate.DebateVerdict),
-    TsInterface(debate.DebateClash),
-    TsInterface(debate.DebateUserInterjection),
-    TsInterface(debate.DebateCrossExamExchange),
-    TsInterface(debate.DebateCrossExam),
-    TsInterface(debate.DebateWitnessExam),
-    TsInterface(debate.DebateWitnessSeat),
-    TsInterface(debate.DebateClosing),
-    TsInterface(debate.DebateRoundScore),
-    TsInterface(debate.EvidenceLedgerEntry),
-    TsInterface(shared.TurnEvidenceLedgerEntry),
-    TsInterface(shared.EvidenceLedgerPayload),
-    TsInterface(debate.DebateRoundInfo),
-    TsInterface(debate.DebateNarrativeRound),
-    TsInterface(debate.DebateHandoffInfo),
-    TsInterface(debate.DebateBriefInfo),
-    TsInterface(debate.DebateResultPayload),
-    TsInterface(debate.DebateRoundStartedPayload),
-    TsInterface(debate.DebateRoundPayload, extends=debate.DebateRoundInfo),
-    TsInterface(chat.TurnCollabMetrics),
-    TsInlineUnion(
-        "TeamBatchStatus",
-        (chat.TeamBatchNoBatch, chat.TeamBatchInFlight, chat.TeamBatchSettled),
-        doc=(
-            "本回合团队状态（turn journal 派生）：no_batch / in_flight / settled。\n"
-            "没派工是确定态，不是信息缺失。worker_count = 本波 kickoff 编制，不含 captain。"
+        TsInterface(chat.ContentResetPayload),
+        TsInterface(chat.ReasoningDeltaPayload),
+        TsInterface(chat.ToolProgressPayload),
+        TsAlias(
+            "ToolPhase",
+            chat.ToolPhase,
+            doc=(
+                "A running tool's coarse EXECUTION phase (工具执行阶段进度). Known values:\n"
+                "web_search → queued / querying / fallback; web_fetch → fetching / reading /\n"
+                "blocked; code_execute / test_run → executing; git → git_queued (waiting behind\n"
+                "another write on the same repo) / git_credentials (PAT / gh token lookup) /\n"
+                "git_remote (push·pull·fetch network leg, create_pr's GitHub REST) / executing\n"
+                "(local git command). Kept as a widened `string` on the wire so the backend can\n"
+                "add phases without a client bump — an unknown value maps to a generic「处理中」."
+            ),
         ),
-    ),
-    TsInterface(chat.MessageEndUsage),
-    TsInterface(chat.MessageEndPayload),
-    TsInterface(chat.WindowPromptPayload),
-    TsInterface(chat.ErrorContext),
-    TsInterface(chat.ErrorPayload),
-    TsInterface(chat.TitleGeneratedPayload),
-    TsInterface(chat.TurnWarningPayload),
-    TsAlias(
-        "BrowserLiveState",
-        browser.BrowserLiveState,
-        doc=(
-            "团队浏览器直播通道状态（`browser_live_status`）：`started` 有会话且开播；\n"
-            "`no_session` 附着但无直播会话；`session_closed` 观看中的会话被回收/关闭。"
+        TsInterface(chat.ToolUseProgressPayload),
+        TsInterface(chat.ToolUseStartPayload),
+        TsRaw(
+            "ToolDisplay",
+            "Record<string, unknown>",
+            doc=(
+                "A tool's OPTIONAL render-oriented payload (工具结果富渲染), distinct from the\n"
+                "model-facing `result` text. Opaque on the wire (snake_case)."
+            ),
         ),
-    ),
-    TsInterface(
-        browser.BrowserLiveFramePayload,
-        doc="One live screencast frame on `browser_live_frame`（base64 jpeg + 设备像素尺寸）.",
-    ),
-    TsInterface(browser.BrowserLiveStatusPayload),
-    TsInterface(chat.TurnSavedPayload),
-    TsInterface(shared.Citation),
-    TsInterface(shared.CitationsPayload),
-    TsInterface(workspace.WorkspaceOpRequiredPayload),
-    TsInterface(workspace.ExternalMountRequiredPayload),
-    TsInterface(workspace.HostOpRequiredPayload),
-    TsInterface(workspace.McpOpRequiredPayload),
-    TsInterface(workspace.AutoFolderCreatedPayload),
-    TsInterface(workspace.HandoffSnapshotDonePayload),
-    TsInterface(workspace.HandoffJobStartedPayload),
-    TsInterface(workspace.HandoffApplyResult),
-    TsInterface(workspace.HandoffApplyDonePayload),
-    TsInterface(workspace.WorkspaceSnapshotDonePayload),
-    TsInterface(workspace.WorkspaceSnapshotFailedPayload),
-)
+        TsInterface(
+            chat.ToolFailure,
+            doc=(
+                "User-facing tool face on `tool_use_end` when status is error or redirect.\n"
+                "`code` is always present. `message` is Chinese product copy; absent when\n"
+                "the agent self-heals or the compact row title is the whole user face.\n"
+                "Model-facing technical detail stays in `result`."
+            ),
+        ),
+        TsInterface(chat.ToolUseEndPayload),
+        TsInlineUnion(
+            "ProcessStep",
+            process.PROCESS_STEP_MEMBERS,
+            doc=(
+                "One step in a turn's 思考·正文·工具·协作 inline timeline (统一团队时间线).\n"
+                "reasoning/content + tool are the CEO bubble's own narrative; the rest\n"
+                "are POSITIONAL MARKERS — zero-width anchors fixing WHERE a non-text element\n"
+                "renders (payload looked up from the turn's side channels by id)."
+            ),
+        ),
+        TsAlias(
+            "ApprovalDecision",
+            interaction.ApprovalDecision,
+            doc=(
+                "The user's settlement of a paused GRANTABLE tool call; mirrors the backend\n"
+                "`ApprovalDecision`."
+            ),
+        ),
+        TsInterface(interaction.ApprovalRequiredPayload),
+        TsInterface(interaction.ApprovalResolvedPayload),
+        TsAlias(
+            "CheckpointDecision",
+            interaction.CheckpointDecision,
+            doc="The user's settlement of a checkpoint the CEO raised (ask_user).",
+        ),
+        TsInterface(interaction.AskOption),
+        TsInterface(interaction.AskQuestion),
+        TsAlias("CheckpointIntent", interaction.AskCheckpointIntent),
+        TsInterface(interaction.CheckpointRequiredPayload),
+        TsInterface(interaction.CheckpointResolvedPayload),
+        TsAlias("PlanRevisionKind", run.PlanRevisionKind),
+        TsInterface(run.PlanRevision),
+        TsInterface(run.PlanRevisedPayload),
+        TsInterface(run.PlanAgentPayload),
+        TsInterface(run.RunPlanNode),
+        TsAlias("ActKind", run.ActKind),
+        TsInterface(run.RunPlanAct),
+        TsInterface(run.RunPlanPayload),
+        TsAlias("RunKind", run.RunKind),
+        TsAlias("Stance", run.Stance),
+        TsInterface(run.RunStartedPayload),
+        TsInterface(run.ContextBlockWire),
+        TsInterface(run.RunContextPayload),
+        TsInterface(run.RunOutputDeltaPayload),
+        TsInterface(run.RunOutputResetPayload),
+        TsInterface(run.RunReasoningDeltaPayload),
+        TsInterface(run.RunToolProgressPayload),
+        TsAlias("WorkerRunPhase", run.WorkerRunPhase),
+        TsInterface(run.RunSpendPayload),
+        TsInterface(run.RunPhasePayload),
+        TsAlias("EscalationKind", run.EscalationKind),
+        TsAlias("RunFailureKind", run.RunFailureKind),
+        TsInterface(run.RunEscalationPayload),
+        TsInterface(run.RunEscalationGatePayload),
+        TsInterface(interaction.EscalationRequiredPayload),
+        TsInterface(interaction.EscalationResolvedPayload),
+        TsInterface(interaction.InteractionOrphanedPayload),
+        TsInterface(run.CoordinationWaitPayload),
+        TsInterface(run.WorkspaceLockWaitPayload),
+        TsInterface(run.DeskProvisionWaitPayload),
+        TsAlias(
+            "DeliveryState",
+            run.DeliveryState,
+            doc=(
+                "Overall verdict of a delegate batch's delivery reconciliation (交付诚实性):\n"
+                "delivered = 无缺口且有落盘产物; partial = 有产物也有缺口; blocked = 有缺口且\n"
+                "无落盘产物."
+            ),
+        ),
+        TsInterface(run.DeliveryGap),
+        TsInterface(run.DeliveryAction),
+        TsInterface(run.DeliveryArtifact),
+        TsInterface(run.DeliveryStatusPayload),
+        TsInterface(run.UserInterjectionAttachment),
+        TsInterface(run.UserInterjectionAgentMention),
+        TsInterface(run.UserInterjectionPayload),
+        TsInterface(run.TurnQueuedPayload),
+        TsInterface(run.MessageAttachment),
+        TsInterface(run.AgentMention),
+        TsInterface(run.TurnQueueStartedPayload),
+        TsInterface(run.TurnQueueCancelledPayload),
+        TsInterface(run.ResumeDeferredPayload),
+        TsInterface(run.ResumeSettledPayload),
+        TsInterface(run.ExecutionDetachedPayload),
+        TsInterface(run.ExecutionCompletedPayload),
 
-# ── EventType → payload wire model (exhaustive; asserted by tests) ─────────────────────
+        TsInterface(run.UsageBreakdown),
+        TsInterface(run.CostBreakdown),
+        TsAlias(
+            "DebateForm",
+            shared.DebateForm,
+            doc=(
+                "辩论形态成员集单源（``runtime.debate.types.DebateForm``）；"
+                "wire / schema / 标签键同集。"
+            ),
+        ),
+        TsInterface(shared.MotionCardSide),
+        TsInterface(shared.MotionCard),
+        TsInterface(run.RunDebrief),
+        TsInterface(run.RunCompletedPayload),
+        TsInterface(run.RunFailedPayload),
+        TsInterface(run.RunCancelledPayload),
+        TsInterface(run.RunSkippedPayload),
+        TsInterface(run.RunProgressPayload),
+        TsInterface(run.NodeTimingPayload),
+        TsInterface(run.BatchMetricsPayload),
+        TsInterface(debate.DebateSideInfo),
+        TsInterface(debate.DebateSpeechArgument),
+        TsInterface(debate.DebateRoundSide),
+        TsInterface(debate.DebateVerdict),
+        TsInterface(debate.DebateClash),
+        TsInterface(debate.DebateUserInterjection),
+        TsInterface(debate.DebateCrossExamExchange),
+        TsInterface(debate.DebateCrossExam),
+        TsInterface(debate.DebateWitnessExam),
+        TsInterface(debate.DebateWitnessSeat),
+        TsInterface(debate.DebateClosing),
+        TsInterface(debate.DebateRoundScore),
+        TsInterface(debate.EvidenceLedgerEntry),
+        TsInterface(shared.TurnEvidenceLedgerEntry),
+        TsInterface(shared.EvidenceLedgerPayload),
+        TsInterface(debate.DebateRoundInfo),
+        TsInterface(debate.DebateNarrativeRound),
+        TsInterface(debate.DebateHandoffInfo),
+        TsInterface(debate.DebateBriefInfo),
+        TsInterface(debate.DebateResultPayload),
+        TsInterface(debate.DebateRoundStartedPayload),
+        TsInterface(debate.DebateRoundPayload, extends=debate.DebateRoundInfo),
+        TsInterface(chat.TurnCollabMetrics),
+        TsInlineUnion(
+            "TeamBatchStatus",
+            (chat.TeamBatchNoBatch, chat.TeamBatchInFlight, chat.TeamBatchSettled),
+            doc=(
+                "本回合团队状态（turn journal 派生）：no_batch / in_flight / settled。\n"
+                "没派工是确定态，不是信息缺失。worker_count = 本波 kickoff 编制，不含 captain。"
+            ),
+        ),
+        TsInterface(chat.MessageEndUsage),
+        TsInterface(chat.MessageEndPayload),
+        TsInterface(chat.WindowPromptPayload),
+        TsInterface(chat.ErrorContext),
+        TsInterface(chat.ErrorPayload),
+        TsInterface(chat.TitleGeneratedPayload),
+        TsInterface(chat.TurnWarningPayload),
+        TsAlias(
+            "BrowserLiveState",
+            browser.BrowserLiveState,
+            doc=(
+                "团队浏览器直播通道状态（`browser_live_status`）：`started` 有会话且开播；\n"
+                "`no_session` 附着但无直播会话；`session_closed` 观看中的会话被回收/关闭。"
+            ),
+        ),
+        TsInterface(
+            browser.BrowserLiveFramePayload,
+            doc="One live screencast frame on `browser_live_frame`（base64 jpeg + 设备像素尺寸）.",
+        ),
+        TsInterface(browser.BrowserLiveStatusPayload),
+        TsInterface(chat.TurnSavedPayload),
+        TsInterface(shared.Citation),
+        TsInterface(shared.CitationsPayload),
+        TsInterface(workspace.WorkspaceOpRequiredPayload),
+        TsInterface(workspace.ExternalMountRequiredPayload),
+        TsInterface(workspace.HostOpRequiredPayload),
+        TsInterface(workspace.McpOpRequiredPayload),
+        TsInterface(workspace.AutoFolderCreatedPayload),
+        TsInterface(workspace.HandoffSnapshotDonePayload),
+        TsInterface(workspace.HandoffJobStartedPayload),
+        TsInterface(workspace.HandoffApplyResult),
+        TsInterface(workspace.HandoffApplyDonePayload),
+        TsInterface(workspace.WorkspaceSnapshotDonePayload),
+        TsInterface(workspace.WorkspaceSnapshotFailedPayload),
+    )
 
-EVENT_PAYLOAD_MODELS: dict[EventType, type[BaseModel]] = {
-    EventType.MESSAGE_START: chat.MessageStartPayload,
-    EventType.CONTENT_DELTA: chat.ContentDeltaPayload,
-    EventType.CONTENT_RESET: chat.ContentResetPayload,
-    EventType.REASONING_DELTA: chat.ReasoningDeltaPayload,
-    EventType.TOOL_PROGRESS: chat.ToolProgressPayload,
-    EventType.TOOL_USE_PROGRESS: chat.ToolUseProgressPayload,
-    EventType.TOOL_USE_START: chat.ToolUseStartPayload,
-    EventType.TOOL_USE_END: chat.ToolUseEndPayload,
-    EventType.APPROVAL_REQUIRED: interaction.ApprovalRequiredPayload,
-    EventType.APPROVAL_RESOLVED: interaction.ApprovalResolvedPayload,
-    EventType.CHECKPOINT_REQUIRED: interaction.CheckpointRequiredPayload,
-    EventType.CHECKPOINT_RESOLVED: interaction.CheckpointResolvedPayload,
-    EventType.PLAN_REVISED: run.PlanRevisedPayload,
-    EventType.RUN_PLAN: run.RunPlanPayload,
-    EventType.RUN_STARTED: run.RunStartedPayload,
-    EventType.RUN_CONTEXT: run.RunContextPayload,
-    EventType.RUN_OUTPUT_DELTA: run.RunOutputDeltaPayload,
-    EventType.RUN_OUTPUT_RESET: run.RunOutputResetPayload,
-    EventType.RUN_REASONING_DELTA: run.RunReasoningDeltaPayload,
-    EventType.RUN_TOOL_PROGRESS: run.RunToolProgressPayload,
-    EventType.RUN_PHASE: run.RunPhasePayload,
-    EventType.RUN_SPEND: run.RunSpendPayload,
-    EventType.RUN_COMPLETED: run.RunCompletedPayload,
-    EventType.RUN_FAILED: run.RunFailedPayload,
-    EventType.RUN_CANCELLED: run.RunCancelledPayload,
-    EventType.RUN_SKIPPED: run.RunSkippedPayload,
-    EventType.RUN_PROGRESS: run.RunProgressPayload,
-    EventType.BATCH_METRICS: run.BatchMetricsPayload,
-    EventType.RUN_ESCALATION: run.RunEscalationPayload,
-    EventType.RUN_ESCALATION_GATE: run.RunEscalationGatePayload,
-    EventType.ESCALATION_REQUIRED: interaction.EscalationRequiredPayload,
-    EventType.ESCALATION_RESOLVED: interaction.EscalationResolvedPayload,
-    EventType.INTERACTION_ORPHANED: interaction.InteractionOrphanedPayload,
-    EventType.COORDINATION_WAIT: run.CoordinationWaitPayload,
-    EventType.WORKSPACE_LOCK_WAIT: run.WorkspaceLockWaitPayload,
-    EventType.DESK_PROVISION_WAIT: run.DeskProvisionWaitPayload,
-    EventType.DELIVERY_STATUS: run.DeliveryStatusPayload,
-    EventType.USER_INTERJECTION: run.UserInterjectionPayload,
-    EventType.TURN_QUEUED: run.TurnQueuedPayload,
-    EventType.TURN_QUEUE_STARTED: run.TurnQueueStartedPayload,
-    EventType.TURN_QUEUE_CANCELLED: run.TurnQueueCancelledPayload,
-    EventType.RESUME_DEFERRED: run.ResumeDeferredPayload,
-    EventType.RESUME_SETTLED: run.ResumeSettledPayload,
-    EventType.EXECUTION_DETACHED: run.ExecutionDetachedPayload,
-    EventType.EXECUTION_COMPLETED: run.ExecutionCompletedPayload,
-    EventType.DEBATE_RESULT: debate.DebateResultPayload,
-    EventType.DEBATE_ROUND_STARTED: debate.DebateRoundStartedPayload,
-    EventType.DEBATE_ROUND: debate.DebateRoundPayload,
-    EventType.MESSAGE_END: chat.MessageEndPayload,
-    EventType.WINDOW_PROMPT: chat.WindowPromptPayload,
-    EventType.ERROR: chat.ErrorPayload,
-    EventType.TITLE_GENERATED: chat.TitleGeneratedPayload,
-    EventType.TURN_WARNING: chat.TurnWarningPayload,
-    EventType.BROWSER_LIVE_FRAME: browser.BrowserLiveFramePayload,
-    EventType.BROWSER_LIVE_STATUS: browser.BrowserLiveStatusPayload,
-    EventType.TURN_SAVED: chat.TurnSavedPayload,
-    EventType.CITATIONS: shared.CitationsPayload,
-    EventType.EVIDENCE_LEDGER: shared.EvidenceLedgerPayload,
-    EventType.WORKSPACE_OP_REQUIRED: workspace.WorkspaceOpRequiredPayload,
-    EventType.EXTERNAL_MOUNT_REQUIRED: (
-        workspace.ExternalMountRequiredPayload
-    ),
-    EventType.HOST_OP_REQUIRED: workspace.HostOpRequiredPayload,
-    EventType.MCP_OP_REQUIRED: workspace.McpOpRequiredPayload,
-    EventType.AUTO_FOLDER_CREATED: workspace.AutoFolderCreatedPayload,
-    EventType.HANDOFF_SNAPSHOT_DONE: workspace.HandoffSnapshotDonePayload,
-    EventType.HANDOFF_JOB_STARTED: workspace.HandoffJobStartedPayload,
-    EventType.HANDOFF_APPLY_DONE: workspace.HandoffApplyDonePayload,
-    EventType.WORKSPACE_SNAPSHOT_DONE: workspace.WorkspaceSnapshotDonePayload,
-    EventType.WORKSPACE_SNAPSHOT_FAILED: workspace.WorkspaceSnapshotFailedPayload,
-}
+    # ── EventType → payload wire model (exhaustive; asserted by tests) ─────────────────────
+
+    event_payload_models: dict[EventType, type[BaseModel]] = {
+        EventType.MESSAGE_START: chat.MessageStartPayload,
+        EventType.CONTENT_DELTA: chat.ContentDeltaPayload,
+        EventType.CONTENT_RESET: chat.ContentResetPayload,
+        EventType.REASONING_DELTA: chat.ReasoningDeltaPayload,
+        EventType.TOOL_PROGRESS: chat.ToolProgressPayload,
+        EventType.TOOL_USE_PROGRESS: chat.ToolUseProgressPayload,
+        EventType.TOOL_USE_START: chat.ToolUseStartPayload,
+        EventType.TOOL_USE_END: chat.ToolUseEndPayload,
+        EventType.APPROVAL_REQUIRED: interaction.ApprovalRequiredPayload,
+        EventType.APPROVAL_RESOLVED: interaction.ApprovalResolvedPayload,
+        EventType.CHECKPOINT_REQUIRED: interaction.CheckpointRequiredPayload,
+        EventType.CHECKPOINT_RESOLVED: interaction.CheckpointResolvedPayload,
+        EventType.PLAN_REVISED: run.PlanRevisedPayload,
+        EventType.RUN_PLAN: run.RunPlanPayload,
+        EventType.RUN_STARTED: run.RunStartedPayload,
+        EventType.RUN_CONTEXT: run.RunContextPayload,
+        EventType.RUN_OUTPUT_DELTA: run.RunOutputDeltaPayload,
+        EventType.RUN_OUTPUT_RESET: run.RunOutputResetPayload,
+        EventType.RUN_REASONING_DELTA: run.RunReasoningDeltaPayload,
+        EventType.RUN_TOOL_PROGRESS: run.RunToolProgressPayload,
+        EventType.RUN_PHASE: run.RunPhasePayload,
+        EventType.RUN_SPEND: run.RunSpendPayload,
+        EventType.RUN_COMPLETED: run.RunCompletedPayload,
+        EventType.RUN_FAILED: run.RunFailedPayload,
+        EventType.RUN_CANCELLED: run.RunCancelledPayload,
+        EventType.RUN_SKIPPED: run.RunSkippedPayload,
+        EventType.RUN_PROGRESS: run.RunProgressPayload,
+        EventType.BATCH_METRICS: run.BatchMetricsPayload,
+        EventType.RUN_ESCALATION: run.RunEscalationPayload,
+        EventType.RUN_ESCALATION_GATE: run.RunEscalationGatePayload,
+        EventType.ESCALATION_REQUIRED: interaction.EscalationRequiredPayload,
+        EventType.ESCALATION_RESOLVED: interaction.EscalationResolvedPayload,
+        EventType.INTERACTION_ORPHANED: interaction.InteractionOrphanedPayload,
+        EventType.COORDINATION_WAIT: run.CoordinationWaitPayload,
+        EventType.WORKSPACE_LOCK_WAIT: run.WorkspaceLockWaitPayload,
+        EventType.DESK_PROVISION_WAIT: run.DeskProvisionWaitPayload,
+        EventType.DELIVERY_STATUS: run.DeliveryStatusPayload,
+        EventType.USER_INTERJECTION: run.UserInterjectionPayload,
+        EventType.TURN_QUEUED: run.TurnQueuedPayload,
+        EventType.TURN_QUEUE_STARTED: run.TurnQueueStartedPayload,
+        EventType.TURN_QUEUE_CANCELLED: run.TurnQueueCancelledPayload,
+        EventType.RESUME_DEFERRED: run.ResumeDeferredPayload,
+        EventType.RESUME_SETTLED: run.ResumeSettledPayload,
+        EventType.EXECUTION_DETACHED: run.ExecutionDetachedPayload,
+        EventType.EXECUTION_COMPLETED: run.ExecutionCompletedPayload,
+        EventType.DEBATE_RESULT: debate.DebateResultPayload,
+        EventType.DEBATE_ROUND_STARTED: debate.DebateRoundStartedPayload,
+        EventType.DEBATE_ROUND: debate.DebateRoundPayload,
+        EventType.MESSAGE_END: chat.MessageEndPayload,
+        EventType.WINDOW_PROMPT: chat.WindowPromptPayload,
+        EventType.ERROR: chat.ErrorPayload,
+        EventType.TITLE_GENERATED: chat.TitleGeneratedPayload,
+        EventType.TURN_WARNING: chat.TurnWarningPayload,
+        EventType.BROWSER_LIVE_FRAME: browser.BrowserLiveFramePayload,
+        EventType.BROWSER_LIVE_STATUS: browser.BrowserLiveStatusPayload,
+        EventType.TURN_SAVED: chat.TurnSavedPayload,
+        EventType.CITATIONS: shared.CitationsPayload,
+        EventType.EVIDENCE_LEDGER: shared.EvidenceLedgerPayload,
+        EventType.WORKSPACE_OP_REQUIRED: workspace.WorkspaceOpRequiredPayload,
+        EventType.EXTERNAL_MOUNT_REQUIRED: (
+            workspace.ExternalMountRequiredPayload
+        ),
+        EventType.HOST_OP_REQUIRED: workspace.HostOpRequiredPayload,
+        EventType.MCP_OP_REQUIRED: workspace.McpOpRequiredPayload,
+        EventType.AUTO_FOLDER_CREATED: workspace.AutoFolderCreatedPayload,
+        EventType.HANDOFF_SNAPSHOT_DONE: workspace.HandoffSnapshotDonePayload,
+        EventType.HANDOFF_JOB_STARTED: workspace.HandoffJobStartedPayload,
+        EventType.HANDOFF_APPLY_DONE: workspace.HandoffApplyDonePayload,
+        EventType.WORKSPACE_SNAPSHOT_DONE: workspace.WorkspaceSnapshotDonePayload,
+        EventType.WORKSPACE_SNAPSHOT_FAILED: workspace.WorkspaceSnapshotFailedPayload,
+    }
+
+    return ts_exports, event_payload_models
+
+
+def __getattr__(name: str):
+    if name in ("TS_EXPORTS", "EVENT_PAYLOAD_MODELS"):
+        ts_exports, event_payload_models = _build_registry()
+        globals()["TS_EXPORTS"] = ts_exports
+        globals()["EVENT_PAYLOAD_MODELS"] = event_payload_models
+        return globals()[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))
+
 
 __all__ = [
     "EVENT_PAYLOAD_MODELS",

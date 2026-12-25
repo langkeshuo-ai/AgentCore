@@ -183,6 +183,16 @@ async def test_resolve_assist_credentials_platform_missing_key_raises(monkeypatc
 # --- log context (per-call quota gate reads user_id off contextvars) ---
 
 
+class _FakeSession:
+    """Minimal request-session stub recording whether close() was called."""
+
+    def __init__(self) -> None:
+        self.closed = False
+
+    async def close(self) -> None:
+        self.closed = True
+
+
 async def test_rewrite_for_user_binds_billing_context(monkeypatch):
     """The whole billing envelope this path has, bound around the call (STD-A2).
 
@@ -214,8 +224,9 @@ async def test_rewrite_for_user_binds_billing_context(monkeypatch):
     class _User:
         user_id = "u-42"
 
+    session = _FakeSession()
     out = await rewrite_mod.rewrite_selection_for_user(
-        session=object(),  # type: ignore[arg-type]
+        session=session,  # type: ignore[arg-type]
         user=_User(),  # type: ignore[arg-type]
         cost_repo=object(),  # type: ignore[arg-type]
         data=RewriteInput(selection="原文", instruction="改"),
@@ -229,3 +240,36 @@ async def test_rewrite_for_user_binds_billing_context(monkeypatch):
     # Scoped bind: the ids must not leak past the call.
     assert get_log_value("user_id") == ""
     assert get_log_value("cost_role") == ""
+    assert session.closed is True
+
+
+async def test_rewrite_for_user_closes_session_before_llm(monkeypatch):
+    """LLM 网络调用发生时请求级 DB session 已关闭（P1-2）。"""
+    session = _FakeSession()
+    seen: dict[str, bool] = {}
+
+    class _Provider:
+        async def complete(self, request: LLMRequest) -> LLMResponse:
+            seen["closed_during_llm"] = session.closed
+            return LLMResponse(content="改写后")
+
+    async def _fake_credentials(**kwargs):
+        assert session.closed is False
+        return None
+
+    monkeypatch.setattr(rewrite_mod, "_resolve_assist_credentials", _fake_credentials)
+    monkeypatch.setattr(rewrite_mod, "build_provider", lambda creds: _Provider())
+    monkeypatch.setattr(rewrite_mod, "resolve_user_model", lambda creds: "deepseek-v4-flash")
+
+    class _User:
+        user_id = "u-42"
+
+    out = await rewrite_mod.rewrite_selection_for_user(
+        session=session,  # type: ignore[arg-type]
+        user=_User(),  # type: ignore[arg-type]
+        cost_repo=object(),  # type: ignore[arg-type]
+        data=RewriteInput(selection="原文", instruction="改"),
+    )
+    assert out == "改写后"
+    assert seen["closed_during_llm"] is True
+    assert session.closed is True

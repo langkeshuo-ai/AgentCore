@@ -15,22 +15,9 @@ import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
-import httpx
-from pydantic import BaseModel
-
 from agentcore.config import settings
 from agentcore.core.logging import get_logger
-from agentcore.core.net import (
-    SEARCH_TIMEOUT,
-    WEB_CONNECT_TIMEOUT,
-    EgressError,
-    outbound_async_client,
-)
-from agentcore.tools.builtin.web.cloud_fallback import (
-    get_inference_search_credentials,
-    inference_web_search_url,
-)
-from agentcore.tools.builtin.web.deepseek import DEEPSEEK_SEARCH_BASE_URL
+from agentcore.search.route_view import SearchRouteView
 
 logger = get_logger(__name__)
 
@@ -65,14 +52,6 @@ class SearchTarget:
         return self.provider_id or self.protocol
 
 
-class SearchRouteView(BaseModel):
-    """Sidecar-visible route. Never includes an API key or a direct URL."""
-
-    kind: Literal["platform", "provider"]
-    protocol: Literal["searxng", "deepseek"]
-    provider_id: str | None = None
-
-
 def platform_target() -> SearchTarget:
     return SearchTarget(
         kind="platform",
@@ -91,6 +70,8 @@ def route_from_target(target: SearchTarget) -> SearchRouteView:
 
 
 def target_from_route(payload: dict[str, Any]) -> SearchTarget:
+    from agentcore.core.net import EgressError
+
     kind = payload.get("kind")
     protocol = payload.get("protocol")
     if kind not in ("platform", "provider") or protocol not in (SEARXNG, DEEPSEEK):
@@ -105,6 +86,8 @@ def target_from_route(payload: dict[str, Any]) -> SearchTarget:
 
 def inference_search_route_url(base_url: str) -> str:
     """``GET …/v1/inference/search_route`` beside the cloud web_search POST."""
+    from agentcore.tools.builtin.web.cloud_fallback import inference_web_search_url
+
     search_url = inference_web_search_url(base_url)
     suffix = "/web_search"
     if search_url.endswith(suffix):
@@ -114,6 +97,8 @@ def inference_search_route_url(base_url: str) -> str:
 
 async def resolve_search_target(user_id: str) -> SearchTarget:
     """Target for this search. Sidecar reads the cloud; the server reads the user row."""
+    from agentcore.tools.builtin.web.cloud_fallback import get_inference_search_credentials
+
     creds = get_inference_search_credentials()
     if creds is not None:
         return await _fetch_remote_target(creds.api_key, creds.base_url, creds.extra_headers)
@@ -133,6 +118,7 @@ async def account_search_target(user_id: str) -> SearchTarget:
     from agentcore.db.repositories import UserRepository
     from agentcore.db.repositories.search import UserSearchProviderRepository
     from agentcore.llm.provider_service import load_official_deepseek_provider
+    from agentcore.tools.builtin.web.deepseek import DEEPSEEK_SEARCH_BASE_URL
 
     async with async_session_factory() as session:
         user = await UserRepository(session).get_by_id(user_id)
@@ -160,6 +146,15 @@ async def _fetch_remote_target(
     base_url: str,
     extra_headers: dict[str, str] | None,
 ) -> SearchTarget:
+    import httpx
+
+    from agentcore.core.net import (
+        SEARCH_TIMEOUT,
+        WEB_CONNECT_TIMEOUT,
+        EgressError,
+        outbound_async_client,
+    )
+
     url = inference_search_route_url(base_url)
     headers = {
         "Authorization": f"Bearer {api_key}",

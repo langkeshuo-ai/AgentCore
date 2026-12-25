@@ -34,6 +34,12 @@ class EngineSettings(BaseModel):
     # runs/constants.py::MAX_PARALLEL_DELEGATIONS，值同步为 12）。
     engine_max_parallel_delegations: int = 12
 
+    # 进程级 LLM 并发准入上限（所有 provider / leaf 共享）。0 = 关闭（默认，保持
+    # 现有行为）；>0 时每个 complete/stream 在发起上游请求前获取槽位，结束/失败/
+    # 取消后释放。单 plan 预算管不到多会话/多后台任务同时打同一上游，真实配额与
+    # 429 压测后再决定是否设默认值。
+    engine_max_global_llm_concurrency: int = 0
+
     # Retired sliding-clear knobs (not on ``build_request_window``). Settings
     # remain so library projections / tests stay byte-stable. Same-window rewrite
     # is window compact only.

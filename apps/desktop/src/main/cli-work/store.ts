@@ -4,13 +4,14 @@
  * 同一文件保存事项、助手角色与派活任务；所有修改经串行锁在草稿副本上完成后再
  * 临时文件 + rename 原子落盘，失败不污染内存状态。id 校验防止非法编号进入数据。
  */
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type {
   LocalWorkAssistant,
   LocalWorkItem,
   LocalWorkTask,
 } from "@shared/local-work-contract";
+import { writeFileAtomic } from "../atomic-file";
 
 const WORK_VERSION = 1 as const;
 
@@ -71,23 +72,6 @@ function isValidState(value: unknown): value is LocalWorkState {
     return false;
   }
   return true;
-}
-
-let tmpSeq = 0;
-function tmpPathFor(target: string): string {
-  tmpSeq += 1;
-  return `${target}.${process.pid}-${tmpSeq}.tmp`;
-}
-
-async function writeFileAtomic(target: string, data: string): Promise<void> {
-  const tmp = tmpPathFor(target);
-  try {
-    await writeFile(tmp, data, "utf-8");
-    await rename(tmp, target);
-  } catch (err) {
-    await unlink(tmp).catch(() => undefined);
-    throw err;
-  }
 }
 
 export class LocalWorkStore {

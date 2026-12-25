@@ -23,6 +23,10 @@ import {
 } from "./scripts/release-channel.mjs";
 
 const root = dirname(fileURLToPath(import.meta.url));
+const localBuild = process.env.AGENTCORE_DESKTOP_LOCAL_BUILD === "1";
+if (localBuild && (process.platform !== "win32" || process.arch !== "x64")) {
+  throw new Error("Local packaging supports Windows x64 only");
+}
 const identity = resolveReleaseIdentity(
   parseReleaseChannel(process.env.DESKTOP_RELEASE_CHANNEL),
 );
@@ -50,7 +54,7 @@ const config = {
 
   // out/ 是 electron-vite 自包含产物：renderer 已 bundle；main/preload 的 JS 依赖也打进
   // out/（它们在 package.json devDependencies）。asar 里的 node_modules 只收
-  // `dependencies`——现仅原生模块 node-pty。shoot 截图在 shoot-out/（须在 out/ 外）；
+  // `dependencies`——包括 node-pty 和本地 PostgreSQL 运行依赖。shoot 截图在 shoot-out/（须在 out/ 外）；
   // 下列排除为历史/防御性规则，防止旧路径或手误产物再次进包。
   files: [
     "out/**",
@@ -63,6 +67,9 @@ const config = {
 
   // node-pty 原生 .node / conpty DLL 不可进 asar（运行时 dlopen 失败）；解包到 app.asar.unpacked。
   asarUnpack: ["**/node_modules/node-pty/**"],
+  // embedded-postgres resolves binaries relative to import.meta.url, then uses spawn.
+  // Only the opt-in local build is unarchived: pg bin/lib/share stay on real paths.
+  ...(localBuild ? { asar: false } : {}),
 
   // node-pty 官方 prebuilds 走 N-API，Electron ABI 可直接加载；打包时勿强制 node-gyp
   // rebuild（本机缺 Spectre 缓解库时会失败）。asarUnpack 见上。
@@ -89,6 +96,10 @@ const config = {
       to: "7z",
       filter: ["**/*"],
     },
+    ...(localBuild ? [
+      { from: "resources/api-runtime", to: "api-runtime" },
+      { from: "out/renderer", to: "local-renderer", filter: ["**/*", "!**/*.map"] },
+    ] : []),
   ],
 
   // Artifact slug is ASCII `AgentCore` for both channels（CDN/官网文件名约定单一）；

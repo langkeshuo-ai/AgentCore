@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,6 +37,29 @@ class FriendRepository:
             )
         )
         return result.scalar_one_or_none() is not None
+
+    async def friend_ids_among(
+        self, user_id: str, other_ids: Sequence[str]
+    ) -> set[str]:
+        """Which of ``other_ids`` are already friends with ``user_id`` (one query).
+
+        Batch sibling of :meth:`are_friends` for the friend-request inbox self-heal.
+        """
+        ids = [uid for uid in dict.fromkeys(other_ids) if uid and uid != user_id]
+        if not ids:
+            return set()
+        result = await self._session.execute(
+            select(Friendship.user_a_id, Friendship.user_b_id).where(
+                or_(
+                    and_(Friendship.user_a_id == user_id, Friendship.user_b_id.in_(ids)),
+                    and_(Friendship.user_b_id == user_id, Friendship.user_a_id.in_(ids)),
+                )
+            )
+        )
+        out: set[str] = set()
+        for a, b in result.all():
+            out.add(b if a == user_id else a)
+        return out
 
     async def list_friend_ids(self, user_id: str) -> Sequence[str]:
         result = await self._session.execute(

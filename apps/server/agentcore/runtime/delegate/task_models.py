@@ -35,7 +35,7 @@ TASK_MODEL_SCHEMA_PROPS: dict[str, dict[str, object]] = {
     "model": {
         "type": "string",
         "description": (
-            "本节点模型：目录身份 @platform/{id} 或 @byok/{provider_id}/{id}，"
+            "本节点模型：目录身份 @magpie/{id}、@byok/{provider_id}/{id} 或云端 @platform/{id}，"
             "或可读提及。空=跟组合 Worker 槽。"
         ),
     },
@@ -139,7 +139,7 @@ async def prepare_task_model_fields(
             if cat is None:
                 errors.append(f"{where}.model {DELEGATE_CATALOG_UNAVAILABLE}")
                 continue
-            prefer = ident.origin if ident.origin in ("platform", "byok") else None
+            prefer = ident.origin if ident.origin in ("platform", "byok", "magpie") else None
             result = resolve_model_mention(
                 ident.model,
                 cat,

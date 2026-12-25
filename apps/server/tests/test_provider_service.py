@@ -55,9 +55,19 @@ def _user(**kwargs):
     return SimpleNamespace(**defaults)
 
 
+class _FakeSession:
+    """Minimal request-session stub recording whether close() was called."""
+
+    def __init__(self) -> None:
+        self.closed = False
+
+    async def close(self) -> None:
+        self.closed = True
+
+
 @pytest.fixture
 def service():
-    svc = LlmProviderService(MagicMock())
+    svc = LlmProviderService(_FakeSession())
     svc._repo = MagicMock()
     svc._users = MagicMock()
     svc._profiles = MagicMock()
@@ -341,6 +351,40 @@ async def test_test_provider_records_active_and_tools(service):
     assert start["base_url"] == "https://api.openai.com/v1"
     ok = next(c for c in caps if c.get("event") == "llm_provider.test.ok")
     assert ok["supports_tools"] is True
+
+
+async def test_test_provider_closes_session_during_connectivity_probe(service):
+    """连通性探测（LLM 网络调用）发生时请求级 DB session 已关闭（P1-2）。"""
+    service._repo.get = AsyncMock(
+        side_effect=[
+            _row(api_key_enc=b"x"),
+            _row(api_key_enc=b"x", status="active", supports_tools=True),
+        ]
+    )
+    creds = LLMCredentials(
+        api_key="sk-abc", base_url="https://api.openai.com/v1", default_model="gpt-4o"
+    )
+    seen: dict[str, bool] = {}
+
+    class _ProbeProvider(_FakeProbeProvider):
+        async def list_models(self) -> list[str]:
+            seen["closed_during_probe"] = service._session.closed
+            return await super().list_models()
+
+    fake = _ProbeProvider(model_ids=["gpt-4o"], supports_tools=True)
+    with (
+        patch(
+            "agentcore.llm.provider_service.resolve_provider_credentials",
+            AsyncMock(return_value=creds),
+        ),
+        patch("agentcore.llm.provider_service.build_provider", return_value=fake),
+        patch.object(service, "_encryptor", return_value=_enc()),
+    ):
+        view = await service.test_provider("u1", "prov-1")
+    assert seen["closed_during_probe"] is True
+    assert service._session.closed is True
+    assert view.status == "active"
+    service._repo.update_status.assert_awaited_once_with("prov-1", "active")
 
 
 async def test_create_custom_origin_url_persists_v1(service):

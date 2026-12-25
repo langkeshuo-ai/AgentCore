@@ -16,8 +16,6 @@ import asyncio
 from datetime import timedelta
 from pathlib import Path
 
-from sqlalchemy import select
-
 from agentcore.config import settings
 from agentcore.core.logging import get_logger
 from agentcore.storage import SnapshotRef, StorageProvider, build_storage_provider
@@ -67,6 +65,8 @@ async def collect_pinned_system_snapshot_ids(
     baselines that are still inside the system TTL (count cap ∧ age). Older
     ``messages.baseline_snapshot_id`` values are not pins.
     """
+    from sqlalchemy import select
+
     from agentcore.db.base import async_session_factory
     from agentcore.db.models import Conversation, HandoffJob, Message
 

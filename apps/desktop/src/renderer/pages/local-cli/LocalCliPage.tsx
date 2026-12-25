@@ -1,4 +1,5 @@
 import { Badge, Button, EmptyHint, Input, Select } from "@/components/ui";
+import { errorMessage } from "@/lib/errMsg";
 import {
   LOCAL_CLI_MAX_PANES,
   type LocalCliPaneLayout,
@@ -60,11 +61,6 @@ const LOCAL_CLI_TABS: readonly {
   { id: "settings", label: "设置", icon: Settings },
 ];
 
-function errorMessage(err: unknown): string {
-  if (err instanceof Error && err.message) return err.message;
-  return "本地 CLI 操作失败";
-}
-
 export function LocalCliPage() {
   const { sessionId } = useParams<{ sessionId?: string }>();
   const navigate = useNavigate();
@@ -100,7 +96,7 @@ export function LocalCliPage() {
       const list = await api.listSessions();
       setSessions(list);
     } catch (err) {
-      setError(errorMessage(err));
+      setError(errorMessage(err, "本地 CLI 操作失败"));
     }
   }, [api]);
 
@@ -110,7 +106,7 @@ export function LocalCliPage() {
       const list = await fsApi.listRoots();
       setRoots(list.filter((root) => Boolean(root.absPath) && !root.missing));
     } catch (err) {
-      setError(errorMessage(err));
+      setError(errorMessage(err, "本地 CLI 操作失败"));
     }
   }, [fsApi]);
 
@@ -124,7 +120,7 @@ export function LocalCliPage() {
     void api
       .capabilities()
       .then(setCapabilityReport)
-      .catch((err) => setError(errorMessage(err)));
+      .catch((err) => setError(errorMessage(err, "本地 CLI 操作失败")));
   }, [api, loadRoots, refreshSessions]);
 
   useEffect(() => {
@@ -159,7 +155,7 @@ export function LocalCliPage() {
       const picked = list.find((root) => root.id === result.root.id);
       if (picked?.absPath) setCwd(picked.absPath);
     } catch (err) {
-      setError(errorMessage(err));
+      setError(errorMessage(err, "本地 CLI 操作失败"));
     }
   }
 
@@ -200,7 +196,7 @@ export function LocalCliPage() {
       await refreshSessions();
       navigate(`/local-cli/${created.session.id}`);
     } catch (err) {
-      setError(errorMessage(err));
+      setError(errorMessage(err, "本地 CLI 操作失败"));
     } finally {
       setCreating(false);
     }

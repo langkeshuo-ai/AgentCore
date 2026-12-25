@@ -4,27 +4,23 @@ Kept in one private module so the domain route modules (crud / messages / handof
 / …) can share the owner-scoping guards and the pre-turn billing gate.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from agentcore.billing.gate import preflight_llm_credentials
 from agentcore.core.errors import BYOK_KEY_REQUIRED_MESSAGE, AuthorizationError, NotFoundError
-from agentcore.db.models import Conversation, User
-from agentcore.db.repositories import (
-    ConversationRepository,
-    CostEventRepository,
-    UserLlmProviderRepository,
-)
-from agentcore.llm.resolve import (
-    LLMCredentials,
-    ModelSelection,
-    platform_llm_credentials,
-    resolve_account_default_model,
-    resolve_conversation_model_selection,
-)
-from agentcore.llm.tools_gate import TOOLS_SOFT_GATE_WARNING
-from agentcore.runtime.events import EventSink, turn_warning
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.models import Conversation, User
+    from agentcore.db.repositories import (
+        ConversationRepository,
+        CostEventRepository,
+    )
+    from agentcore.llm.resolve import LLMCredentials, ModelSelection
+    from agentcore.runtime.events import EventSink
 
 
 @dataclass(frozen=True)
@@ -38,6 +34,8 @@ class TurnPreflightResult:
 
 def emit_preflight_warnings(sink: EventSink, preflight: TurnPreflightResult) -> None:
     """Push soft-gate hints onto the SSE stream before the pipeline task starts."""
+    from agentcore.runtime.events import turn_warning
+
     for warning in preflight.warnings:
         sink.emit(turn_warning(warning))
 
@@ -95,6 +93,9 @@ async def _tools_support_warnings(
     """
     if not needs_tools or not provider_id:
         return []
+    from agentcore.db.repositories import UserLlmProviderRepository
+    from agentcore.llm.tools_gate import TOOLS_SOFT_GATE_WARNING
+
     row = await UserLlmProviderRepository(session).get(provider_id, user_id=user_id)
     if row is not None and row.supports_tools is False:
         return [TOOLS_SOFT_GATE_WARNING]
@@ -119,6 +120,13 @@ async def _preflight_turn_llm(
     When ``needs_tools`` (delegate / debate turn) and probe recorded
     ``supports_tools=False``, a warning is returned — soft gate only, never a 400.
     """
+    from agentcore.billing.gate import preflight_llm_credentials
+    from agentcore.llm.resolve import (
+        platform_llm_credentials,
+        resolve_account_default_model,
+        resolve_conversation_model_selection,
+    )
+
     if conv is not None:
         selection = await resolve_conversation_model_selection(session, conv, user.user_id)
     else:
@@ -151,6 +159,8 @@ async def _selection_supports_tools(
     """The probed tool-support hint for the turn's resolved provider (None if platform)."""
     if selection.provider_id is None:
         return None
+    from agentcore.db.repositories import UserLlmProviderRepository
+
     row = await UserLlmProviderRepository(session).get(selection.provider_id, user_id=user_id)
     return row.supports_tools if row is not None else None
 
@@ -168,6 +178,8 @@ async def _preflight_owned_chat_turn(
     after this returns and before opening the SSE stream so the pooled connection
     is not held for minutes.
     """
+    from agentcore.db.repositories import ConversationRepository, CostEventRepository
+
     conv_repo = ConversationRepository(session)
     cost_repo = CostEventRepository(session)
     conv = await conv_repo.get_by_id(conversation_id, user_id=user.user_id)

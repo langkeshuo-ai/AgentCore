@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
+from agentcore.config.local import is_local_mode
 from agentcore.llm.model_ref import format_model_ref, parse_model_input
 from agentcore.llm.profiles import PLATFORM_PROVIDER_SENTINEL
 from agentcore.llm.turn_catalog import DEBATE_CATALOG_UNAVAILABLE
@@ -26,7 +27,7 @@ if TYPE_CHECKING:
     from agentcore.llm.provider.protocol import LLMProvider
     from agentcore.runtime.debate.types import DebateConfig
 
-ModelOrigin = Literal["platform", "byok"]
+ModelOrigin = Literal["platform", "byok", "magpie"]
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,10 @@ class ModelIdentity:
         ident = self.normalized()
         if ident.is_empty():
             return ""
+        if is_local_mode() and ident.origin in {"magpie", "byok"}:
+            return ident.ref()
+        if ident.origin == "magpie" and not ident.provider_id:
+            return ident.model
         if ident.origin == "platform":
             return f"{PLATFORM_PROVIDER_SENTINEL}/{ident.model}"
         if ident.origin == "byok" and ident.provider_id:
@@ -69,6 +74,8 @@ class ModelIdentity:
             return ""
         if ident.origin == "platform":
             return PLATFORM_PROVIDER_SENTINEL
+        if ident.origin == "magpie":
+            return "@magpie"
         return ident.provider_id if ident.origin == "byok" else ""
 
     def matches(self, other: ModelIdentity) -> bool:
@@ -112,9 +119,9 @@ def coerce_identity(ident: ModelIdentity) -> tuple[ModelIdentity, str]:
 def debate_needs_model_catalog(config: DebateConfig, *, cross_model: bool) -> bool:
     """True when the plan must read the catalog (cross-model, a named side, or a named judge).
 
-    Empty identities and no flag is a same-model field: do not fetch.
+    Hosted empty identities and no flag need no catalog; local defaults must verify availability.
     """
-    if cross_model:
+    if is_local_mode() or cross_model:
         return True
     named_mod = ModelIdentity(
         model=getattr(config, "moderator_model", "") or "",
@@ -145,13 +152,12 @@ def identity_shape_error(ident: ModelIdentity, *, where: str = "model") -> str:
     ident = ident.normalized()
     if ident.is_empty():
         return ""
-    if ident.origin not in ("platform", "byok"):
+    if ident.origin not in ("platform", "byok", "magpie"):
         return ""
+    if ident.origin == "magpie" and ident.provider_id:
+        return f"{where} Magpie 模型不能带 provider_id。"
     if ident.origin == "byok" and not ident.provider_id:
-        return (
-            f"{where} 须抄写完整目录身份 @byok/{{provider_id}}/{{model}}，"
-            "或只填可消歧提及。"
-        )
+        return f"{where} 须抄写完整目录身份 @byok/{{provider_id}}/{{model}}，或只填可消歧提及。"
     if not ident.route_key():
         return f"{where} 无法编成路由键。"
     return ""
@@ -197,10 +203,7 @@ def infer_utterance_origin_preference(*texts: str) -> ModelOrigin | None:
         if not raw:
             continue
         lower = raw.lower()
-        if any(
-            k in lower
-            for k in ("byok", "自备密钥", "自己的密钥", "我的密钥", "自备 key")
-        ):
+        if any(k in lower for k in ("byok", "自备密钥", "自己的密钥", "我的密钥", "自备 key")):
             return "byok"
         if "平台的" in raw or "用平台" in raw or "平台模型" in raw:
             return "platform"
@@ -226,19 +229,9 @@ def side_route_model(side: DebateSide, *, turn_model: str = "") -> str:
 
 def priced_model_from_route(route_or_model: str) -> str:
     """计费用裸 model：剥 platform/ 或 BYOK provider_id/ 前缀；保留 doubao/ 等厂商键。"""
-    raw = (route_or_model or "").strip()
-    if "/" not in raw:
-        return raw
-    prefix, _, rest = raw.partition("/")
-    if not rest:
-        return raw
-    if prefix == PLATFORM_PROVIDER_SENTINEL:
-        return rest
-    from agentcore.llm.pricing import _VENDOR_PREFIXES
+    from agentcore.runtime.costing import _priced_model_from_route
 
-    if prefix in _VENDOR_PREFIXES:
-        return raw
-    return rest
+    return _priced_model_from_route(route_or_model)
 
 
 def identity_from_route_key(route_or_model: str) -> ModelIdentity:
@@ -250,6 +243,11 @@ def identity_from_route_key(route_or_model: str) -> ModelIdentity:
     raw = (route_or_model or "").strip()
     if not raw:
         return ModelIdentity()
+    parsed = parse_model_input(raw)
+    if parsed.kind == "ref":
+        return ModelIdentity(parsed.model, parsed.origin, parsed.provider_id).normalized()
+    if is_local_mode():
+        return ModelIdentity(model=raw, origin="magpie")
     if "/" not in raw:
         return ModelIdentity(model=raw)
     prefix, _, rest = raw.partition("/")
@@ -280,9 +278,15 @@ def _available_entries(catalog: ModelCatalog) -> list[ModelCatalogEntry]:
     return [e for e in catalog.models if e.available]
 
 
-def candidate_from_entry(
-    entry: ModelCatalogEntry, *, side_key: str = ""
-) -> dict[str, Any]:
+def _available_magpie_entries(catalog: ModelCatalog) -> list[ModelCatalogEntry]:
+    return list(
+        {
+            _entry_identity(e): e for e in _available_entries(catalog) if e.origin == "magpie"
+        }.values()
+    )
+
+
+def candidate_from_entry(entry: ModelCatalogEntry, *, side_key: str = "") -> dict[str, Any]:
     """错误载荷候选行（ref 为可抄写身份；origin/provider_id 仍作行属性）。"""
     ident = _entry_identity(entry)
     row: dict[str, Any] = {
@@ -302,7 +306,7 @@ def needs_mention_resolve(ident: ModelIdentity) -> bool:
     ident = ident.normalized()
     if ident.is_empty():
         return False
-    if ident.origin not in ("platform", "byok"):
+    if ident.origin not in ("platform", "byok", "magpie"):
         return True
     return ident.origin == "byok" and not ident.provider_id
 
@@ -341,9 +345,7 @@ def _strip_platform_prefix(mention: str) -> tuple[str, ModelOrigin | None]:
         return "", None
     lower = raw.lower()
     for prefix in ("平台", "platform"):
-        matched = raw.startswith(prefix) or (
-            prefix.isascii() and lower.startswith(prefix.lower())
-        )
+        matched = raw.startswith(prefix) or (prefix.isascii() and lower.startswith(prefix.lower()))
         if not matched:
             continue
         rest = raw[len(prefix) :]
@@ -392,15 +394,12 @@ def resolve_model_mention(
             ok=False,
             error="模型提及为空，无法消歧。",
             candidates=tuple(
-                candidate_from_entry(e, side_key=side_key)
-                for e in _available_entries(catalog)
+                candidate_from_entry(e, side_key=side_key) for e in _available_entries(catalog)
             ),
         )
 
     available = _available_entries(catalog)
-    pool = (
-        [e for e in available if e.origin == prefer] if prefer else list(available)
-    )
+    pool = [e for e in available if e.origin == prefer] if prefer else list(available)
     text_l = text.lower()
     hits: list[ModelCatalogEntry] = []
     seen: set[tuple[str, str, str]] = set()
@@ -419,8 +418,11 @@ def resolve_model_mention(
         if (e.display_name or "").strip().lower() == text_l:
             _add(e)
             continue
-        if _is_deepseek_family(text) and "/" not in text and (
-            _is_deepseek_family(e.id) or _is_deepseek_family(e.display_name or "")
+        if (
+            not is_local_mode()
+            and _is_deepseek_family(text)
+            and "/" not in text
+            and (_is_deepseek_family(e.id) or _is_deepseek_family(e.display_name or ""))
         ):
             _add(e)
 
@@ -429,9 +431,7 @@ def resolve_model_mention(
 
     label = where or (f"sides[`{side_key}`]" if side_key else "model")
     cand_src = hits if hits else (pool if pool else available)
-    candidates = tuple(
-        candidate_from_entry(e, side_key=side_key) for e in cand_src
-    )
+    candidates = tuple(candidate_from_entry(e, side_key=side_key) for e in cand_src)
     if not hits:
         tip = (
             f"{label} 提及「{mention}」在可用目录中零匹配"
@@ -456,7 +456,14 @@ def resolve_default_matchup(
     """默认对阵：PLATFORM_MODELS[0] vs [1]；否则 1 平台 + BYOK DeepSeek；凑不齐 → None.
 
     ``prepare_debate_model_plan(cross_model=True)`` 在各方 model 皆空时真调本函数写回双方。
+    本地仅在恰好两个不同的可用 Magpie 身份时默认对阵。
     """
+    if is_local_mode():
+        candidates = _available_magpie_entries(catalog)
+        if len(candidates) == 2:
+            return _entry_identity(candidates[0]), _entry_identity(candidates[1])
+        return None
+
     from agentcore.billing.preference import platform_model_allowlist
 
     available = _available_entries(catalog)
@@ -498,7 +505,23 @@ def resolve_moderator_identity(
     **不要求中立、可与辩手同模**——不再因辩手已占用而跳过。``debater_identities``
     保留入参兼容调用方，不参与过滤。目录只剩一模型时 ``same_model_debate=True``。
     用户点名裁判走 :func:`prepare_debate_model_plan` 消歧，不经本函数。
+    本地跟随已选且可用的 Magpie 或 BYOK 主模型；未指定时仅允许唯一 Magpie 候选。
     """
+    if is_local_mode():
+        candidates = [_entry_identity(e) for e in _available_magpie_entries(catalog)]
+        if not turn_main.is_empty():
+            main, error = coerce_identity(turn_main)
+            available = [
+                _entry_identity(e) for e in _available_entries(catalog)
+                if e.origin in {"byok", "magpie"}
+            ]
+            if not error and main in available:
+                return ModeratorResolution(main, same_model_debate=len(set(available)) == 1)
+            return ModeratorResolution(identity=ModelIdentity())
+        if len(candidates) == 1:
+            return ModeratorResolution(candidates[0], same_model_debate=True)
+        return ModeratorResolution(identity=ModelIdentity())
+
     from agentcore.billing.preference import platform_model_allowlist
 
     _ = debater_identities  # 兼容保留；不再「避开辩手」
@@ -572,17 +595,13 @@ async def validate_identity_in_catalog(
     if catalog is None:
         if session is None:
             return f"{where} 无法校验目录（缺少 session）。"
-        catalog = await resolve_model_catalog(
-            session, user_id, enabled_refs=enabled_refs
-        )
+        catalog = await resolve_model_catalog(session, user_id, enabled_refs=enabled_refs)
 
     want_provider = ident.provider_id if ident.origin == "byok" else None
     exact = [
         e
         for e in catalog.models
-        if e.id == ident.model
-        and e.origin == ident.origin
-        and e.provider_id == want_provider
+        if e.id == ident.model and e.origin == ident.origin and e.provider_id == want_provider
     ]
     if exact and any(e.available for e in exact):
         return ""
@@ -604,8 +623,7 @@ async def validate_identity_in_catalog(
         if ok:
             return ""
     return (
-        f"{where} 目录未命中：{format_identity_fields(ident)}"
-        "。请改选目录内模型，禁止 silent 回退。"
+        f"{where} 目录未命中：{format_identity_fields(ident)}。请改选目录内模型，禁止 silent 回退。"
     )
 
 
@@ -643,6 +661,8 @@ async def prepare_debate_model_plan(
     turn_main = ModelIdentity(
         model=turn_model, origin=turn_origin, provider_id=turn_provider_id
     ).normalized()
+    if is_local_mode() and not turn_main.origin and not turn_main.provider_id:
+        turn_main = identity_from_route_key(turn_model)
     utterance_prefer = infer_utterance_origin_preference(
         user_message, getattr(config, "motion", "") or ""
     )
@@ -654,9 +674,15 @@ async def prepare_debate_model_plan(
             return DEBATE_CATALOG_UNAVAILABLE
         matchup = resolve_default_matchup(catalog)
         if matchup is None:
-            config.model_candidates = [
-                candidate_from_entry(e) for e in _available_entries(catalog)
-            ]
+            if is_local_mode():
+                config.model_candidates = [
+                    candidate_from_entry(e) for e in _available_magpie_entries(catalog)
+                ]
+                return (
+                    "cross_model=true 需要恰好两个不同且可用的 Magpie 模型才能默认对阵。"
+                    "请从 Magpie 目录明确填写双方的 @magpie/… 身份。"
+                )
+            config.model_candidates = [candidate_from_entry(e) for e in _available_entries(catalog)]
             return (
                 "cross_model=true 但目录凑不出默认跨模型对阵"
                 "（需平台 allowlist≥2，或 1 平台 + BYOK DeepSeek）。"
@@ -686,7 +712,7 @@ async def prepare_debate_model_plan(
         if catalog is None:
             return DEBATE_CATALOG_UNAVAILABLE
         prefer: ModelOrigin | None = None
-        if ident.origin in ("platform", "byok"):
+        if ident.origin in ("platform", "byok", "magpie"):
             prefer = ident.origin  # type: ignore[assignment]
         result = resolve_model_mention(
             ident.model,
@@ -736,7 +762,7 @@ async def prepare_debate_model_plan(
             if catalog is None:
                 return DEBATE_CATALOG_UNAVAILABLE
             prefer_mod: ModelOrigin | None = None
-            if mod_named.origin in ("platform", "byok"):
+            if mod_named.origin in ("platform", "byok", "magpie"):
                 prefer_mod = mod_named.origin  # type: ignore[assignment]
             mod_result = resolve_model_mention(
                 mod_named.model,
@@ -769,26 +795,30 @@ async def prepare_debate_model_plan(
         config.moderator_origin = mod.origin
         config.moderator_provider_id = mod.provider_id
         config.moderator_route = mod.route_key() or (turn_model or "").strip()
-        only_one = (
-            catalog is not None and len(_available_entries(catalog)) <= 1
-        )
+        only_one = catalog is not None and len(_available_entries(catalog)) <= 1
         config.same_model_debate = only_one
         return ""
 
     debater_idents = [identity_from_side(s) for s in config.sides]
-    effective = [
-        (d if not d.is_empty() else turn_main) for d in debater_idents
-    ]
+    effective = [(d if not d.is_empty() else turn_main) for d in debater_idents]
     if catalog is not None:
         resolution = resolve_moderator_identity(
             catalog=catalog,
             debater_identities=effective,
             turn_main=turn_main,
         )
+        if is_local_mode() and resolution.identity.is_empty():
+            config.model_candidates = [
+                candidate_from_entry(e) for e in _available_magpie_entries(catalog)
+            ]
+            return (
+                "moderator_model 无法确定可用的裁判。"
+                "请明确填写 @magpie/… 或 @byok/{provider_id}/… 身份；无效的主模型不会回退。"
+            )
     else:
-        resolution = ModeratorResolution(
-            identity=turn_main, same_model_debate=True
-        )
+        if is_local_mode():
+            return DEBATE_CATALOG_UNAVAILABLE
+        resolution = ModeratorResolution(identity=turn_main, same_model_debate=True)
 
     mod = resolution.identity.normalized()
     config.moderator_model = mod.model
@@ -816,6 +846,29 @@ async def ensure_debate_route_extras(
     from agentcore.llm.resolve import resolve_provider_credentials
 
     if not isinstance(llm, ProviderRouter):
+        return
+    if is_local_mode():
+        from agentcore.core.errors import ValidationError
+        from agentcore.db.base import async_session_factory
+        from agentcore.llm.resolve import ModelSelection, resolve_selection_credentials
+
+        for ident in identities:
+            ident = ident.normalized()
+            if ident.is_empty() or not ident.origin:
+                # Empty sides inherit the already-admitted main leaf.
+                continue
+            shape = identity_shape_error(ident)
+            if shape or ident.origin not in {"byok", "magpie"}:
+                raise ValidationError(shape or "本地版不使用平台模型。")
+            prefix = ident.router_prefix()
+            if prefix in llm.available_prefixes:
+                continue
+            if not user_id:
+                raise ValidationError("无法解析所选模型的用户身份。")
+            selection = ModelSelection(ident.model, ident.origin, ident.provider_id or None)
+            async with async_session_factory() as session:
+                creds = await resolve_selection_credentials(session, user_id, selection)
+            llm.register(prefix, build_provider(creds))
         return
     needed_byok: dict[str, ModelIdentity] = {}
     need_platform = False

@@ -1,4 +1,4 @@
-import { DirTypeIcon, FileTypeIcon } from "@/components/files/FileTypeIcon";
+import { DirTypeIcon, FileTypeIcon } from "@/components/files/LazyFileTypeIcon";
 import { Button, SearchField } from "@/components/ui";
 import { hasLocalFiles } from "@/lib/capabilities";
 import type { IndexedEntry } from "@/lib/fileIndex";

@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Literal, NamedTuple
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -46,6 +47,7 @@ from agentcore.llm.errors import (
     is_balance_exhausted,
     is_non_retryable_client_status,
     is_temperature_deprecated,
+    magpie_inference_error,
     opencode_credits_product_message,
     opencode_go_limit_name,
     opencode_pool_account_exhausted_reason,
@@ -95,6 +97,7 @@ from agentcore.llm.provider.protocol import (
     normalize_thinking_blocks,
 )
 from agentcore.llm.provider.wire_dialect import (
+    WireDialect,
     effective_reasoning_effort,
     resolve_wire_dialect,
 )
@@ -478,7 +481,16 @@ class OpenAICompatibleProvider:
         base_url: str,
         extra_headers: dict[str, str] | None = None,
         display_name: str | None = None,
+        provider_id: str | None = None,
     ) -> None:
+        from agentcore.llm.magpie import require_local_egress
+
+        require_local_egress(name=name, base_url=base_url, api_key=api_key, provider_id=provider_id)
+        self._provider_id = provider_id
+        from agentcore.config.local import is_local_mode
+
+        # Only Magpie and the scoped API hop own opaque IDs and request replay.
+        self._gateway_owned = name == "magpie" or (is_local_mode() and provider_id is None)
         self._name = name
         # User-facing label for error copy. Logs / pricing keep ``_name``.
         # Never fall back to internal credential sources ``user`` / ``platform``.
@@ -529,7 +541,11 @@ class OpenAICompatibleProvider:
     @property
     def _is_inference_hop(self) -> bool:
         """True when this leaf talks to our own cloud proxy instead of a vendor."""
-        return "/inference/" in self._base_url
+        try:
+            path = urlsplit(self._base_url).path.rstrip("/")
+        except ValueError:
+            return False
+        return path.endswith("/v1/inference/v1")
 
     @property
     def _credential_source(self) -> str | None:
@@ -542,6 +558,8 @@ class OpenAICompatibleProvider:
         """
         if self._is_inference_hop:
             return None
+        if self._name == "magpie":
+            return "magpie"
         return "platform" if self._name == "platform" else "user"
 
     def _insufficient_balance_error(
@@ -812,6 +830,7 @@ class OpenAICompatibleProvider:
             base_url=self._base_url,
             extra_headers=self._extra_headers,
             display_name=self._display_name,
+            provider_id=self._provider_id,
         )
 
     async def complete(self, request: LLMRequest) -> LLMResponse:
@@ -1006,6 +1025,21 @@ class OpenAICompatibleProvider:
                             json_parse_failures += 1
                             continue
                         parsed_chunks += 1
+                        if data.get("error"):
+                            if self._name == "magpie":
+                                raise magpie_inference_error(
+                                    error=data["error"], body=data_str
+                                )
+                            detail = data["error"]
+                            if isinstance(detail, dict):
+                                detail = detail.get("message") or json.dumps(
+                                    detail, ensure_ascii=False
+                                )
+                            raise LLMError(
+                                f"{self._display_name}: {str(detail)[:300]}",
+                                upstream_status=502,
+                                upstream_body_preview=body_preview(data_str),
+                            )
                         # Proxied upstream forwards empty-response diagnosis inline (01 F8).
                         if data.get("empty_diagnosis"):
                             forwarded_diagnosis = data["empty_diagnosis"]
@@ -1174,7 +1208,10 @@ class OpenAICompatibleProvider:
                 backoff *= _BACKOFF_MULTIPLIER
             except httpx.TimeoutException as e:
                 raise_if_task_cancelled(e)
-                last_error = LLMTimeoutError(f"连接 {self._display_name} 超时，请检查网络后重试")
+                last_error = (
+                    self._network_error_to_llm(e) if self._name == "magpie"
+                    else LLMTimeoutError(f"连接 {self._display_name} 超时，请检查网络后重试")
+                )
                 if committed:
                     logger.warning(
                         "llm.stream_partial_disconnect",
@@ -1251,7 +1288,12 @@ class OpenAICompatibleProvider:
         # (reasoning_content echo / thinking.type / omit temperature) come from
         # ``wire_dialect`` — broadcasting DeepSeek/Hy3 fields to other relays
         # triggers invalid_request on multi-turn tool loops.
-        dialect = resolve_wire_dialect(request.model, base_url=self._base_url)
+        # Magpie owns translation; its opaque route IDs are not supplier names.
+        dialect = (
+            WireDialect()
+            if self._gateway_owned
+            else resolve_wire_dialect(request.model, base_url=self._base_url)
+        )
         messages = []
         for msg in request.messages:
             m: dict = {"role": msg.role}
@@ -1344,6 +1386,8 @@ class OpenAICompatibleProvider:
         retry_ceiling: float | None = None,
         payload: dict | None = None,
     ) -> None:
+        if self._name == "magpie" and status_code >= 300:
+            raise magpie_inference_error(status=status_code, body=body)
         # Sidecar→cloud hop: our own error envelope is the first truth source, and
         # the status-based classification below is the fallback for answers we did
         # not phrase (gateway pages, bare 401 on the JWT). The proxy flattens every
@@ -1581,7 +1625,11 @@ class OpenAICompatibleProvider:
         )
 
     def _network_error_to_llm(self, exc: httpx.HTTPError) -> LLMError:
-        """Map transient transport failures to retryable LLM errors."""
+        """Map transport failures without replaying a gateway-owned request."""
+        if self._name == "magpie":
+            from agentcore.llm.magpie import MagpieError
+
+            return MagpieError("unavailable")
         if isinstance(exc, httpx.TimeoutException):
             return LLMTimeoutError("连接上游模型服务超时，请检查网络后重试")
         if self._is_dns_failure(exc):
@@ -1604,6 +1652,8 @@ class OpenAICompatibleProvider:
         return isinstance(exc, (httpx.ConnectTimeout, httpx.ConnectError))
 
     def _can_retry_attempt(self, attempt: int, *, max_attempts: int | None = None) -> bool:
+        if self._gateway_owned:
+            return False
         limit = _MAX_RETRIES if max_attempts is None else max_attempts
         return attempt < limit - 1
 
@@ -1622,7 +1672,7 @@ class OpenAICompatibleProvider:
         carries ``temperature`` — so at most one extra request. Other 4xx stay
         on the normal raise path.
         """
-        if status_code != 400 or "temperature" not in payload:
+        if self._gateway_owned or status_code != 400 or "temperature" not in payload:
             return False
         if not is_temperature_deprecated(body):
             return False
@@ -1716,13 +1766,28 @@ class OpenAICompatibleProvider:
                 )
                 clear_cooldown(self._cooldown_slot(scenario))
                 try:
-                    return response.json()
+                    data = response.json()
                 except ValueError as e:
                     # 2xx HTML / non-JSON (gateway login page, etc.): not transient —
                     # retrying the same endpoint just spins. Mirror list_models.
                     raise LLMInvalidResponseError(
                         f"{self._display_name} 响应格式无效"
                     ) from e
+                if isinstance(data, dict) and data.get("error"):
+                    raw = json.dumps(data, ensure_ascii=False)
+                    if self._name == "magpie":
+                        raise magpie_inference_error(error=data["error"], body=raw)
+                    detail = data["error"]
+                    if isinstance(detail, dict):
+                        detail = detail.get("message") or json.dumps(
+                            detail, ensure_ascii=False
+                        )
+                    raise LLMError(
+                        f"{self._display_name}: {str(detail)[:300]}",
+                        upstream_status=502,
+                        upstream_body_preview=body_preview(raw),
+                    )
+                return data
             except asyncio.CancelledError:
                 raise
             except LLMUpstreamError as e:
@@ -1759,7 +1824,10 @@ class OpenAICompatibleProvider:
                 raise
             except httpx.TimeoutException as e:
                 raise_if_task_cancelled(e)
-                last_error = LLMTimeoutError(f"连接 {self._display_name} 超时，请检查网络后重试")
+                last_error = (
+                    self._network_error_to_llm(e) if self._name == "magpie"
+                    else LLMTimeoutError(f"连接 {self._display_name} 超时，请检查网络后重试")
+                )
                 is_connect = isinstance(e, httpx.ConnectTimeout)
                 max_attempts = connect_max if is_connect else _MAX_RETRIES
                 if not self._can_retry_attempt(attempt, max_attempts=max_attempts):
@@ -1996,7 +2064,7 @@ class OpenAICompatibleProvider:
             if typed is not None:
                 raise typed
         if code in (401, 403):
-            if "/inference/" in self._base_url:
+            if self._is_inference_hop:
                 raise InferenceTokenExpiredError(
                     upstream_status=code,
                     upstream_body_preview=body_preview(response.content),

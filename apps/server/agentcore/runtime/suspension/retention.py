@@ -25,9 +25,20 @@ from agentcore.core.logging import get_logger
 from agentcore.db.base import async_session_factory
 from agentcore.db.errors import is_schema_error
 from agentcore.db.repositories import PausedTurnRepository
-from agentcore.runtime.suspension.persistence import clear_message_pause_latch
 
 logger = get_logger(__name__)
+
+
+async def clear_message_pause_latch(*, message_id: str, conversation_id: str) -> None:
+    """Lazy proxy: persistence pulls the settlement/push graph; load only on sweep."""
+    from agentcore.runtime.suspension.persistence import (
+        clear_message_pause_latch as _clear_message_pause_latch,
+    )
+
+    await _clear_message_pause_latch(
+        message_id=message_id,
+        conversation_id=conversation_id,
+    )
 
 
 async def run_paused_turn_retention_sweep() -> int:

@@ -13,9 +13,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from agentcore.core.logging import get_logger
-from agentcore.db.repositories import DocumentRepository
 from agentcore.documents.frontmatter import (
     ApplyMode,
     FrontmatterEditError,
@@ -29,6 +29,9 @@ from agentcore.memory.store import (
     NAVIGATION_MEMORY_FILE,
     PREFERENCES_MEMORY_FILE,
 )
+
+if TYPE_CHECKING:
+    from agentcore.db.repositories import DocumentRepository
 
 logger = get_logger(__name__)
 
@@ -550,6 +553,8 @@ async def load_turn_rule_view(
                 settings=_settings_from_resolved(resolved),
                 path_rules=resolved.path,
             )
+        from agentcore.db.repositories import DocumentRepository
+
         async with async_session_factory() as session:
             repo = DocumentRepository(session)
             account = await _scope_live_rules(repo, user_id, None, 0)
@@ -715,6 +720,8 @@ async def load_on_demand_user_rules(
                 on_demand_user_rules_from_cloud(snap.rules_payload, folder_id=folder_id),
                 extra,
             )
+        from agentcore.db.repositories import DocumentRepository
+
         async with async_session_factory() as session:
             repo = DocumentRepository(session)
             resolved = await _resolved_pair(
@@ -758,6 +765,8 @@ async def lookup_on_demand_rule_body(
             return lookup_on_demand_rule_body_from_cloud(
                 snap.rules_payload, folder_id=folder_id, name=key
             )
+        from agentcore.db.repositories import DocumentRepository
+
         async with async_session_factory() as session:
             repo = DocumentRepository(session)
             resolved = await _resolved_pair(

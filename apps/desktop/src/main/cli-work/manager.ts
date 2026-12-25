@@ -10,8 +10,7 @@
  *   completed / failed / stopped），广播变更供界面刷新。
  */
 import { randomUUID } from "node:crypto";
-import { stat } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import {
   LOCAL_CLI_AGENTS,
   type LocalCliAgent,
@@ -39,6 +38,7 @@ import {
   type LocalWorkUpdateItemInput,
 } from "@shared/local-work-contract";
 import { MagpieError, isValidModelId } from "../magpie-discovery";
+import { defaultValidateWorkspace } from "../workspace-validation";
 import {
   type LocalWorkState,
   LocalWorkStore,
@@ -125,18 +125,6 @@ function validateEffort(value: unknown): LocalWorkEffort | undefined {
 
 function itemNumber(id: string): number {
   return Number(id.slice(2));
-}
-
-async function defaultValidateWorkspace(cwd: string): Promise<void> {
-  if (typeof cwd !== "string" || !isAbsolute(cwd)) {
-    throw new Error("工作区必须是绝对路径");
-  }
-  const resolved = resolve(cwd);
-  if (dirname(resolved) === resolved) {
-    throw new Error("工作区不能是磁盘根目录");
-  }
-  const info = await stat(resolved);
-  if (!info.isDirectory()) throw new Error("工作区必须是目录");
 }
 
 export function progressOf(

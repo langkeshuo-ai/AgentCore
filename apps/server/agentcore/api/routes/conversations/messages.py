@@ -5,13 +5,14 @@ conversations (IDOR-safe). Sending runs the turn as a detached task tracked in t
 ``TurnRunRegistry`` so a client disconnect no longer kills it (执行与请求解耦 C1).
 """
 
+from __future__ import annotations
+
 import asyncio
 from datetime import datetime
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Depends, Header, Query, Response
 from fastapi.responses import StreamingResponse
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import (
     AuthUser,
@@ -56,36 +57,8 @@ from agentcore.api.sse import (
     sse_response,
 )
 from agentcore.conversation.rate_limit import enforce_user_message_rate_limit
-from agentcore.conversation.service import (
-    abort_local_turn,
-    append_local_turn_journal,
-    begin_local_turn,
-    heartbeat_local_turn,
-    record_local_turn,
-    stream_chat,
-    upsert_local_turn_stream_segments,
-)
-from agentcore.conversation.store.overlay import (
-    complete_process_transcript,
-    display_transcript_extra,
-    overlay_message_fields,
-    overlay_runs_with_segments,
-)
 from agentcore.core.errors import ConflictError, NotFoundError
-from agentcore.db.repositories import (
-    ConversationRepository,
-    MemoryUpdateRepository,
-    MessageRepository,
-    TurnJournalRepository,
-)
-from agentcore.fulfill.origin import current_origin_device
-from agentcore.llm.resolve import resolve_user_llm_credentials
 from agentcore.runtime.conversation_store import get_conversation_store
-from agentcore.runtime.events import EventSink
-from agentcore.runtime.journal import runs_from_entries_cached, slim_runs_payload
-from agentcore.runtime.journal.entries import _PROCESS_PREFIX
-from agentcore.runtime.journal.team_batch import team_batch_from_entries
-from agentcore.runtime.turn.runs import turn_runs
 
 from ._helpers import (
     _preflight_owned_chat_turn,
@@ -94,7 +67,30 @@ from ._helpers import (
     emit_preflight_warnings,
 )
 
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.repositories import (
+        ConversationRepository,
+        MemoryUpdateRepository,
+        MessageRepository,
+        TurnJournalRepository,
+    )
+    from agentcore.runtime.events import EventSink
+
 router = APIRouter(prefix="/conversations", tags=["conversations"])
+
+
+def runs_from_entries_cached(*args, **kwargs):
+    from agentcore.runtime.journal import runs_from_entries_cached as _impl
+
+    return _impl(*args, **kwargs)
+
+
+def overlay_runs_with_segments(*args, **kwargs):
+    from agentcore.conversation.store.overlay import overlay_runs_with_segments as _impl
+
+    return _impl(*args, **kwargs)
 
 
 def _project_message_detail(
@@ -105,6 +101,15 @@ def _project_message_detail(
     slim: bool,
 ) -> MessageDetail:
     """Fold + overlay one row into ``MessageDetail``. List sets ``slim`` to drop bulky events."""
+    from agentcore.conversation.store.overlay import (
+        complete_process_transcript,
+        display_transcript_extra,
+        overlay_message_fields,
+    )
+    from agentcore.runtime.journal import slim_runs_payload
+    from agentcore.runtime.journal.entries import _PROCESS_PREFIX
+    from agentcore.runtime.journal.team_batch import team_batch_from_entries
+
     detail = MessageDetail.model_validate(m)
     usage = m.usage or {}
     runs = runs_from_entries_cached(m.id, journal_rows)
@@ -219,6 +224,7 @@ async def _persist_delivered_interjection_attachments(
     from agentcore.conversation.common import resolve_local_binding
     from agentcore.conversation.turn_backend import build_turn_backend
     from agentcore.db import async_session_factory
+    from agentcore.db.repositories import ConversationRepository
     from agentcore.workspace.attachments import persist_attachments
 
     async with async_session_factory() as session:
@@ -449,6 +455,11 @@ async def send_message(
     stream opens so a long-lived stream never holds a pooled connection (fixes
     GC-termination warnings on abrupt teardown).
     """
+    from agentcore.conversation.service import stream_chat
+    from agentcore.fulfill.origin import current_origin_device
+    from agentcore.runtime.events import EventSink
+    from agentcore.runtime.turn.runs import turn_runs
+
     await enforce_user_message_rate_limit(user.user_id)
 
     # 提问确认交互统一 D9：热路挂起中同对话发新消息 → 409（regenerate/retry 不拦）
@@ -838,6 +849,8 @@ async def attach_stream(
     cancels, and never touches the other端); an explicit 停止 still goes through
     ``POST .../stop``. Owner-gated.
     """
+    from agentcore.runtime.turn.runs import turn_runs
+
     await _require_owned_conversation(conversation_id, user.user_id, conv_repo)
     cursor = parse_last_event_id(last_event_id)
     if follow:
@@ -874,6 +887,9 @@ async def record_local_turn_endpoint(
     never duplicates the turn. The title is generated best-effort on the user's resolved
     BYOK key (None → platform fallback).
     """
+    from agentcore.conversation.service import record_local_turn
+    from agentcore.llm.resolve import resolve_user_llm_credentials
+
     await _require_owned_conversation(conversation_id, user.user_id, conv_repo)
     # Best-effort credentials for the title pass — unlike send_message's preflight we
     # never REFUSE here (the turn is already done; recording must not be blockable).
@@ -929,6 +945,8 @@ async def begin_local_turn_endpoint(
     Does not start a cloud SSE turn, mint a title, compact, or go through
     ``POST /messages``. Owner Bearer, same as ``POST …/local-turns``.
     """
+    from agentcore.conversation.service import begin_local_turn
+
     await _require_conversation_write(conversation_id, user.user_id, conv_repo._session)
     result = await begin_local_turn(
         conversation_id=conversation_id,
@@ -963,6 +981,8 @@ async def heartbeat_local_turn_endpoint(
     conv_repo: ConversationRepository = Depends(get_conversation_repo),
 ):
     """Refresh the sidecar occupy lease. Owner Bearer; never steals a cloud lease."""
+    from agentcore.conversation.service import heartbeat_local_turn
+
     await _require_owned_conversation(conversation_id, user.user_id, conv_repo)
     ok = await heartbeat_local_turn(
         conversation_id=conversation_id,
@@ -979,6 +999,8 @@ async def append_local_turn_journal_endpoint(
     conv_repo: ConversationRepository = Depends(get_conversation_repo),
 ):
     """Append journal facts with required ``seq`` (replace=False). Failures are 4xx/5xx."""
+    from agentcore.conversation.service import append_local_turn_journal
+
     await _require_owned_conversation(conversation_id, user.user_id, conv_repo)
     await append_local_turn_journal(
         conversation_id=conversation_id,
@@ -1001,6 +1023,8 @@ async def upsert_local_turn_stream_segments_endpoint(
     conv_repo: ConversationRepository = Depends(get_conversation_repo),
 ):
     """UPSERT in-flight stream snapshots. Does not rewrite ``messages.content``."""
+    from agentcore.conversation.service import upsert_local_turn_stream_segments
+
     await _require_owned_conversation(conversation_id, user.user_id, conv_repo)
     await upsert_local_turn_stream_segments(
         conversation_id=conversation_id,
@@ -1019,6 +1043,8 @@ async def abort_local_turn_endpoint(
     conv_repo: ConversationRepository = Depends(get_conversation_repo),
 ):
     """Delete a still-running assistant + paired user (startup failure). Settled = no-op."""
+    from agentcore.conversation.service import abort_local_turn
+
     await _require_owned_conversation(conversation_id, user.user_id, conv_repo)
     result = await abort_local_turn(
         conversation_id=conversation_id,

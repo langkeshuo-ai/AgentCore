@@ -11,11 +11,6 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from agentcore.tools.builtin.package_install import (
-    parse_segment_argv,
-    split_shell_segments,
-)
-
 _PREFIX = r"(?:^|[\n;&|`(])\s*(?:sudo\s+)?"
 _PACKAGE_INSTALL = re.compile(
     _PREFIX + r"(?:winget\s+install\b|brew\s+install\b|apt(?:-get)?\s+install\b)",
@@ -158,6 +153,11 @@ def iter_command_argvs(command: str) -> list[list[str]]:
     """Simple-command argvs, split on shell separators and a bare ``&``."""
     if not command or not command.strip():
         return []
+    from agentcore.tools.builtin.package_install import (
+        parse_segment_argv,
+        split_shell_segments,
+    )
+
     out: list[list[str]] = []
     for segment in split_shell_segments(command):
         argv = parse_segment_argv(segment)

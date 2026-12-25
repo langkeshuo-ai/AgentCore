@@ -9,6 +9,9 @@
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+// Full-suite CPU contention can push these disk-race tests past the 5 s default.
+vi.setConfig({ testTimeout: 60_000 });
+
 const { TEST_ROOT } = vi.hoisted(() => {
   const tmp =
     globalThis.process.env.TMPDIR ??

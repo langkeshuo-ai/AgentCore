@@ -6,42 +6,45 @@ key and the platform count cannot be skipped.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
 from agentcore.api.routes.inference.token import inference_user
-from agentcore.conversation.inference_rate_limit import enforce_inference_proxy_rate_limit
 from agentcore.core.error_codes import ErrorCode
 from agentcore.core.errors import QuotaExceededError
 from agentcore.core.log_context import log_context
 from agentcore.core.logging import get_logger
-from agentcore.core.net import EgressError, describe_net_error
-from agentcore.db.models import User
 from agentcore.llm.credentials import (
     INFERENCE_CONVERSATION_HEADER,
     INFERENCE_MESSAGE_HEADER,
     INFERENCE_TRACE_HEADER,
 )
-from agentcore.search.choice import (
-    SearchRouteView,
-    SearchTarget,
-    load_search_target,
-    route_from_target,
-)
-from agentcore.search.connection import note_own_search_failure
-from agentcore.tools.builtin.web.search_backend import DEFAULT_MAX_RESULTS, get_search_backend
-from agentcore.tools.builtin.web.search_dispatch import dispatch_search
-from agentcore.tools.builtin.web.search_quota import (
-    admit_platform_search,
-    note_platform_search,
-)
+from agentcore.search.route_view import SearchRouteView
+
+if TYPE_CHECKING:
+    from agentcore.db.models import User
+    from agentcore.search.choice import SearchTarget
 
 logger = get_logger(__name__)
 
 router = APIRouter()
+
+
+async def enforce_inference_proxy_rate_limit(*args, **kwargs):
+    from agentcore.conversation.inference_rate_limit import (
+        enforce_inference_proxy_rate_limit as _impl,
+    )
+
+    return await _impl(*args, **kwargs)
+
+
+def get_search_backend(*args, **kwargs):
+    from agentcore.tools.builtin.web.search_backend import get_search_backend as _impl
+
+    return _impl(*args, **kwargs)
 
 
 async def _note_provider_failure(
@@ -50,6 +53,8 @@ async def _note_provider_failure(
     message: str,
 ) -> None:
     if target is not None and target.kind == "provider":
+        from agentcore.search.connection import note_own_search_failure
+
         await note_own_search_failure(user_id, message)
 
 # Sidecar HTTP contract ceiling (the built-in tool always requests 8).
@@ -113,6 +118,14 @@ async def _inference_web_search(
     conversation_id = request.headers.get(INFERENCE_CONVERSATION_HEADER) or None
     message_id = request.headers.get(INFERENCE_MESSAGE_HEADER) or None
     trace_id = request.headers.get(INFERENCE_TRACE_HEADER) or None
+    from agentcore.search.choice import load_search_target
+    from agentcore.tools.builtin.web.search_backend import DEFAULT_MAX_RESULTS
+    from agentcore.tools.builtin.web.search_dispatch import dispatch_search
+    from agentcore.tools.builtin.web.search_quota import (
+        admit_platform_search,
+        note_platform_search,
+    )
+
     max_results = body.max_results if body.max_results is not None else DEFAULT_MAX_RESULTS
 
     with log_context(
@@ -122,6 +135,8 @@ async def _inference_web_search(
     ):
         # Same outer rate fence as chat/completions (once per sidecar turn via message_id).
         await enforce_inference_proxy_rate_limit(user.user_id, message_id=message_id)
+
+        from agentcore.core.net import EgressError, describe_net_error
 
         target: SearchTarget | None = None
         try:
@@ -208,4 +223,6 @@ async def inference_search_route(
     user: User = Depends(inference_user),
 ) -> SearchRouteView:
     """Sidecar-visible search route (inference JWT). Never includes an API key."""
+    from agentcore.search.choice import load_search_target, route_from_target
+
     return route_from_target(await load_search_target(user.user_id))

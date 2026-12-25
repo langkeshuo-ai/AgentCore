@@ -45,6 +45,7 @@ export function catalogItemRef(
   },
 ): string {
   if (typeof item.ref === "string" && item.ref.trim()) return item.ref.trim();
+  if (item.origin === "magpie") return `@magpie/${item.id}`;
   if (item.origin === "platform" || !item.provider_id) {
     return `@platform/${item.id}`;
   }
@@ -126,7 +127,10 @@ export function catalogReasoningEffort(
         })
       : catalogModels.find((m) => m.id === model);
   const spec = item?.reasoning_effort;
-  if (!spec?.options.length || !spec.default) return null;
+  // Magpie advertises selectable levels without a documented default
+  // (``default === ""`` means "leave it to the gateway"). The control must
+  // still be exposed whenever the model lists options.
+  if (!spec?.options.length) return null;
   return spec;
 }
 
@@ -146,7 +150,7 @@ export function resolvedProfileEffort(
   if (!spec) return null;
   const stored = profile.reasoning_effort?.trim() ?? "";
   if (stored && spec.options.includes(stored)) return stored;
-  return spec.default;
+  return spec.default || null;
 }
 
 /** List the models this user may pick + the account's currently-resolved model. */

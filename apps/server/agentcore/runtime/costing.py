@@ -147,7 +147,15 @@ def _priced_model_from_route(route_or_model: str) -> str:
 
     Vendor-prefixed ids (``doubao/...``) stay intact — they are curated pricing keys.
     """
+    from agentcore.config.local import is_local_mode
+    from agentcore.llm.model_ref import parse_model_input
+
     raw = (route_or_model or "").strip()
+    parsed = parse_model_input(raw)
+    if parsed.kind == "ref":
+        return parsed.model
+    if is_local_mode():
+        return raw
     if "/" not in raw:
         return raw
     prefix, _, rest = raw.partition("/")

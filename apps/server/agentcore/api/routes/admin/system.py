@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends
 
 from agentcore.api.dependencies import AdminUser, get_user_repo
 from agentcore.api.routes.system import app_version
 from agentcore.api.schemas import AdminSystemStatus, QuotaStatus
 from agentcore.config import settings
-from agentcore.db.base import database_ready
-from agentcore.db.repositories import UserRepository
-from agentcore.llm.pricing import NANO_PER_CNY
+
+if TYPE_CHECKING:
+    from agentcore.db.repositories import UserRepository
 
 router = APIRouter(tags=["admin"])
 
@@ -27,6 +29,9 @@ async def system_status(
     env + redeploy). Reuses the same DB probe as ``/readyz`` and the same version as
     ``/version`` so the panel never drifts from the real signals.
     """
+    from agentcore.db.base import database_ready
+    from agentcore.llm.pricing import NANO_PER_CNY
+
     counts = await users.count_overview()
     db_ok = await database_ready()
     return AdminSystemStatus(

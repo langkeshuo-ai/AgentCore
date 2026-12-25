@@ -7,9 +7,12 @@ import {
   net,
   BrowserWindow,
   app,
+  dialog,
   ipcMain,
   nativeTheme,
   protocol,
+  safeStorage,
+  session,
   shell,
 } from "electron";
 import iconBeta from "../../resources/icon-beta.png?asset";
@@ -23,7 +26,10 @@ import {
   decodeAppRelativePath,
   frameSrcForCsp,
 } from "./app-protocol-csp";
-import { installAuthCookieFlushOnQuit } from "./auth-client";
+import {
+  authenticateLocalInstall,
+  installAuthCookieFlushOnQuit,
+} from "./auth-client";
 import { registerBrowserIpc, startDesktopBrowserBridge } from "./browser";
 import { WORKSPACE_SCHEME } from "./browser/workspace-paths";
 import { registerDeviceIdentityIpc } from "./device-identity";
@@ -41,6 +47,12 @@ import {
   shutdownLocalCliSessions,
 } from "./local-cli-service";
 import {
+  LOCAL_API_BASE,
+  usesRendererDevServer,
+} from "./local-runtime/constants";
+import { LocalRuntime } from "./local-runtime/owner";
+import { localRuntimeEnabled, localRuntimeRoot } from "./local-runtime/startup";
+import {
   registerLocalStoreIpc,
   sweepOrphanLocalStoreFiles,
 } from "./local-store";
@@ -51,7 +63,11 @@ import {
   configureNotificationService,
   registerNotificationIpc,
 } from "./notification-service";
-import { registerOutboxIpc } from "./outbox-writeback";
+import {
+  registerOutboxIpc,
+  stopOutboxPolling,
+  stopOutboxProjectionWatch,
+} from "./outbox-writeback";
 // 主进程安全网须最先加载：拦截 updater/net 层未捕获的网络瞬态，避免 Electron 默认错误框。
 // （模块加载时已自注册；此处再调一次幂等，保证入口显式依赖。）
 import { installProcessSafetyNet } from "./process-safety-net";
@@ -71,6 +87,9 @@ import { loadWindowState, manageWindowState } from "./window-state";
 /** 主 BrowserWindow（真窗 closed 事件目标；窗控按 sender 路由后不再闭包绑死它）。 */
 let mainWindowRef: BrowserWindow | null = null;
 let windowChromeIpcRegistered = false;
+let localRuntime: LocalRuntime | undefined;
+let localRuntimeStopped = false;
+let _localRuntimeStopping: Promise<void> | undefined;
 
 function preloadPath(): string {
   return join(__dirname, "../preload/index.js");
@@ -80,6 +99,7 @@ function rendererLoadBase(): string {
   if (is.dev && process.env.ELECTRON_RENDERER_URL) {
     return process.env.ELECTRON_RENDERER_URL;
   }
+  if (localRuntimeEnabled) return `${LOCAL_API_BASE}/index.html`;
   return `${APP_ORIGIN}/index.html`;
 }
 
@@ -87,6 +107,7 @@ function allowedNavigationBase(): string {
   if (is.dev && process.env.ELECTRON_RENDERER_URL) {
     return process.env.ELECTRON_RENDERER_URL;
   }
+  if (localRuntimeEnabled) return `${LOCAL_API_BASE}/index.html`;
   return APP_ORIGIN;
 }
 
@@ -260,7 +281,28 @@ function registerAppProtocol(): void {
   });
 }
 
-function createWindow(): BrowserWindow {
+const SPLASH_HTML = `<!doctype html>
+<html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>AgentCore</title>
+<style>
+  :root { color-scheme: light dark; }
+  html, body { height: 100%; margin: 0; }
+  body { display: grid; place-items: center; font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: #f6f7f9; color: #1f2328; }
+  @media (prefers-color-scheme: dark) { body { background: #111318; color: #e6e8eb; } }
+  .wrap { display: grid; justify-items: center; gap: 18px; }
+  .logo { font-size: 22px; font-weight: 650; letter-spacing: .02em; }
+  .spinner { width: 26px; height: 26px; border-radius: 50%; border: 2px solid currentColor;
+    border-top-color: transparent; animation: spin .8s linear infinite; opacity: .75; }
+  .hint { font-size: 13px; opacity: .65; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style></head>
+<body><div class="wrap"><div class="logo">AgentCore</div><div class="spinner"></div>
+<div class="hint">正在启动本地服务…</div></div></body></html>`;
+const SPLASH_URL = `data:text/html;charset=utf-8,${encodeURIComponent(SPLASH_HTML)}`;
+
+function createWindow(initialUrl?: string): BrowserWindow {
   // 恢复上次的窗口尺寸/位置/最大化（x/y 缺省时由 OS 居中）。
   const windowState = loadWindowState();
   const mainWindow = new BrowserWindow({
@@ -348,85 +390,175 @@ function createWindow(): BrowserWindow {
   // links go through setWindowOpenHandler above, not here.
   mainWindow.webContents.on("will-navigate", (event, url) => {
     const allowedBase = allowedNavigationBase();
-    if (!url.startsWith(allowedBase)) {
+    const allowed = localRuntimeEnabled
+      ? new URL(url).origin === new URL(allowedBase).origin &&
+        ["/", "/index.html"].includes(new URL(url).pathname)
+      : url.startsWith(allowedBase);
+    if (!allowed) {
       event.preventDefault();
       console.warn(`[security] blocked in-page navigation to: ${url}`);
     }
   });
 
-  mainWindow.loadURL(rendererLoadBase());
+  mainWindow.loadURL(initialUrl ?? rendererLoadBase());
 
   return mainWindow;
 }
 
-app.whenReady().then(async () => {
-  // Windows 通知中心：AUMID 必须等于安装器 appId（NSIS 快捷方式），否则 toast 静默失败。
-  if (process.platform === "win32") {
-    app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
-  }
-  registerAppProtocol();
-  registerLogIpc();
-  registerDeviceIdentityIpc();
-  registerFsIpc();
-  registerSidecarIpc();
-  registerOutboxIpc();
-  installAuthCookieFlushOnQuit();
-  registerLocalStoreIpc();
-  registerLocalCliIpc();
-  registerLocalWorkIpc();
-  registerTerminalIpc();
-  registerProcessIpc();
-  registerPtyIpc();
-  configureShellPresence({
-    getMainWindow: () => mainWindowRef,
-    listFloatEntries,
-  });
-  configureNotificationService({
-    getMainWindow: () => mainWindowRef,
-  });
-  registerShellPresenceIpc();
-  registerNotificationIpc();
-  registerHostIpc();
-  registerMcpIpc();
-  registerBrowserIpc();
-  registerFloatWindowIpc({
-    getMainWindow: () => mainWindowRef,
-    buildFloatUrl: (conversationId, tabId) =>
-      `${rendererLoadBase()}${buildFloatHashRoute(conversationId, tabId)}`,
-    allowedNavigationBase: allowedNavigationBase(),
-    preloadPath: preloadPath(),
-    icon,
-  });
-  // B-Arch-1: Bridge Ready is part of the control plane — await listen before
-  // window/sidecar work so initialize/startTurn can hand out live credentials.
-  try {
-    const bridge = await startDesktopBrowserBridge();
-    console.info(`[browser-bridge] ready at ${bridge.baseUrl}`);
-  } catch (err) {
-    console.warn("[browser-bridge] failed to start:", err);
-  }
-  const mainWindow = createWindow();
-  // 自动更新随首个窗口创建后初始化一次（IPC 句柄全局唯一，不在 createWindow 内调用，
-  // 以免 macOS 上 activate 重建窗口时重复注册）。
-  initUpdater(mainWindow);
-  // 清理上次会话遗留的孤儿会话文件（写盘后 meta 未落即退出）。内部走 meta 锁，
-  // 与渲染进程的缓存写入串行，故不 await、不阻塞首屏。
-  void sweepOrphanLocalStoreFiles();
-  // 上次会话遗留的只读临时副本（fs:openTempFile）：副本得活到外部程序读完，只能等下次
-  // 启动回收；只扫早于本次启动的目录，正在被打开的那份碰不到。
-  void sweepOpenTempOrphans();
+app
+  .whenReady()
+  .then(async () => {
+    const windowFirst =
+      localRuntimeEnabled && process.env.AGENTCORE_WINDOW_FIRST !== "0";
+    let earlyWindow: BrowserWindow | null = null;
+    if (localRuntimeEnabled) {
+      if (__API_BASE_URL__ !== LOCAL_API_BASE)
+        throw new Error("Local API build origin mismatch");
+      // HTTP-served packaged renderer retains the app:// CSP and navigation guards.
+      session.defaultSession.webRequest.onHeadersReceived(
+        { urls: [`${LOCAL_API_BASE}/*`] },
+        (details, callback) => {
+          callback({
+            responseHeaders: {
+              ...details.responseHeaders,
+              "Content-Security-Policy": [CONTENT_SECURITY_POLICY],
+            },
+          });
+        },
+      );
+      const serverDir = app.isPackaged
+        ? join(process.resourcesPath, "api-runtime")
+        : join(app.getAppPath(), "..", "server");
+      localRuntime = new LocalRuntime({
+        root: localRuntimeRoot,
+        storage: safeStorage,
+        serverDir,
+        python: app.isPackaged
+          ? join(serverDir, "python", "python.exe")
+          : join(serverDir, ".venv", "Scripts", "python.exe"),
+        ...(app.isPackaged
+          ? { pythonPath: join(serverDir, "site-packages") }
+          : {}),
+        ...(!usesRendererDevServer(is.dev, process.env.ELECTRON_RENDERER_URL)
+          ? {
+              rendererDir: app.isPackaged
+                ? join(process.resourcesPath, "local-renderer")
+                : RENDERER_ROOT,
+            }
+          : {}),
+        authenticate: authenticateLocalInstall,
+        onUnexpectedExit: () => {
+          dialog.showErrorBox(
+            "Local runtime stopped",
+            "The local API exited. Your data was preserved. Restart AgentCore to reconnect.",
+          );
+          app.quit();
+        },
+      });
+      if (windowFirst) {
+        earlyWindow = createWindow(SPLASH_URL);
+      }
+      await localRuntime.start();
+    }
+    // Windows 通知中心：AUMID 必须等于安装器 appId（NSIS 快捷方式），否则 toast 静默失败。
+    if (process.platform === "win32") {
+      app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
+    }
+    registerAppProtocol();
+    registerLogIpc();
+    registerDeviceIdentityIpc();
+    registerFsIpc();
+    registerSidecarIpc();
+    registerOutboxIpc();
+    installAuthCookieFlushOnQuit();
+    registerLocalStoreIpc();
+    registerLocalCliIpc();
+    registerLocalWorkIpc();
+    registerTerminalIpc();
+    registerProcessIpc();
+    registerPtyIpc();
+    configureShellPresence({
+      getMainWindow: () => mainWindowRef,
+      listFloatEntries,
+    });
+    configureNotificationService({
+      getMainWindow: () => mainWindowRef,
+    });
+    registerShellPresenceIpc();
+    registerNotificationIpc();
+    registerHostIpc();
+    registerMcpIpc();
+    registerBrowserIpc();
+    registerFloatWindowIpc({
+      getMainWindow: () => mainWindowRef,
+      buildFloatUrl: (conversationId, tabId) =>
+        `${rendererLoadBase()}${buildFloatHashRoute(conversationId, tabId)}`,
+      allowedNavigationBase: allowedNavigationBase(),
+      preloadPath: preloadPath(),
+      icon,
+    });
+    // B-Arch-1: Bridge Ready is part of the control plane — await listen before
+    // window/sidecar work so initialize/startTurn can hand out live credentials.
+    try {
+      const bridge = await startDesktopBrowserBridge();
+      console.info(`[browser-bridge] ready at ${bridge.baseUrl}`);
+    } catch (err) {
+      console.warn("[browser-bridge] failed to start:", err);
+    }
+    const mainWindow = earlyWindow ?? createWindow();
+    if (earlyWindow && !earlyWindow.isDestroyed()) {
+      earlyWindow.loadURL(rendererLoadBase());
+    }
+    // 自动更新随首个窗口创建后初始化一次（IPC 句柄全局唯一，不在 createWindow 内调用，
+    // 以免 macOS 上 activate 重建窗口时重复注册）。
+    initUpdater(mainWindow, !localRuntimeEnabled);
+    // 清理上次会话遗留的孤儿会话文件（写盘后 meta 未落即退出）。内部走 meta 锁，
+    // 与渲染进程的缓存写入串行，故不 await、不阻塞首屏。
+    void sweepOrphanLocalStoreFiles();
+    // 上次会话遗留的只读临时副本（fs:openTempFile）：副本得活到外部程序读完，只能等下次
+    // 启动回收；只扫早于本次启动的目录，正在被打开的那份碰不到。
+    void sweepOpenTempOrphans();
 
-  app.on("activate", () => {
-    // 只看主窗：真 OS 浮窗存活时仍应能重建主窗。
-    if (!mainWindowRef || mainWindowRef.isDestroyed()) createWindow();
+    app.on("activate", () => {
+      // 只看主窗：真 OS 浮窗存活时仍应能重建主窗。
+      if (!mainWindowRef || mainWindowRef.isDestroyed()) createWindow();
+    });
+  })
+  .catch((error: unknown) => {
+    if (!localRuntimeEnabled) throw error;
+    dialog.showErrorBox(
+      "Local startup failed",
+      error instanceof Error
+        ? error.message
+        : "Local runtime failed; data was preserved",
+    );
+    app.quit();
   });
-});
 
-app.on("before-quit", () => {
+app.on("before-quit", (event) => {
   destroyAllFloatWindows();
   shutdownLocalWork();
   shutdownLocalCliSessions();
   void shutdownAllMcpSessions();
+  const runtime = localRuntime;
+  if (!runtime || localRuntimeStopped) return;
+  event.preventDefault();
+  // Existing sidecar before-quit hooks run synchronously before this microtask.
+  _localRuntimeStopping ??= Promise.resolve()
+    .then(async () => {
+      stopOutboxPolling();
+      stopOutboxProjectionWatch();
+      await runtime.stop();
+      localRuntimeStopped = true;
+      app.quit();
+    })
+    .catch(() => {
+      _localRuntimeStopping = undefined;
+      dialog.showErrorBox(
+        "Local shutdown blocked",
+        "The local API or database could not stop cleanly. Data was preserved; no unrelated process was stopped.",
+      );
+    });
 });
 
 app.on("window-all-closed", () => {

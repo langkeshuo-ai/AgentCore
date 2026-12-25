@@ -9,7 +9,7 @@ health rollup maps to the wire).
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from agentcore.api.schemas import (
     AdminUserListItem,
@@ -19,7 +19,9 @@ from agentcore.api.schemas import (
     RunsPayload,
     TurnHealthWindow,
 )
-from agentcore.db.models import User
+
+if TYPE_CHECKING:
+    from agentcore.db.models import User
 
 # 全站看板 windows: the 7-day trend length (matches /v1/usage/summary), shared by
 # every surface that renders a「近 7 日」series so they span identical UTC days.

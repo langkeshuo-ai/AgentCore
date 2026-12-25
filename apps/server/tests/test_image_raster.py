@@ -70,7 +70,9 @@ def test_from_path_roundtrip(tmp_path: Path):
 
 @pytest.mark.asyncio
 async def test_isolated_bytes_roundtrip():
-    result = await raster_image_bytes(_rgb_png(12, 8))
+    # Generous budget: spawning the worker interpreter can exceed the 12 s
+    # production default on a loaded Windows machine.
+    result = await raster_image_bytes(_rgb_png(12, 8), timeout=60)
     assert result.status == "ok"
     assert result.jpeg[:3] == b"\xff\xd8\xff"
     assert result.width > 0

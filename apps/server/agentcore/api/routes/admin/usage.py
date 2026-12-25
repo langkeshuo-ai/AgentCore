@@ -4,11 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from agentcore.api.cost_view import cost_breakdown, estimated_cost_breakdown, usage_breakdown
 from agentcore.api.dependencies import AdminUser, get_cost_event_repo, get_db
 from agentcore.api.routes.admin._shared import _TREND_DAYS
 from agentcore.api.schemas import (
@@ -21,21 +20,14 @@ from agentcore.api.schemas import (
     ModelCostLine,
     UsageWindow,
 )
-from agentcore.billing.go_windows import (
-    CallSpend,
-    GoWindowSnapshot,
-    aggregate_go_windows,
-    call_spend_from_ledger,
-    go_window_credential_ids,
-)
-from agentcore.billing.opencode_go_public_prices import (
-    MODEL_ID,
-    PRICE_AS_OF,
-)
 from agentcore.config import settings
-from agentcore.db.models import PlatformCredential
-from agentcore.db.repositories import CostEventRepository
-from agentcore.db.repositories.platform_credentials import PlatformCredentialRepository
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.billing.go_windows import CallSpend, GoWindowSnapshot
+    from agentcore.db.models import PlatformCredential
+    from agentcore.db.repositories import CostEventRepository
 
 router = APIRouter(tags=["admin"])
 
@@ -58,6 +50,12 @@ async def usage_summary(
     honestly: in "byok" these totals are the sum of each user's spend on their own
     DeepSeek key (not platform-paid).
     """
+    from agentcore.api.cost_view import (
+        cost_breakdown,
+        estimated_cost_breakdown,
+        usage_breakdown,
+    )
+
     now = datetime.now(UTC)
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     month_start = day_start.replace(day=1)
@@ -139,6 +137,14 @@ async def go_windows(
     the env ``PLATFORM_GO_SUBSCRIPTION_DAY``. Go pool members are repeated in
     ``members`` with each account's own subscription day.
     """
+    from agentcore.billing.go_windows import (
+        aggregate_go_windows,
+        call_spend_from_ledger,
+        go_window_credential_ids,
+    )
+    from agentcore.billing.opencode_go_public_prices import MODEL_ID, PRICE_AS_OF
+    from agentcore.db.repositories.platform_credentials import PlatformCredentialRepository
+
     now = datetime.now(UTC)
     pool_rows = await PlatformCredentialRepository(db).list_all()
     go_ids = go_window_credential_ids(pool_rows)
@@ -177,6 +183,8 @@ def _go_windows_by_member(
     go_ids: frozenset[str],
     now: datetime,
 ) -> list[AdminGoCredentialWindows]:
+    from agentcore.billing.go_windows import aggregate_go_windows, call_spend_from_ledger
+
     go_rows = [row for row in pool_rows if row.id in go_ids]
     if not go_rows:
         return []

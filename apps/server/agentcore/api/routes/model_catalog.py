@@ -5,8 +5,11 @@ Backs composer pickers and combination slot editors. Picker visibility
 All routes are scoped to the authenticated user ("me").
 """
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import AuthUser, get_db, get_user_repo
 from agentcore.api.schemas import (
@@ -25,7 +28,6 @@ from agentcore.api.schemas import (
     VisionAcceptUpdate,
     VisionAcceptView,
 )
-from agentcore.db.repositories import UserRepository
 from agentcore.llm.catalog import ModelCatalog, ModelCatalogEntry, resolve_model_catalog
 from agentcore.llm.composer_knobs import (
     knobs_by_model,
@@ -43,6 +45,11 @@ from agentcore.llm.vision_declare import (
     VisionDeclareCapError,
     VisionDeclareRefError,
 )
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.repositories import UserRepository
 
 router = APIRouter(prefix="/users/me/models", tags=["models"])
 

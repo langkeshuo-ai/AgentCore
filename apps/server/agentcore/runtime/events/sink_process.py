@@ -35,6 +35,8 @@ ORCHESTRATION_TOOLS = frozenset({"delegate", "debate"})
 # re-asks. Mirrors `@agentcore/protocol-fold-kit` + oracle (projection.py); keep lockstep.
 MARKER_STANDIN_TOOLS = ORCHESTRATION_TOOLS | frozenset({"ask_user"})
 
+_TEXT_FLUSH_CHUNKS = 256
+
 
 def _step_has_marker(steps: list[dict[str, Any]], kind: str, key: str, value: str) -> bool:
     return any(s.get("kind") == kind and s.get(key) == value for s in steps)
@@ -126,6 +128,33 @@ class SinkProcessMixin:
     _seeded_run_processes: dict[str, list[dict[str, Any]]]
     _process_cursor: ProcessPersistCursor
     _interrupt_content_stash: str | None
+    _pending_text: dict[int, tuple[dict[str, Any], list[str]]]
+
+    def _append_step_text(self, step: dict[str, Any], delta: str) -> None:
+        entry = self._pending_text.get(id(step))
+        if entry is None:
+            entry = (step, [delta])
+            self._pending_text[id(step)] = entry
+        else:
+            entry[1].append(delta)
+        if len(entry[1]) >= _TEXT_FLUSH_CHUNKS:
+            self._flush_step_text(step)
+
+    def _flush_step_text(self, step: dict[str, Any]) -> None:
+        entry = self._pending_text.pop(id(step), None)
+        if entry is None or entry[0] is not step:
+            return
+        step["text"] = (step.get("text") or "") + "".join(entry[1])
+
+    def _flush_pending_text(self) -> None:
+        for key, (step, chunks) in list(self._pending_text.items()):
+            self._pending_text.pop(key, None)
+            step["text"] = (step.get("text") or "") + "".join(chunks)
+
+    def _drop_pending_text(self, step: dict[str, Any]) -> None:
+        entry = self._pending_text.get(id(step))
+        if entry is not None and entry[0] is step:
+            self._pending_text.pop(id(step), None)
 
     def _has_marker(self, kind: str, key: str, value: str) -> bool:
         """Whether a positional marker step (team / checkpoint / ask) for
@@ -140,12 +169,14 @@ class SinkProcessMixin:
 
     def _persist_closed_captain_text(self) -> list[Any]:
         """Journal the open captain text step that a boundary is about to close."""
+        self._flush_pending_text()
         merged = self.raw_process()
         if not merged or not should_persist_on_close(merged[-1]):
             return []
         return self._process_cursor.persist_captain_range(merged, start=0, end=len(merged))
 
     def _persist_closed_run_text(self, run_id: str) -> list[Any]:
+        self._flush_pending_text()
         steps = self._run_process(run_id)
         seeded = self._seeded_run_processes.get(run_id) or []
         merged = [*seeded, *steps] if seeded else list(steps)
@@ -159,6 +190,7 @@ class SinkProcessMixin:
         Call at semantic turn boundaries so open trailing text steps and markers land
         before ``turn_end`` / ``turn_paused``. Idempotent via the ordinal cursor.
         """
+        self._flush_pending_text()
         self._process_cursor.persist_new_captain_tail(self.raw_process())
         for rid, steps in self._merged_run_processes().items():
             self._process_cursor.persist_new_run_tail(rid, steps)
@@ -259,8 +291,10 @@ class SinkProcessMixin:
                 return futures
             steps = self._run_process(run_id)
             if steps and steps[-1].get("kind") == "reasoning":
-                steps[-1]["text"] += delta
+                self._append_step_text(steps[-1], delta)
             else:
+                if steps:
+                    self._flush_step_text(steps[-1])
                 if steps and should_persist_on_close(steps[-1]):
                     futures.extend(self._persist_closed_run_text(run_id))
                 steps.append({"kind": "reasoning", "text": delta})
@@ -271,8 +305,10 @@ class SinkProcessMixin:
                 return futures
             steps = self._run_process(run_id)
             if steps and steps[-1].get("kind") == "content":
-                steps[-1]["text"] += delta
+                self._append_step_text(steps[-1], delta)
             else:
+                if steps:
+                    self._flush_step_text(steps[-1])
                 if steps and should_persist_on_close(steps[-1]):
                     futures.extend(self._persist_closed_run_text(run_id))
                 steps.append({"kind": "content", "text": delta})
@@ -280,6 +316,7 @@ class SinkProcessMixin:
             run_id = payload.get("run_id") or ""
             if not run_id:
                 return futures
+            self._flush_pending_text()
             steps = self._run_process(run_id)
             # Discard open (unpersisted) trailing content — do not journal it.
             # All reasons (finish_guard / retry / narration / …) clear the draft
@@ -327,6 +364,7 @@ class SinkProcessMixin:
             merged = [*seeded, *live] if seeded else list(live)
             # Terminal tool persist (same id overwrites running; compensates if cursor
             # already advanced past a stale running row).
+            self._flush_pending_text()
             futures.extend(
                 self._process_cursor.persist_resolved_run_tool(run_id, merged, call_id)
             )
@@ -371,8 +409,10 @@ class SinkProcessMixin:
             if not delta:
                 return futures
             if self._process and self._process[-1].get("kind") == "reasoning":
-                self._process[-1]["text"] += delta
+                self._append_step_text(self._process[-1], delta)
             else:
+                if self._process:
+                    self._flush_step_text(self._process[-1])
                 if self._process and should_persist_on_close(self._process[-1]):
                     futures.extend(self._persist_closed_captain_text())
                 self._process.append({"kind": "reasoning", "text": delta})
@@ -383,14 +423,17 @@ class SinkProcessMixin:
             # Live rewrite superseded the pre-reset draft — drop interrupt stash.
             self._interrupt_content_stash = None
             if self._process and self._process[-1].get("kind") == "content":
-                self._process[-1]["text"] += delta
+                self._append_step_text(self._process[-1], delta)
             else:
+                if self._process:
+                    self._flush_step_text(self._process[-1])
                 if self._process and should_persist_on_close(self._process[-1]):
                     futures.extend(self._persist_closed_captain_text())
                 self._process.append({"kind": "content", "text": delta})
         elif t == EventType.CONTENT_RESET:
             # Discard open (unpersisted) trailing content — do not journal discarded prose.
             # Stash discarded text for /stop salvage (empty discard keeps prior stash).
+            self._flush_pending_text()
             trailing: list[str] = []
             i = len(self._process) - 1
             while i >= 0 and self._process[i].get("kind") == "content":
@@ -441,6 +484,7 @@ class SinkProcessMixin:
                     break
             # Terminal tool persist (same id overwrites running; compensates if cursor
             # already advanced past a stale running row).
+            self._flush_pending_text()
             futures.extend(
                 self._process_cursor.persist_resolved_captain_tool(
                     self.raw_process(), call_id
@@ -475,12 +519,14 @@ class SinkProcessMixin:
 
     def seed_process(self, steps: list[dict[str, Any]]) -> None:
         """Hydrate resume captain timeline into the seeded zone (G1/G7). Deep-copied."""
+        self._pending_text.clear()
         self._seeded_process = copy.deepcopy(list(steps))
         # Seeded steps already lived in journal — skip re-append on flush.
         self._process_cursor.seed_captain(len(self._seeded_process))
 
     def seed_run_processes(self, run_map: dict[str, list[dict[str, Any]]]) -> None:
         """Hydrate resume worker timelines into the seeded zone (G1/G7). Deep-copied."""
+        self._pending_text.clear()
         self._seeded_run_processes = {
             rid: copy.deepcopy(list(steps)) for rid, steps in run_map.items()
         }
@@ -493,6 +539,7 @@ class SinkProcessMixin:
         Unlike ``process_timeline()``, a pure prose turn still returns its steps —
         suspension snapshots must not drop pre-pause content/reasoning.
         """
+        self._flush_pending_text()
         if not self._seeded_process:
             return list(self._process)
         return [*self._seeded_process, *self._process]
@@ -502,6 +549,7 @@ class SinkProcessMixin:
         return self._merged_run_processes()
 
     def _merged_run_processes(self) -> dict[str, list[dict[str, Any]]]:
+        self._flush_pending_text()
         out: dict[str, list[dict[str, Any]]] = {}
         for rid, steps in self._seeded_run_processes.items():
             if steps:
@@ -523,6 +571,7 @@ class SinkProcessMixin:
         # → no process" so live / reload / golden stay aligned.
         # Gate scans seeded⊕live; unseeded path returns the live list by reference
         # (status-quo identity for callers that mutate / compare).
+        self._flush_pending_text()
         if self._seeded_process:
             merged = [*self._seeded_process, *self._process]
             structural = any(s.get("kind") not in ("reasoning", "content") for s in merged)
@@ -537,6 +586,7 @@ class SinkProcessMixin:
         between thinking/output). Empty map → None (no field on the runs payload).
         When seeded, returns seeded⊕live merge; otherwise the live map only (status quo).
         """
+        self._flush_pending_text()
         if self._seeded_run_processes:
             out = self._merged_run_processes()
             return out or None
@@ -557,6 +607,7 @@ class SinkProcessMixin:
         After ``content_reset`` this is empty until the next delta; use
         :meth:`interrupt_salvage_content` for stop-after-reset salvage.
         """
+        self._flush_pending_text()
         return "".join(
             step.get("text", "") for step in self._process if step.get("kind") == "content"
         )
@@ -575,6 +626,7 @@ class SinkProcessMixin:
 
     def streamed_reasoning(self) -> str:
         """CEO thinking text accumulated so far (live ``reasoning`` steps only)."""
+        self._flush_pending_text()
         return "".join(
             step.get("text", "") for step in self._process if step.get("kind") == "reasoning"
         )

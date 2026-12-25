@@ -1,5 +1,9 @@
 """Local-mode binding (双模式工作区 §七: 模式跟着文件在哪自动走)."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends
 
 from agentcore.api.dependencies import (
@@ -9,11 +13,12 @@ from agentcore.api.dependencies import (
 )
 from agentcore.api.schemas import BindLocalWorkspaceRequest, WorkspaceBindingResponse
 from agentcore.core.errors import ConflictError, NotFoundError
-from agentcore.db.models import Conversation
-from agentcore.db.repositories import ConversationRepository, FolderRepository
-from agentcore.fulfill.declare import declare_receipt_root
 
 from ._helpers import _get_owned_conversation
+
+if TYPE_CHECKING:
+    from agentcore.db.models import Conversation
+    from agentcore.db.repositories import ConversationRepository, FolderRepository
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
@@ -88,6 +93,8 @@ async def bind_workspace(
     send the next message immediately, and the presence gate refuses a local turn
     whose bound root no online device claims (``fulfill/declare.py``).
     """
+    from agentcore.fulfill.declare import declare_receipt_root
+
     conv = await _get_owned_conversation(conversation_id, user.user_id, conv_repo)
     _reject_project_rebind(conv)
     declare_receipt_root(user.user_id, body.root_id)

@@ -47,6 +47,30 @@ class SkillStoreRepository:
             return None
         return await self.get_version(listing.current_version_id)
 
+    async def get_listings_by_ids(
+        self, listing_ids: Sequence[str]
+    ) -> dict[str, SkillStoreListing]:
+        """Listings keyed by id — batch lookup for the installed shelf (no N+1)."""
+        ids = list(dict.fromkeys(listing_ids))
+        if not ids:
+            return {}
+        result = await self._session.execute(
+            select(SkillStoreListing).where(SkillStoreListing.id.in_(ids))
+        )
+        return {row.id: row for row in result.scalars().all()}
+
+    async def get_versions_by_ids(
+        self, version_ids: Sequence[str]
+    ) -> dict[str, SkillStoreVersion]:
+        """Version snapshots keyed by id — batch sibling of :meth:`get_version`."""
+        ids = list(dict.fromkeys(version_ids))
+        if not ids:
+            return {}
+        result = await self._session.execute(
+            select(SkillStoreVersion).where(SkillStoreVersion.id.in_(ids))
+        )
+        return {row.id: row for row in result.scalars().all()}
+
     async def max_version_n(self, listing_id: str) -> int:
         result = await self._session.execute(
             select(func.coalesce(func.max(SkillStoreVersion.version_n), 0)).where(

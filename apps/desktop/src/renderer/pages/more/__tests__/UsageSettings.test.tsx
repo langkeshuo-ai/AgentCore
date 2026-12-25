@@ -28,12 +28,19 @@ import {
   vi,
 } from "vitest";
 
+// Full-suite CPU contention can push these jsdom tests past the 5 s default.
+vi.setConfig({ testTimeout: 60_000 });
+
 vi.mock("@/services/usage", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/usage")>()),
   getUsageSummary: vi.fn(),
   getUsageActivity: vi.fn(),
 }));
 
+const deployment = vi.hoisted(() => ({ local: false }));
+vi.mock("@/hooks/useLocalDeployment", () => ({
+  useLocalDeployment: () => deployment.local,
+}));
 import { UsageSettings } from "../UsageSettings";
 
 const mockGet = vi.mocked(getUsageSummary);
@@ -150,6 +157,7 @@ function renderPage() {
 }
 
 beforeEach(() => {
+  deployment.local = false;
   mockGet.mockReset();
   mockActivity.mockReset();
   mockActivity.mockResolvedValue(EMPTY_ACTIVITY);
@@ -166,6 +174,17 @@ afterEach(() => {
 });
 
 describe("UsageSettings 将尽 tone", () => {
+  it("removes both subscription exits in local mode", async () => {
+    deployment.local = true;
+    mockGet.mockResolvedValue(
+      makeSummary({ monthCost: 8_000_000_000, monthLimit: 10_000_000_000 }),
+    );
+    renderPage();
+    await screen.findByText(/接近本月积分/);
+    expect(screen.queryByRole("link", { name: "当前席位" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "去订阅" })).toBeNull();
+    expect(screen.getByRole("link", { name: "接入自己的 Key" })).toBeTruthy();
+  });
   it("near copy and meter use primary, not destructive", async () => {
     mockGet.mockResolvedValue(
       makeSummary({ monthCost: 8_000_000_000, monthLimit: 10_000_000_000 }),

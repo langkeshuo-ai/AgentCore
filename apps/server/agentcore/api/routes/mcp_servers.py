@@ -1,8 +1,11 @@
 """Account-level remote MCP Servers (Streamable HTTP + OAuth)."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import RedirectResponse
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import AuthUser, get_db
 from agentcore.api.schemas import (
@@ -16,9 +19,11 @@ from agentcore.api.schemas import (
     UpdateMcpServerRequest,
 )
 from agentcore.core.errors import AgentCoreError
-from agentcore.mcp.http import McpHttpError
 from agentcore.mcp.servers import McpServerService, safe_return_origin
 from agentcore.mcp.servers import McpServerView as ServiceView
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter(prefix="/users/me/mcp-servers", tags=["mcp-servers"])
 
@@ -138,6 +143,8 @@ async def mcp_oauth_callback(
     session: AsyncSession = Depends(get_db),
 ):
     """Browser redirect from the authorization server — no login cookie required."""
+    from agentcore.mcp.http import McpHttpError
+
     service = McpServerService(session)
     fallback = str(request.base_url).rstrip("/")
     if error or not code.strip() or not state.strip():

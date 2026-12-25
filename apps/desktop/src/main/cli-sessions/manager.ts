@@ -9,9 +9,7 @@
  * - interact 能力未开放：不自动应答审批，仅在能力报告里给出降级做法。
  */
 import { randomUUID } from "node:crypto";
-import { stat } from "node:fs/promises";
-import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import {
   LOCAL_CLI_AGENTS,
   LOCAL_CLI_DEFAULT_MAX_RUNNING,
@@ -55,6 +53,7 @@ import {
   effortOptionsFor,
   isValidModelId,
 } from "../magpie-discovery";
+import { defaultValidateWorkspace } from "../workspace-validation";
 import { LocalCliSessionStore, isSafeCliSessionId } from "./store";
 import {
   assertSafeWorktreePath,
@@ -247,23 +246,6 @@ function describeCliError(event: Extract<CliEvent, { type: "error" }>): string {
 function titleFromPrompt(prompt: string): string {
   const normalized = prompt.replace(/\s+/g, " ").trim();
   return normalized.length > 48 ? `${normalized.slice(0, 48)}…` : normalized;
-}
-
-async function defaultValidateWorkspace(cwd: string): Promise<void> {
-  if (typeof cwd !== "string" || !isAbsolute(cwd)) {
-    throw new Error("工作区必须是绝对路径");
-  }
-  const resolved = resolve(cwd);
-  if (dirname(resolved) === resolved) {
-    throw new Error("工作区不能是磁盘根目录");
-  }
-  if (resolved === resolve(homedir())) {
-    throw new Error("工作区不能是用户主目录");
-  }
-  const info = await stat(resolved);
-  if (!info.isDirectory()) {
-    throw new Error("工作区必须是目录");
-  }
 }
 
 interface ActiveTurn {

@@ -20,3 +20,9 @@ export function errMsg(e: unknown, fallback: string): string {
   if (!(e instanceof ApiError)) return fallback;
   return productCopyOverride(e.code) ?? e.serverMessage ?? fallback;
 }
+
+/** 本地 CLI / 工作层操作失败的统一文案：优先 Error.message，否则回落调用方文案。 */
+export function errorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message;
+  return fallback;
+}

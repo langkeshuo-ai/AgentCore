@@ -11,14 +11,14 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
-
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import TYPE_CHECKING
 
 from agentcore.billing.allowance import invalidate_allowance
 from agentcore.billing.preference import (
     platform_catalog_visible,
 )
 from agentcore.config import settings
+from agentcore.config.local import is_local_mode
 from agentcore.core.errors import (
     BYOKKeyMissingError,
     KeyStorageUnavailableError,
@@ -26,20 +26,12 @@ from agentcore.core.errors import (
     ValidationError,
 )
 from agentcore.core.logging import get_logger
-from agentcore.db.base import async_session_factory
-from agentcore.db.models import UserLlmProvider
-from agentcore.db.repositories import (
-    LlmModelProfileRepository,
-    UserLlmProviderRepository,
-    UserRepository,
-)
 from agentcore.llm.byok_provider_presets import (
     canonicalize_byok_api_root,
     parse_vendor_id,
     preset_for_vendor,
     seed_model_for_vendor,
 )
-from agentcore.llm.factory import build_provider
 from agentcore.llm.model_profiles import ProfileSlot
 from agentcore.llm.model_reachability import (
     CONNECTIVITY_POLICY,
@@ -52,7 +44,19 @@ from agentcore.llm.resolve import _decrypt_provider, resolve_provider_credential
 from agentcore.security.keys import KeyEncryptor
 from agentcore.security.mask import mask_secret
 
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.models import UserLlmProvider
+
 logger = get_logger(__name__)
+
+
+def build_provider(credentials):
+    from agentcore.llm.factory import build_provider as _impl
+
+    return _impl(credentials)
+
 
 # Shown when connectivity test succeeds with no other message — green ≠ chat-ready.
 CONNECTIVITY_OK_HINT = (
@@ -151,8 +155,13 @@ async def load_official_deepseek_provider(user_id: str) -> OfficialDeepSeekProvi
 
 
 async def _first_official_deepseek_row(user_id: str):
+    if is_local_mode():
+        return None
     if not _UUID_RE.fullmatch(user_id or ""):
         return None
+    from agentcore.db.base import async_session_factory
+    from agentcore.db.repositories import UserLlmProviderRepository
+
     async with async_session_factory() as session:
         rows = await UserLlmProviderRepository(session).list_for_user(user_id)
     for row in rows:
@@ -175,6 +184,12 @@ class LlmProviderService:
     """Add / edit / remove / connectivity-test a user's BYOK providers."""
 
     def __init__(self, session: AsyncSession) -> None:
+        from agentcore.db.repositories import (
+            LlmModelProfileRepository,
+            UserLlmProviderRepository,
+            UserRepository,
+        )
+
         self._session = session
         self._repo = UserLlmProviderRepository(session)
         self._users = UserRepository(session)
@@ -214,7 +229,7 @@ class LlmProviderService:
         user = await self._users.get_by_id(user_id)
         rows = await self._repo.list_for_user(user_id)
         providers = [self._view(row, enc=enc) for row in rows]
-        platform_available = platform_catalog_visible()
+        platform_available = not is_local_mode() and platform_catalog_visible()
         return LlmProvidersView(
             providers=providers,
             default_assembly_id=(
@@ -255,7 +270,9 @@ class LlmProviderService:
             raise ValidationError("未知的厂商预设")
         preset = preset_for_vendor(parsed_vendor)
         resolved_base_url = (base_url or "").strip() or (
-            preset.base_url if preset is not None else settings.platform_base_url
+            preset.base_url
+            if preset is not None
+            else ("" if is_local_mode() else settings.platform_base_url)
         )
         if not resolved_base_url:
             raise ValidationError("Base URL 不能为空")
@@ -271,7 +288,7 @@ class LlmProviderService:
             vendor_id=parsed_vendor,
             default_model=seed,
         )
-        if was_empty and seed:
+        if was_empty and seed and not is_local_mode():
             from agentcore.llm.model_profiles import LlmModelProfileService
 
             profiles = LlmModelProfileService(self._session)
@@ -324,7 +341,7 @@ class LlmProviderService:
             kwargs["vendor_id"] = parsed_vendor
             kwargs["default_model"] = seed_model_for_vendor(parsed_vendor)
         if "base_url" in fields_set:
-            resolved = (base_url or settings.platform_base_url).strip()
+            resolved = (base_url or ("" if is_local_mode() else settings.platform_base_url)).strip()
             if not resolved:
                 raise ValidationError("Base URL 不能为空")
             kwargs["base_url"] = canonicalize_byok_api_root(resolved)
@@ -345,6 +362,10 @@ class LlmProviderService:
         if not removed:
             raise NotFoundError("服务商不存在")
 
+        if is_local_mode():
+            # Keep stale main AND worker selections: clearing them changes the payer.
+            invalidate_allowance(user_id, reason="byok_provider_changed")
+            return
         fallback = await self._repo.first_for_user(user_id)
         if fallback is not None:
             seed = seed_model_for_vendor(fallback.vendor_id)
@@ -396,6 +417,8 @@ class LlmProviderService:
             profile_models=profile_models,
             provider_type=type(provider).__name__,
         )
+        # 连通性探测是纯网络调用；先释放请求级 session，探测结束后再复用同一 session 写回。
+        await self._session.close()
         try:
             status, message, supports_tools = await self._run_connectivity_test(
                 provider,

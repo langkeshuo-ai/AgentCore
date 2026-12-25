@@ -21,7 +21,10 @@ export type TurnPhase =
   | "completed"
   | "failed";
 
-export type TurnTerminalOutcome = "stopped" | "completed" | "failed";
+export type TurnTerminalOutcome = Extract<
+  TurnPhase,
+  "stopped" | "completed" | "failed"
+>;
 
 /**
  * User-facing interaction `*_required` events from {@link INTERACTION_KIND_WIRE}.
@@ -47,7 +50,9 @@ const INTERACTION_RESOLVED_EVENTS: ReadonlySet<string> = new Set(
     .filter((name): name is string => !!name?.endsWith("_resolved")),
 );
 
-export function isTerminalPhase(phase: TurnPhase): boolean {
+export function isTerminalPhase(
+  phase: TurnPhase,
+): phase is TurnTerminalOutcome {
   return phase === "stopped" || phase === "completed" || phase === "failed";
 }
 

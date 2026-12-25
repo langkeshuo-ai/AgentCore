@@ -17,16 +17,6 @@ from agentcore.api.schemas import (
     CapabilitySkill,
     CapabilityTool,
 )
-from agentcore.runtime.resolve.prompt import (
-    assemble_system_prompt,
-    compose_ceo_chat_prompt,
-    derive_ceo_addon,
-)
-from agentcore.runtime.runs.executor.identities import (
-    build_worker_identity_catalog,
-)
-from agentcore.runtime.skills import build_system_skill_registry
-from agentcore.tools.catalog import AVAILABLE_TO_CEO, build_capability_catalog
 
 router = APIRouter(prefix="/capabilities", tags=["capabilities"])
 
@@ -35,6 +25,17 @@ router = APIRouter(prefix="/capabilities", tags=["capabilities"])
 async def get_capabilities(_user: AuthUser) -> CapabilitiesResponse:
     """The complete capability picture: tools, runtime skills,
     and the CEO / worker system-prompt templates — the data behind 工具箱 → 能力图鉴."""
+    from agentcore.runtime.resolve.prompt import (
+        assemble_system_prompt,
+        compose_ceo_chat_prompt,
+        derive_ceo_addon,
+    )
+    from agentcore.runtime.runs.executor.identities import (
+        build_worker_identity_catalog,
+    )
+    from agentcore.runtime.skills import build_system_skill_registry
+    from agentcore.tools.catalog import AVAILABLE_TO_CEO, build_capability_catalog
+
     catalog = build_capability_catalog()
     tools = [
         CapabilityTool(

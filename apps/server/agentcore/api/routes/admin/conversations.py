@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from fastapi import APIRouter, Depends, Query
 
@@ -21,12 +21,14 @@ from agentcore.api.schemas import (
     AdminTurnListResponse,
     TurnMetricLine,
 )
-from agentcore.db.repositories import (
-    ConversationRepository,
-    CostEventRepository,
-    MessageRepository,
-    TurnMetricsRepository,
-)
+
+if TYPE_CHECKING:
+    from agentcore.db.repositories import (
+        ConversationRepository,
+        CostEventRepository,
+        MessageRepository,
+        TurnMetricsRepository,
+    )
 
 router = APIRouter(tags=["admin"])
 

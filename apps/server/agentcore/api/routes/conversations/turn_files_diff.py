@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends
 
 from agentcore.api.dependencies import AuthUser, get_conversation_repo, get_message_repo
 from agentcore.api.schemas.turn_files_diff import TurnFileChange, TurnFilesDiffResponse
 from agentcore.core.errors import NotFoundError
-from agentcore.db.repositories import ConversationRepository, MessageRepository
-from agentcore.storage.protocol import SnapshotNotFound
-from agentcore.workspace.turn_diff import compute_turn_files_diff
 
 from ._helpers import _get_owned_conversation
 
+if TYPE_CHECKING:
+    from agentcore.db.repositories import ConversationRepository, MessageRepository
+
 router = APIRouter(prefix="/conversations", tags=["conversations"])
+
+
+async def compute_turn_files_diff(*args, **kwargs):
+    from agentcore.workspace.turn_diff import compute_turn_files_diff as _impl
+
+    return await _impl(*args, **kwargs)
 
 
 @router.get(
@@ -32,6 +40,8 @@ async def get_turn_files_diff(
     No baseline / snapshot missing → ``available=false`` (desktop falls back to A1
     tool-arg previews). Does not apply or restore anything.
     """
+    from agentcore.storage.protocol import SnapshotNotFound
+
     conv = await _get_owned_conversation(conversation_id, user.user_id, conv_repo)
     msg = await msg_repo.get_by_id(message_id, conversation_id=conversation_id)
     if msg is None:

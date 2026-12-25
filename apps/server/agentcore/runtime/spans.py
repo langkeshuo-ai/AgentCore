@@ -238,6 +238,8 @@ def spans_from_entries(entries: list[dict[str, Any]] | None) -> Span | None:
     tool_start_ms: dict[str, float] = {}
     tool_end_ms: dict[str, float] = {}
     tool_order: list[str] = []
+    tool_seen: set[str] = set()
+    tool_start_info: dict[str, dict[str, Any]] = {}
 
     for entry in entries:
         kind = entry.get("kind") or ""
@@ -330,7 +332,8 @@ def spans_from_entries(entries: list[dict[str, Any]] | None) -> Span | None:
                 "name": payload.get("name") or "",
                 "success": bool(payload.get("success", True)),
             }
-            if tcid not in tool_order:
+            if tcid not in tool_seen:
+                tool_seen.add(tcid)
                 tool_order.append(tcid)
             rid = payload.get("run_id") or ""
             agg = aggs.setdefault(rid, _RunAgg())
@@ -339,9 +342,14 @@ def spans_from_entries(entries: list[dict[str, Any]] | None) -> Span | None:
                 agg.tool_failures += 1
         elif kind == EventType.TOOL_USE_START.value:
             tcid = payload.get("tool_call_id") or ""
-            ms = _parse_ts_ms(ts)
-            if tcid and ms is not None:
-                tool_start_ms[tcid] = ms
+            if tcid:
+                tool_start_info[tcid] = {
+                    "run_id": payload.get("run_id") or "",
+                    "name": payload.get("tool_name") or "",
+                }
+                ms = _parse_ts_ms(ts)
+                if ms is not None:
+                    tool_start_ms[tcid] = ms
         elif kind == EventType.TOOL_USE_END.value:
             tcid = payload.get("tool_call_id") or ""
             ms = _parse_ts_ms(ts)
@@ -423,18 +431,9 @@ def spans_from_entries(entries: list[dict[str, Any]] | None) -> Span | None:
 
     # Orphan starts: tool_use_start without a completed tool_call fact
     # (cancelled mid-approval / mid-execute) so hangs are visible in 会话复盘.
-    orphan_starts: dict[str, dict[str, Any]] = {}
-    for entry in entries:
-        if (entry.get("kind") or "") != EventType.TOOL_USE_START.value:
-            continue
-        payload = entry.get("payload") or {}
-        tcid = payload.get("tool_call_id") or ""
-        if not tcid or tcid in tool_run:
-            continue
-        orphan_starts[tcid] = {
-            "run_id": payload.get("run_id") or "",
-            "name": payload.get("tool_name") or "",
-        }
+    orphan_starts = {
+        tcid: info for tcid, info in tool_start_info.items() if tcid not in tool_run
+    }
     for tcid, info in orphan_starts.items():
         name = info["name"]
         tspan = Span(

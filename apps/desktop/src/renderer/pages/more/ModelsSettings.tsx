@@ -1,3 +1,4 @@
+import { modelConfigApiErrorMessage } from "@/components/llm/ModelKeyForm";
 import {
   SettingRow,
   SettingsAsync,
@@ -10,12 +11,13 @@ import { Switch } from "@/components/ui/Switch";
 import { Input } from "@/components/ui/input";
 import { SearchField } from "@/components/ui/search-field";
 import { SimpleTooltip } from "@/components/ui/tooltip";
-import { useLlmProviders } from "@/hooks/useLlmProviders";
+import { useLlmProviders, useMagpieStatus } from "@/hooks/useLlmProviders";
+import { useLocalDeployment } from "@/hooks/useLocalDeployment";
 import { useModels } from "@/hooks/useModels";
 import {
   buildDefaultProviderGroups,
   encodePointer,
-  isPlatformGroupId,
+  isByokGroupId,
 } from "@/lib/llmDefaults";
 import {
   type SettingsChannelGroup,
@@ -50,10 +52,10 @@ function withRow(
   hidden: string[],
   enabled: string[],
   pointer: string,
-  platform: boolean,
+  defaultOn: boolean,
   on: boolean,
 ): { hidden: string[]; enabled: string[] } {
-  if (platform) {
+  if (defaultOn) {
     const nextHidden = on
       ? hidden.filter((ref) => ref !== pointer)
       : hidden.includes(pointer)
@@ -82,6 +84,8 @@ function channelExpanded(
 
 export function ModelsSettings() {
   const queryClient = useQueryClient();
+  const status = useMagpieStatus();
+  const local = useLocalDeployment() || status.data?.backend === "magpie";
   const providersQuery = useLlmProviders();
   const catalogQuery = useModels();
   const [query, setQuery] = useState("");
@@ -113,11 +117,19 @@ export function ModelsSettings() {
       .filter((section) => section.rows.length > 0);
   }, [allSections, q]);
 
-  const loading = providersQuery.isLoading || catalogQuery.isLoading;
+  const loading =
+    (!local && status.isLoading) ||
+    providersQuery.isLoading ||
+    catalogQuery.isLoading;
   const error =
-    providersQuery.isError || catalogQuery.isError
-      ? "加载失败，请重试"
-      : undefined;
+    catalogQuery.isError || providersQuery.isError
+      ? modelConfigApiErrorMessage(
+          catalogQuery.error ?? providersQuery.error,
+          "加载失败，请重试",
+        )
+      : !local && (status.isError || !status.data)
+        ? modelConfigApiErrorMessage(status.error, "无法读取连接状态，请重试")
+        : undefined;
   const empty = !loading && !error && allSections.length === 0;
 
   const saveVisibility = async (
@@ -160,7 +172,7 @@ export function ModelsSettings() {
     model: string,
   ): Promise<boolean> => {
     const trimmed = model.trim();
-    if (!trimmed || isPlatformGroupId(providerId)) return false;
+    if (!trimmed || !isByokGroupId(providerId)) return false;
     const pointer = encodePointer(providerId, trimmed);
     const known = groups.some(
       (g) =>
@@ -175,20 +187,20 @@ export function ModelsSettings() {
     return ok;
   };
 
-  const setRow = (pointer: string, platform: boolean, on: boolean) => {
-    const next = withRow(hiddenRefs, enabledRefs, pointer, platform, on);
+  const setRow = (pointer: string, defaultOn: boolean, on: boolean) => {
+    const next = withRow(hiddenRefs, enabledRefs, pointer, defaultOn, on);
     void saveVisibility(next.hidden, next.enabled);
   };
 
   const setSection = (
     rows: { pointer: string }[],
-    platform: boolean,
+    defaultOn: boolean,
     on: boolean,
   ) => {
     let hidden = hiddenRefs;
     let enabled = enabledRefs;
     for (const row of rows) {
-      const next = withRow(hidden, enabled, row.pointer, platform, on);
+      const next = withRow(hidden, enabled, row.pointer, defaultOn, on);
       hidden = next.hidden;
       enabled = next.enabled;
     }
@@ -296,16 +308,17 @@ function ChannelSection({
   expanded: boolean;
   pending: boolean;
   onToggle: () => void;
-  onSetRow: (pointer: string, platform: boolean, on: boolean) => void;
+  onSetRow: (pointer: string, defaultOn: boolean, on: boolean) => void;
   onSetSection: (
     rows: { pointer: string }[],
-    platform: boolean,
+    defaultOn: boolean,
     on: boolean,
   ) => void;
   onRename: (pointer: string, name: string) => void;
   onAddCustom: (providerId: string, model: string) => Promise<boolean>;
 }) {
-  const platform = isPlatformGroupId(section.group.providerId);
+  const byok = isByokGroupId(section.group.providerId);
+  const defaultOn = !byok;
   const offCount = section.rows.filter((row) => row.hidden).length;
   const onCount = section.rows.length - offCount;
   const collapsible =
@@ -316,8 +329,8 @@ function ChannelSection({
       offCount={offCount}
       total={section.rows.length}
       disabled={pending}
-      onOpen={() => onSetSection(section.rows, platform, true)}
-      onClose={() => onSetSection(section.rows, platform, false)}
+      onOpen={() => onSetSection(section.rows, defaultOn, true)}
+      onClose={() => onSetSection(section.rows, defaultOn, false)}
     />
   );
   const rows = clusters.map((cluster, clusterIndex) => (
@@ -338,7 +351,7 @@ function ChannelSection({
           surface="list"
           divider={index > 0}
           label={
-            platform ? (
+            defaultOn ? (
               row.option.label
             ) : (
               <ModelRowName
@@ -357,7 +370,7 @@ function ChannelSection({
               disabled={pending}
               label={`${row.hidden ? "显示" : "隐藏"} ${row.option.label}`}
               onCheckedChange={(checked) => {
-                onSetRow(row.pointer, platform, checked);
+                onSetRow(row.pointer, defaultOn, checked);
               }}
             />
           }
@@ -366,7 +379,7 @@ function ChannelSection({
     </div>
   ));
 
-  const handFill = !platform ? (
+  const handFill = byok ? (
     <ChannelHandFill
       pending={pending}
       onAdd={(model) => onAddCustom(section.group.providerId, model)}

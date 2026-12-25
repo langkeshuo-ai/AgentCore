@@ -584,6 +584,28 @@ class MessageRepository:
         )
         return result.scalars().all()
 
+    async def list_all_for_conversations(
+        self, conversation_ids: Sequence[str]
+    ) -> dict[str, list[Message]]:
+        """Every message for each conversation id, oldest-first, grouped by id.
+
+        Batch sibling of :meth:`list_all_for_conversation` for search snippets:
+        one ordered read for the whole hit list instead of a per-conversation
+        fan-out. Ids with no messages are absent from the map.
+        """
+        ids = list(dict.fromkeys(conversation_ids))
+        if not ids:
+            return {}
+        result = await self._session.execute(
+            select(Message)
+            .where(Message.conversation_id.in_(ids))
+            .order_by(Message.conversation_id, Message.created_at.asc())
+        )
+        grouped: dict[str, list[Message]] = {}
+        for msg in result.scalars().all():
+            grouped.setdefault(msg.conversation_id, []).append(msg)
+        return grouped
+
     async def list_recent(self, conversation_id: str, *, limit: int) -> Sequence[Message]:
         """The most recent ``limit`` messages, returned in chronological order.
 

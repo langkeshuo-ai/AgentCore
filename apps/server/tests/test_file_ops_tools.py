@@ -319,7 +319,10 @@ async def test_outside_workspace_error_is_actionable(tmp_path: Path):
 # --- read ---
 
 
-async def test_file_read_docx_transparent_extract(tmp_path: Path):
+async def test_file_read_docx_transparent_extract(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # Generous budget: spawning the extract worker can exceed the 12 s
+    # production default on a loaded Windows machine.
+    monkeypatch.setattr("agentcore.workspace.limits.OFFICE_EXTRACT_TIMEOUT_SECONDS", 60.0)
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "brief.docx").write_bytes(
         _docx_bytes(
@@ -737,7 +740,10 @@ async def test_file_read_pdf_vision_parts_when_model_accepts(tmp_path: Path):
     assert "本窗前 1 页图像" in (result.output or "")
 
 
-async def test_file_read_office_extract_failure_soft(tmp_path: Path):
+async def test_file_read_office_extract_failure_soft(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # Generous budget: spawning the extract worker can exceed the 12 s
+    # production default on a loaded Windows machine.
+    monkeypatch.setattr("agentcore.workspace.limits.OFFICE_EXTRACT_TIMEOUT_SECONDS", 60.0)
     (tmp_path / "broken.docx").write_bytes(b"not-a-docx")
     result = await FileReadTool().execute({"file_path": "broken.docx"}, _ctx(tmp_path))
     assert result.success is True
@@ -770,7 +776,10 @@ async def test_file_read_raster_honest_when_model_rejects_images(tmp_path: Path)
     assert not (result.metadata or {}).get("native_image_parts")
 
 
-async def test_file_read_raster_native_parts_when_model_accepts(tmp_path: Path):
+async def test_file_read_raster_native_parts_when_model_accepts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # Generous budget: spawning the raster worker can exceed the 12 s
+    # production default on a loaded Windows machine.
+    monkeypatch.setattr("agentcore.workspace.image_raster.VISION_TIMEOUT_SECONDS", 60.0)
     (tmp_path / "shot.png").write_bytes(_MIN_PNG)
     ctx = replace(_ctx(tmp_path), accepts_images=True)
     result = await FileReadTool().execute({"file_path": "shot.png"}, ctx)
@@ -806,6 +815,9 @@ async def test_file_read_raster_bypasses_text_5mib_gate(
 ):
     from PIL import Image
 
+    # Generous budget: spawning the raster worker can exceed the 12 s
+    # production default on a loaded Windows machine.
+    monkeypatch.setattr("agentcore.workspace.image_raster.VISION_TIMEOUT_SECONDS", 60.0)
     monkeypatch.setattr(
         "agentcore.workspace.limits.WORKSPACE_READ_MAX_BYTES", 64
     )

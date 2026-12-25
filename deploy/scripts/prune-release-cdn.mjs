@@ -154,19 +154,25 @@ export function filenamesFromLatestJson(textOrObj) {
  * version + feed filenames).
  *
  * @param {string | null | undefined} text
- * @returns {{ version: string | null, filenames: string[] }}
+ * @returns {{ version: string | null, filenames: string[], sha512ByFilename: Record<string, string> }}
  */
 export function filenamesFromUpdaterYml(text) {
   if (typeof text !== "string" || !text.trim()) {
-    return { version: null, filenames: [] };
+    return { version: null, filenames: [], sha512ByFilename: {} };
   }
   let version = null;
   const ver = text.match(/^\s*version:\s*['"]?([^\s'"#]+)/m);
   if (ver) version = ver[1];
   /** @type {string[]} */
   const filenames = [];
-  for (const m of text.matchAll(/^\s*(?:-\s*)?(?:path|url):\s*(.+)$/gm)) {
-    let val = m[1].trim();
+  // electron-builder pairs each file entry's `path:`/`url:` with an indented
+  // `sha512:` line right after it (files list and top-level block alike) — the
+  // latest.json sha512 integrity fields come from this pairing.
+  let currentFilename = null;
+  /** @type {Record<string, string>} */
+  const sha512ByFilename = {};
+  for (const m of text.matchAll(/^\s*(?:-\s*)?(path|url|sha512):\s*(.*)$/gm)) {
+    let val = m[2].trim();
     const hash = val.search(/\s+#/);
     if (hash >= 0) val = val.slice(0, hash).trim();
     if (
@@ -175,10 +181,21 @@ export function filenamesFromUpdaterYml(text) {
     ) {
       val = val.slice(1, -1);
     }
+    if (m[1] === "sha512") {
+      if (currentFilename && val.length > 0) {
+        sha512ByFilename[currentFilename] = val;
+      }
+      continue;
+    }
     const base = basenameish(val);
-    if (base.startsWith("AgentCore-")) filenames.push(base);
+    if (base.startsWith("AgentCore-")) {
+      filenames.push(base);
+      currentFilename = base;
+    } else {
+      currentFilename = null;
+    }
   }
-  return { version, filenames };
+  return { version, filenames, sha512ByFilename };
 }
 
 /**

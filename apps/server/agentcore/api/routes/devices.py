@@ -10,6 +10,10 @@ token MOVES it to the current user (upsert) and logout unregisters it.
 - ``DELETE /v1/devices?token=`` unregister one token (logout)
 """
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends
 
 from agentcore.api.dependencies import AuthUser, get_push_device_repo
@@ -19,8 +23,10 @@ from agentcore.api.schemas import (
     DeviceSummary,
     StatusResponse,
 )
-from agentcore.db.models import PushDeviceRow
-from agentcore.db.repositories import PushDeviceRepository
+
+if TYPE_CHECKING:
+    from agentcore.db.models import PushDeviceRow
+    from agentcore.db.repositories import PushDeviceRepository
 
 router = APIRouter(prefix="/devices", tags=["devices"])
 

@@ -6,6 +6,10 @@ bound workspace ``folder_id``. Persisted in Postgres for the conversation
 lifetime (not the API process).
 """
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends, Query
 
 from agentcore.api.dependencies import AuthUser, get_conversation_repo
@@ -16,19 +20,19 @@ from agentcore.api.schemas import (
     GrantExternalReadonlyRequest,
     StatusResponse,
 )
-from agentcore.conversation.common import resolve_local_binding
 from agentcore.core.errors import NotFoundError, ValidationError
-from agentcore.db.repositories import ConversationRepository
-from agentcore.fulfill.declare import declare_receipt_root
-from agentcore.workspace import grant_store
-from agentcore.workspace.working_root import model_facing_namespace
 
 from ._helpers import _get_owned_conversation
+
+if TYPE_CHECKING:
+    from agentcore.db.repositories import ConversationRepository
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
 
 def _item(m) -> ExternalGrantItem:
+    from agentcore.workspace.working_root import model_facing_namespace
+
     return ExternalGrantItem(
         alias=m.alias,
         root_id=m.root_id,
@@ -48,6 +52,8 @@ async def list_external_grants(
     user: AuthUser,
     conv_repo: ConversationRepository = Depends(get_conversation_repo),
 ):
+    from agentcore.workspace import grant_store
+
     await _get_owned_conversation(conversation_id, user.user_id, conv_repo)
     return ExternalGrantListResponse(
         data=[_item(m) for m in await grant_store.list_grants(conversation_id)]
@@ -77,6 +83,10 @@ async def grant_external_folder(
     a machine to route to. Scratch conversations promote the first grant to the
     working root (session cwd); ``folder_id`` does not change.
     """
+    from agentcore.conversation.common import resolve_local_binding
+    from agentcore.fulfill.declare import declare_receipt_root
+    from agentcore.workspace import grant_store
+
     conv = await _get_owned_conversation(conversation_id, user.user_id, conv_repo)
     device_id = declare_receipt_root(user.user_id, body.root_id)
     if body.mode == "attach_rw" and not device_id:
@@ -108,6 +118,8 @@ async def revoke_external_grants(
     conv_repo: ConversationRepository = Depends(get_conversation_repo),
 ):
     """Revoke one grant (by alias or root_id) or all grants for the conversation."""
+    from agentcore.workspace import grant_store
+
     await _get_owned_conversation(conversation_id, user.user_id, conv_repo)
     if alias is None and root_id is None:
         await grant_store.clear_conversation(conversation_id)

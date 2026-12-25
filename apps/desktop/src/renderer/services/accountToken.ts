@@ -1,4 +1,4 @@
-import { BASE_URL, api } from "@/services/api";
+import { createNarrowTokenService } from "@/services/narrowTokenService";
 import type { SidecarAccountAuth } from "@shared/sidecar-contract";
 
 /**
@@ -16,48 +16,11 @@ import type { SidecarAccountAuth } from "@shared/sidecar-contract";
  * `clearSidecarAccountAuth` + `force: true` remint 一次（见 `streamConversationViaSidecar`）。
  */
 
-interface AccountTokenResponse {
-  token: string;
-  /** ISO-8601 或 unix 秒/毫秒（server 落地形态）。 */
-  expires_at?: string | number;
-  /** 与 folders / inference 铸票同形时的备选字段。 */
-  expires_in_sec?: number;
-}
-
-/** 已缓存的令牌与其绝对过期时刻（ms）。null = 尚未铸过 / 已失效。 */
-let cached: { token: string; expiresAtMs: number } | null = null;
-
-const RENEW_SKEW_MS = 60_000;
-
-function expiresAtMsFromResponse(res: AccountTokenResponse): number {
-  if (
-    typeof res.expires_in_sec === "number" &&
-    Number.isFinite(res.expires_in_sec)
-  ) {
-    return Date.now() + res.expires_in_sec * 1000;
-  }
-  if (typeof res.expires_at === "string" && res.expires_at.trim()) {
-    const ms = Date.parse(res.expires_at);
-    if (Number.isFinite(ms)) return ms;
-  }
-  if (typeof res.expires_at === "number" && Number.isFinite(res.expires_at)) {
-    // Heuristic: values that look like ms since epoch vs unix seconds.
-    return res.expires_at > 1e12 ? res.expires_at : res.expires_at * 1000;
-  }
-  // No expiry in body → treat as already stale so the next resolve remints.
-  return Date.now();
-}
-
-async function mint(): Promise<{ token: string; expiresAtMs: number }> {
-  const res = await api.post<AccountTokenResponse>("/v1/account/token");
-  if (!res?.token || typeof res.token !== "string" || !res.token.trim()) {
-    throw new Error("account token response missing token");
-  }
-  return {
-    token: res.token.trim(),
-    expiresAtMs: expiresAtMsFromResponse(res),
-  };
-}
+const accountTokenService = createNarrowTokenService({
+  endpoint: "/v1/account/token",
+  errorPrefix: "account",
+  basePath: "/v1/account",
+});
 
 export interface ResolveSidecarAccountAuthOptions {
   /** 跳过缓存、立刻向云端兑换新令牌（401 remint 用）。 */
@@ -72,54 +35,15 @@ export interface ResolveSidecarAccountAuthOptions {
 export async function resolveSidecarAccountAuth(
   options?: ResolveSidecarAccountAuthOptions,
 ): Promise<SidecarAccountAuth | null> {
-  try {
-    const force = options?.force === true;
-    if (force || !cached || cached.expiresAtMs - RENEW_SKEW_MS <= Date.now()) {
-      cached = await mint();
-    }
-    return {
-      baseUrl: `${BASE_URL}/v1/account`,
-      apiKey: cached.token,
-    };
-  } catch (err) {
-    console.error("[sidecar] 取 account 令牌失败", err);
-    cached = null;
-    return null;
-  }
+  return accountTokenService.resolve(options);
 }
 
 /** 丢弃缓存令牌（登出 / 鉴权失败后调），使下次回合重新兑换。 */
 export function clearSidecarAccountAuth(): void {
-  cached = null;
+  accountTokenService.clear();
 }
 
 /** 文案 / 错误码是否像「account 窄票失效」（云日志/规则/记忆 401/403）。 */
 export function looksLikeAccountTokenFailure(err: unknown): boolean {
-  const msg =
-    err instanceof Error
-      ? err.message
-      : typeof err === "string"
-        ? err
-        : err && typeof err === "object" && "message" in err
-          ? String((err as { message: unknown }).message)
-          : String(err ?? "");
-  const lower = msg.toLowerCase();
-  if (
-    lower.includes("account_cloud_unauthorized") ||
-    (lower.includes("account") &&
-      (lower.includes("unauthorized") ||
-        lower.includes("401") ||
-        lower.includes("403")))
-  ) {
-    return true;
-  }
-  if (
-    err &&
-    typeof err === "object" &&
-    "code" in err &&
-    (err as { code?: string }).code === "account_cloud_unauthorized"
-  ) {
-    return true;
-  }
-  return false;
+  return accountTokenService.looksLikeFailure(err);
 }

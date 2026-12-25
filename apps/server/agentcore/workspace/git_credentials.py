@@ -9,16 +9,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 from urllib.parse import quote, urlparse, urlunparse
-
-from sqlalchemy import delete
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.config import settings
 from agentcore.core.errors import KeyStorageUnavailableError, ValidationError
 from agentcore.core.logging import get_logger
-from agentcore.db.models import UserGitCredential
-from agentcore.security.keys import KeyEncryptor
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.security.keys import KeyEncryptor
 
 logger = get_logger(__name__)
 
@@ -43,6 +44,8 @@ class GitAuthMaterial:
 
 
 def _encryptor() -> KeyEncryptor | None:
+    from agentcore.security.keys import KeyEncryptor
+
     key = (settings.encryption_key or "").strip()
     if not key:
         return None
@@ -86,6 +89,8 @@ class GitCredentialService:
         self._session = session
 
     async def get_view(self, user_id: str) -> GitCredentialView:
+        from agentcore.db.models import UserGitCredential
+
         row = await self._session.get(UserGitCredential, user_id)
         if row is None:
             return GitCredentialView(configured=False)
@@ -103,6 +108,8 @@ class GitCredentialService:
         )
 
     async def upsert(self, user_id: str, *, token: str) -> GitCredentialView:
+        from agentcore.db.models import UserGitCredential
+
         token = token.strip()
         if not token:
             raise ValidationError("PAT 不能为空")
@@ -132,6 +139,10 @@ class GitCredentialService:
         return await self.get_view(user_id)
 
     async def delete(self, user_id: str) -> None:
+        from sqlalchemy import delete
+
+        from agentcore.db.models import UserGitCredential
+
         await self._session.execute(
             delete(UserGitCredential).where(UserGitCredential.user_id == user_id)
         )
@@ -143,6 +154,8 @@ async def load_git_auth(session: AsyncSession, user_id: str) -> GitAuthMaterial 
     """Decrypt account PAT for in-process use; ``None`` if unset / undecryptable."""
     if not user_id:
         return None
+    from agentcore.db.models import UserGitCredential
+
     enc = _encryptor()
     if enc is None:
         return None
@@ -183,6 +196,10 @@ async def delete_git_credentials_for_user(
     session: AsyncSession, user_id: str, *, commit: bool = True
 ) -> None:
     """注销 cascade — drop ciphertext so it does not outlive the account."""
+    from sqlalchemy import delete
+
+    from agentcore.db.models import UserGitCredential
+
     await session.execute(delete(UserGitCredential).where(UserGitCredential.user_id == user_id))
     if commit:
         await session.commit()

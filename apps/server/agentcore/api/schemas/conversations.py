@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from agentcore.api.schemas.llm_model_profiles import ModelProfileSlot
+from agentcore.api.schemas.model_override import ConversationModelOverride
 from agentcore.conversation.context_cut_plan import context_cut_undoable
 from agentcore.core.types import WorkspaceBoundary
 
@@ -49,26 +49,6 @@ class ContextGapModel(BaseModel):
     # Never pre-worded: the client renders it in the reader's timezone, which the server
     # has no way to know (core.errors.utc_moment_iso).
     recovery_at: str | None = None
-
-
-class ConversationModelOverride(BaseModel):
-    """A complete composer snapshot: this conversation, or the account last-used.
-
-    Null on the conversation row = this chat never pinned a brain (follow the
-    assembly). Null ``reasoning_effort`` / ``context_budget`` / ``worker`` inside
-    a snapshot = vendor default / model window / follow main — not assembly.
-    """
-
-    main: ModelProfileSlot
-    worker: ModelProfileSlot | None = None
-    reasoning_effort: str | None = None
-    context_budget: int | None = Field(
-        default=None,
-        description=(
-            "Shorter context ceiling in tokens (128000 / 256000 / 512000). "
-            "Null = the main model's own window."
-        ),
-    )
 
 
 class CreateConversationRequest(BaseModel):

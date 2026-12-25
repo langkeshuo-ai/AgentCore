@@ -9,6 +9,7 @@ runs on the cloud hop after ``LLMRequest`` is rebuilt.
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections.abc import AsyncIterator
 
@@ -18,6 +19,7 @@ from agentcore.core.errors import (
     LLMClientClosedError,
     LLMError,
     LLMInvalidResponseError,
+    LLMRateLimitError,
     LLMTimeoutError,
     LLMUpstreamError,
     is_llm_client_closed_error,
@@ -33,6 +35,7 @@ from agentcore.llm.errors import (
     is_auth_rejection,
     is_balance_exhausted,
     is_non_retryable_client_status,
+    magpie_inference_error,
     opencode_credits_product_message,
     opencode_typed_client_error,
     opencode_typed_rate_limit_message,
@@ -48,8 +51,11 @@ from agentcore.llm.provider.openai_compatible import (
     _INITIAL_BACKOFF,
     _IO_ATTEMPT_CEILING,
     _MAX_RETRIES,
+    _RATE_LIMIT_MAX_RETRIES,
     _leaf_http_headers,
     _outbound_call_headers,
+    _parse_retry_after,
+    _retry_wait,
 )
 from agentcore.llm.provider.openai_responses import (
     RESPONSES_PATH,
@@ -81,7 +87,15 @@ class OpenAIResponsesProvider:
         extra_headers: dict[str, str] | None = None,
         display_name: str | None = None,
         vendor_id: str = "",
+        provider_id: str | None = None,
     ) -> None:
+        from agentcore.config.local import is_local_mode
+        from agentcore.llm.magpie import MagpieError, require_local_egress
+
+        if is_local_mode() and (name != "user" or not provider_id):
+            raise MagpieError("policy_blocked", "原生协议需要明确选择自建服务商。")
+        require_local_egress(name=name, base_url=base_url, api_key=api_key, provider_id=provider_id)
+        self._provider_id = provider_id
         self._name = name
         shown = (display_name or "").strip()
         if shown:
@@ -119,6 +133,7 @@ class OpenAIResponsesProvider:
             extra_headers=self._extra_headers,
             display_name=self._display_name,
             vendor_id=self._vendor_id,
+            provider_id=self._provider_id,
         )
 
     def _ensure_client_open(self) -> None:
@@ -157,24 +172,23 @@ class OpenAIResponsesProvider:
         scenario: str,
         payload: dict | None,
         retry_ceiling: float | None,
+        backoff: float = _INITIAL_BACKOFF,
     ) -> None:
+        if self._name == "magpie" and status_code >= 300:
+            raise magpie_inference_error(status=status_code, body=body)
         if status_code < 400:
             return
         if status_code == 429:
             overlay = opencode_typed_rate_limit_message(
                 body, platform=self._name == "platform"
             )
-            retry_after = headers.get("retry-after") if headers is not None else None
-            seconds: float | None = None
-            if retry_after:
-                try:
-                    seconds = float(retry_after)
-                except ValueError:
-                    seconds = None
+            raw_retry_after = headers.get("retry-after") if headers is not None else None
+            cooldown = _parse_retry_after(raw_retry_after, backoff)
             err = upstream_rate_limit_error(
-                seconds,
+                cooldown.seconds,
                 credential_source="platform" if self._name == "platform" else "user",
                 retry_ceiling=retry_ceiling,
+                retry_after_source=cooldown.source,
             )
             if overlay:
                 err.message = overlay
@@ -304,6 +318,7 @@ class OpenAIResponsesProvider:
                         scenario=request.scenario,
                         payload=payload,
                         retry_ceiling=ceiling,
+                        backoff=backoff,
                     )
                     async for line in response.aiter_lines():
                         for chunk in assembler.feed_line(line):
@@ -311,6 +326,11 @@ class OpenAIResponsesProvider:
                                 yielded = True
                             yield chunk
                     if assembler.failed_message:
+                        if self._name == "magpie":
+                            raise magpie_inference_error(
+                                error=assembler.failed_error
+                                or {"message": assembler.failed_message}
+                            )
                         raise LLMError(assembler.failed_message)
                     if assembler.stop_reason is None and not yielded:
                         yield LLMChunk(finish_reason="stop")
@@ -333,8 +353,31 @@ class OpenAIResponsesProvider:
                 )
                 await asyncio.sleep(backoff)
                 backoff *= BACKOFF_MULTIPLIER
-            except LLMError:
-                raise
+            except LLMError as e:
+                last_error = e
+                if isinstance(e, LLMRateLimitError):
+                    max_attempts = _RATE_LIMIT_MAX_RETRIES
+                elif e.retryable:
+                    max_attempts = _MAX_RETRIES
+                else:
+                    raise
+                if yielded or not e.retryable or attempt + 1 >= max_attempts:
+                    raise
+                wait = (
+                    _retry_wait(e.retry_after, backoff, ceiling=ceiling)
+                    if isinstance(e, LLMRateLimitError)
+                    else backoff
+                )
+                logger.info(
+                    "llm.call_retried",
+                    provider=self._name,
+                    attempt=attempt + 1,
+                    wait_sec=wait,
+                    stream=True,
+                    reason=type(e).__name__,
+                )
+                await asyncio.sleep(wait)
+                backoff *= BACKOFF_MULTIPLIER
             except httpx.TimeoutException as e:
                 raise_if_task_cancelled(e)
                 last_error = LLMTimeoutError(f"连接 {self._display_name} 超时，请检查网络后重试")
@@ -387,6 +430,7 @@ class OpenAIResponsesProvider:
                     scenario=scenario,
                     payload=payload,
                     retry_ceiling=ceiling,
+                    backoff=backoff,
                 )
                 try:
                     data = response.json()
@@ -396,6 +440,20 @@ class OpenAIResponsesProvider:
                     ) from e
                 if not isinstance(data, dict):
                     raise LLMInvalidResponseError(f"{self._display_name} 响应格式无效")
+                if data.get("error"):
+                    raw = json.dumps(data, ensure_ascii=False)
+                    if self._name == "magpie":
+                        raise magpie_inference_error(error=data["error"], body=raw)
+                    detail = data["error"]
+                    if isinstance(detail, dict):
+                        detail = detail.get("message") or json.dumps(
+                            detail, ensure_ascii=False
+                        )
+                    raise LLMError(
+                        f"{self._display_name}: {str(detail)[:300]}",
+                        upstream_status=502,
+                        upstream_body_preview=body_preview(raw),
+                    )
                 return data
             except LLMUpstreamError as e:
                 last_error = e
@@ -403,8 +461,31 @@ class OpenAIResponsesProvider:
                     raise
                 await asyncio.sleep(backoff)
                 backoff *= BACKOFF_MULTIPLIER
-            except LLMError:
-                raise
+            except LLMError as e:
+                last_error = e
+                if isinstance(e, LLMRateLimitError):
+                    max_attempts = _RATE_LIMIT_MAX_RETRIES
+                elif e.retryable:
+                    max_attempts = _MAX_RETRIES
+                else:
+                    raise
+                if not e.retryable or attempt + 1 >= max_attempts:
+                    raise
+                wait = (
+                    _retry_wait(e.retry_after, backoff, ceiling=ceiling)
+                    if isinstance(e, LLMRateLimitError)
+                    else backoff
+                )
+                logger.info(
+                    "llm.call_retried",
+                    provider=self._name,
+                    attempt=attempt + 1,
+                    wait_sec=wait,
+                    stream=False,
+                    reason=type(e).__name__,
+                )
+                await asyncio.sleep(wait)
+                backoff *= BACKOFF_MULTIPLIER
             except httpx.TimeoutException as e:
                 raise_if_task_cancelled(e)
                 last_error = LLMTimeoutError(f"连接 {self._display_name} 超时，请检查网络后重试")

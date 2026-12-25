@@ -47,15 +47,18 @@ from typing import Protocol
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.billing.preference import platform_catalog_visible
+from agentcore.config.local import is_local_mode
 from agentcore.conversation.quota import QuotaLimits, enforce_quota
 from agentcore.core.errors import (
     BYOK_KEY_REQUIRED_MESSAGE,
+    AuthenticationError,
     BYOKKeyMissingError,
     LLMAuthError,
     LLMInsufficientBalanceError,
     LLMQuotaExceededError,
     PlatformBillingUnavailableError,
     QuotaExceededError,
+    ValidationError,
 )
 from agentcore.core.logging import get_logger
 from agentcore.db.base import async_session_factory
@@ -189,6 +192,12 @@ class _BillingGateUser(Protocol):
     user_id: str
 
 
+async def _require_local_user(session: AsyncSession, user_id: str) -> None:
+    user = await UserRepository(session).get_by_id(user_id)
+    if user is None or user.status != "active":
+        raise AuthenticationError("User not found or inactive")
+
+
 async def preflight_llm_credentials(
     *,
     session: AsyncSession,
@@ -197,6 +206,7 @@ async def preflight_llm_credentials(
     byok_missing_message: str,
     model_origin: ModelOrigin,
     provider_id: str | None = None,
+    model: str | None = None,
 ) -> LLMCredentials | None:
     """Run the shared billing gate before a user-facing LLM call.
 
@@ -210,6 +220,32 @@ async def preflight_llm_credentials(
     on that provider's key. When it is absent / undecryptable the gate falls back to the
     account default provider, then 402s if the user has no usable provider at all.
     """
+    if is_local_mode():
+        await _require_local_user(session, user.user_id)
+        if model_origin == "byok":
+            if not provider_id or not (model or "").strip():
+                raise ValidationError("请选择完整的服务商和模型。")
+            credentials = await resolve_user_llm_credentials(
+                session, user.user_id, provider_id=provider_id
+            )
+            if credentials is None:
+                raise BYOKKeyMissingError(byok_missing_message)
+            from dataclasses import replace
+            from agentcore.llm.magpie import require_local_egress
+
+            require_local_egress(name=credentials.source, base_url=credentials.base_url,
+                                 api_key=credentials.api_key, provider_id=credentials.provider_id)
+            return replace(credentials, default_model=model)
+        if model_origin != "magpie" or provider_id is not None:
+            raise ValidationError("本地版不使用平台模型，请重新选择模型来源。")
+        from agentcore.llm.magpie import magpie_connection
+        from agentcore.llm.resolve import resolve_account_default_model
+
+        if model is None:
+            model = (await resolve_account_default_model(session, user.user_id)).model
+        return await magpie_connection.credentials(model)
+    if model_origin == "magpie":
+        raise ValidationError("Magpie 模型仅适用于本地模式")
     if model_origin == "byok":
         credentials = await resolve_user_llm_credentials(
             session, user.user_id, provider_id=provider_id
@@ -257,6 +293,7 @@ async def preflight_resolved_llm_credentials(
         byok_missing_message=byok_missing_message,
         model_origin=selection.origin,
         provider_id=selection.provider_id,
+        **({"model": selection.model} if is_local_mode() else {}),
     )
     if selection.origin == "platform":
         credentials = platform_llm_credentials(model=selection.model)
@@ -268,9 +305,10 @@ def _creds_from_cfg(cfg: ModelConfig) -> LLMCredentials:
         api_key=cfg.api_key,
         base_url=cfg.base_url,
         default_model=cfg.model,
-        source="platform" if cfg.source == "platform" else "user",
+        source="user" if cfg.source == "byok" else cfg.source,
         provider_id=cfg.provider_id,
         label=cfg.label,
+        vendor_id=cfg.vendor_id,
     )
 
 
@@ -300,11 +338,16 @@ async def resolve_and_gate_background(
     adds the single platform-``LLMAuthError`` / ``LLMInsufficientBalanceError``
     → user BYOK retry.
     """
+    if is_local_mode():
+        await _require_local_user(session, user_id)
     cfg = await resolve_model_config(
         session, user_id, purpose, conversation_id=conversation_id
     )
     if cfg is None:
         return BackgroundGateResolve()
+
+    if is_local_mode() and cfg.source not in {"magpie", "byok"}:
+        raise ValidationError("本地后台调用不能使用平台凭据")
 
     # Dormant / credentials gated off: same as main chat — BYOK or skip.
     if cfg.source == "platform" and not platform_catalog_visible():
@@ -350,6 +393,8 @@ async def resolve_and_gate_background_user_fallback(
     ``source=user`` — no platform quota. Returns ``None`` when the account has no
     usable BYOK key.
     """
+    if is_local_mode():
+        await _require_local_user(session, user_id)
     cfg = await resolve_background_user_fallback(
         session, user_id, purpose, conversation_id=conversation_id
     )
@@ -370,7 +415,7 @@ async def resolve_and_gate_compaction(
     ``enforce_quota``. Quota / missing keys skip rather than 429 the caller.
     """
     conv = await ConversationRepository(session).get_by_id_unscoped(conversation_id)
-    if conv is None:
+    if conv is None or (is_local_mode() and getattr(conv, "user_id", None) != user_id):
         return BackgroundGateResolve()
     selection = await resolve_conversation_model_selection(session, conv, user_id)
     user = await UserRepository(session).get_by_id(user_id)

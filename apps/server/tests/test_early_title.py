@@ -724,6 +724,44 @@ def test_auto_title_response_allows_empty_title():
     assert AutoTitleResponse(title="周报").title == "周报"
 
 
+async def test_auto_title_route_closes_request_session_before_mint(monkeypatch):
+    """auto-title 的 LLM 铸题期间不得持有请求级 DB session（P1-2）。"""
+    from agentcore.api.routes.conversations import crud
+    from agentcore.api.schemas import AutoTitleRequest
+
+    class _FakeSession:
+        def __init__(self) -> None:
+            self.closed = False
+
+        async def close(self) -> None:
+            self.closed = True
+
+    session = _FakeSession()
+
+    class _Repo:
+        _session = session
+
+        async def get_by_id(self, conversation_id, *, user_id):
+            return SimpleNamespace(title=None)
+
+    seen: dict[str, bool] = {}
+
+    async def _fake_mint(**kwargs):
+        seen["closed_during_mint"] = session.closed
+        return "新标题"
+
+    monkeypatch.setattr(crud, "mint_title_if_empty", _fake_mint)
+    out = await crud.auto_title_conversation(
+        conversation_id="c1",
+        body=AutoTitleRequest(user_message="帮我写周报"),
+        user=SimpleNamespace(user_id="u1"),
+        repo=_Repo(),
+    )
+    assert out.title == "新标题"
+    assert seen["closed_during_mint"] is True
+    assert session.closed is True
+
+
 async def test_mint_title_if_empty_waits_on_inflight(monkeypatch):
     """When another mint is in flight, await path waits then returns DB title."""
     reads: list[int] = []

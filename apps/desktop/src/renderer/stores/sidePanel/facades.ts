@@ -55,7 +55,7 @@ export function createFacadeActions(
   get: SidePanelGet,
 ): FacadeActions {
   return {
-    showRunDetail: (messageId, runId, title) => {
+    showRunDetail: (messageId, runId, title, explicitConversationId) => {
       // Same revision chain → one tab keyed by the chain root; `runId` tracks the
       // beat currently shown (graph node / 轮次 chip). Non-revision runs keep a
       // 1:1 tab. If the turn isn't projected yet, fall back to the clicked id.
@@ -64,12 +64,24 @@ export function createFacadeActions(
       const tabKeyRunId = projected
         ? continuationRootId(runId, projected.runs)
         : runId;
+      const conversations = useConversationStore.getState();
+      const loadedOwner = Object.entries(conversations.byId).find(([, slice]) =>
+        slice.messages.some(
+          (message) =>
+            message.id === messageId || message.serverMessageId === messageId,
+        ),
+      )?.[0];
+      const conversationId =
+        explicitConversationId !== undefined
+          ? explicitConversationId
+          : loadedOwner || conversations.currentConversationId;
       get().openTab({
         kind: "run",
         id: runDetailTabId(messageId, tabKeyRunId),
         title: title ?? "详情",
         messageId,
         runId,
+        conversationId,
       });
     },
 

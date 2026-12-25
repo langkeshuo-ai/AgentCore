@@ -4,8 +4,9 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { RELEASES_REPO } from "../../apps/website/functions/_lib/downloadsCdn.mjs";
+import { RELEASES_REPO, buildDesktopLatestJson } from "../../apps/website/functions/_lib/downloadsCdn.mjs";
 import {
+  collectDesktopNames,
   githubTagForRail,
   inspectGithubReleaseForFeed,
   runDirectRailSync,
@@ -219,5 +220,61 @@ describe("runDirectRailSync desktop", () => {
     assert.equal(io.feeds[0].rail, "desktop");
     assert.equal(io.feeds[0].version, "0.9.4");
     assert.deepEqual(io.warnings, []);
+  });
+
+  it("collectDesktopNames reads win sha512 from the local latest.yml", async () => {
+    const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "ac-sync-test-"));
+    try {
+      writeFileSync(
+        join(dir, "latest.yml"),
+        [
+          "version: 0.9.4",
+          "files:",
+          "  - url: AgentCore-0.9.4-win-x64.exe",
+          "    sha512: real-win-hash",
+          "path: AgentCore-0.9.4-win-x64.exe",
+          "sha512: real-win-hash",
+        ].join("\n"),
+        "utf8",
+      );
+      writeFileSync(join(dir, "AgentCore-0.9.4-win-x64.exe"), "x", "utf8");
+      const flags = collectDesktopNames("0.9.4", dir);
+      assert.equal(flags.hasWin, true);
+      assert.equal(flags.winSha512, "real-win-hash");
+      assert.equal(flags.macSha512, undefined);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("buildDesktopLatestJson carries win/mac sha512 and omits them when absent", async () => {
+    assert.deepEqual(
+      buildDesktopLatestJson({
+        version: "0.9.4",
+        winFilename: "AgentCore-0.9.4-win-x64.exe",
+        winSha512: "real-win-hash",
+        macFilename: "AgentCore-0.9.4-mac-arm64.dmg",
+        macSha512: "real-mac-hash",
+      }).winSha512,
+      "real-win-hash",
+    );
+    assert.equal(
+      buildDesktopLatestJson({
+        version: "0.9.4",
+        winFilename: "AgentCore-0.9.4-win-x64.exe",
+      }).winSha512,
+      undefined,
+    );
+    assert.equal(
+      buildDesktopLatestJson({
+        version: "0.9.4",
+        winFilename: "AgentCore-0.9.4-win-x64.exe",
+        macFilename: "AgentCore-0.9.4-mac-arm64.dmg",
+      }).macSha512,
+      undefined,
+    );
   });
 });

@@ -7,8 +7,9 @@ without a second Registry.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import AuthUser, get_db
 from agentcore.api.schemas import (
@@ -20,20 +21,14 @@ from agentcore.api.schemas import (
     StatusResponse,
 )
 from agentcore.config import settings
-from agentcore.conversation.common import resolve_turn_file_workspace
 from agentcore.core.errors import NotFoundError, SandboxError, ValidationError
-from agentcore.db.models import Conversation
-from agentcore.db.repositories import ConversationRepository
-from agentcore.folders.placement import resolve_folder_placement
-from agentcore.runtime.browser import default_browser_session_registry
-from agentcore.tools.sandbox.browser.protocol import (
-    BrowserCommand,
-    BrowserSessionError,
-    BrowserSessionRequest,
-)
-from agentcore.workspace.locate import workspace_root_path
 
 from ._helpers import _get_owned_conversation, _require_owned_conversation
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.models import Conversation
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
@@ -42,6 +37,10 @@ async def _conversation_workspace_root_str(
     conv: Conversation, user_id: str, session: AsyncSession
 ) -> str | None:
     """Same physical root as file tools. Do not mkdir for opening a browser."""
+    from agentcore.conversation.common import resolve_turn_file_workspace
+    from agentcore.folders.placement import resolve_folder_placement
+    from agentcore.workspace.locate import workspace_root_path
+
     ws_folder_id, _ = resolve_turn_file_workspace(
         birth_folder_id=conv.folder_id,
         auto_desk_folder_id=getattr(conv, "auto_desk_folder_id", None),
@@ -81,6 +80,9 @@ async def list_browser_sessions(
     session: AsyncSession = Depends(get_db),
 ) -> BrowserSessionListResponse:
     """List live browser sessions for the conversation (owner-only)."""
+    from agentcore.db.repositories import ConversationRepository
+    from agentcore.runtime.browser import default_browser_session_registry
+
     await _require_owned_conversation(
         conversation_id, user.user_id, ConversationRepository(session)
     )
@@ -105,6 +107,13 @@ async def create_browser_session(
     session: AsyncSession = Depends(get_db),
 ) -> BrowserSessionView:
     """Create a new browser session tab (owner-only)."""
+    from agentcore.db.repositories import ConversationRepository
+    from agentcore.runtime.browser import default_browser_session_registry
+    from agentcore.tools.sandbox.browser.protocol import (
+        BrowserSessionError,
+        BrowserSessionRequest,
+    )
+
     conv = await _get_owned_conversation(
         conversation_id, user.user_id, ConversationRepository(session)
     )
@@ -143,6 +152,9 @@ async def close_browser_session(
     session: AsyncSession = Depends(get_db),
 ) -> StatusResponse:
     """Close one browser session by id (owner-only)."""
+    from agentcore.db.repositories import ConversationRepository
+    from agentcore.runtime.browser import default_browser_session_registry
+
     await _require_owned_conversation(
         conversation_id, user.user_id, ConversationRepository(session)
     )
@@ -165,6 +177,9 @@ async def patch_browser_session_nav(
     session: AsyncSession = Depends(get_db),
 ) -> BrowserSessionView:
     """L7 最小：回写 url/title（用户地址栏 / Bridge 导航后）。"""
+    from agentcore.db.repositories import ConversationRepository
+    from agentcore.runtime.browser import default_browser_session_registry
+
     await _require_owned_conversation(
         conversation_id, user.user_id, ConversationRepository(session)
     )
@@ -192,6 +207,10 @@ async def navigate_browser_session(
 
     Works for sandbox (Web) and local host_kind sessions alike.
     """
+    from agentcore.db.repositories import ConversationRepository
+    from agentcore.runtime.browser import default_browser_session_registry
+    from agentcore.tools.sandbox.browser.protocol import BrowserCommand
+
     await _require_owned_conversation(
         conversation_id, user.user_id, ConversationRepository(session)
     )

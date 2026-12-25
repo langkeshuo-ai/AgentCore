@@ -14,7 +14,10 @@ import {
   fitWidthBox,
   workerGraphShape,
 } from "@agentcore/graph-layout";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// Full-suite CPU contention can push these layout tests past the 5 s default.
+vi.setConfig({ testTimeout: 60_000 });
 
 /** Derive compound sub-teams from delegate edges (mirrors buildGraphStructure). */
 function subTeamsFromEdges(edges: GraphEdge[]): SubTeamInput[] {

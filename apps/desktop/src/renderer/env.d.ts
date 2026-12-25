@@ -20,6 +20,8 @@ import type { UpdaterApi } from "@shared/updater-contract";
 import type { WindowApi } from "@shared/window-contract";
 
 declare global {
+  const __LOCAL_RUNTIME__: boolean;
+
   interface ImportMetaEnv {
     readonly VITE_API_URL?: string;
     /** Capacitor 发版才为 true；缺 google-services.json 时不得 register 推送。 */

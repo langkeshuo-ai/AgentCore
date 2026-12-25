@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from agentcore.api.schemas.conversations import ConversationModelOverride
+from agentcore.api.schemas.model_override import ConversationModelOverride
 
 
 class ComposerModelKnobs(BaseModel):
@@ -48,7 +48,7 @@ class ModelPriceCard(BaseModel):
 
 class ModelCatalogCurrent(BaseModel):
     id: str = Field(description="The model id the account currently resolves to.")
-    origin: Literal["byok", "platform"] = Field(
+    origin: Literal["byok", "platform", "magpie"] = Field(
         description="Credential origin for the account default model."
     )
     provider_id: str | None = Field(
@@ -103,7 +103,7 @@ class ModelCatalogItem(BaseModel):
             "Copy this into tool `model` fields; do not send origin/provider_id."
         ),
     )
-    origin: Literal["byok", "platform"] = Field(
+    origin: Literal["byok", "platform", "magpie"] = Field(
         description="Credential origin when this model is selected (row attribute)."
     )
     display_name: str

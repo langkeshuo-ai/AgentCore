@@ -1,6 +1,16 @@
-import { MarkdownFileEditor } from "@/components/files/MarkdownFileEditor";
-import { FilePreviewView } from "@/components/workspace/FilePreviewView";
 import { type FileSource, isMarkdownPath } from "@/lib/fileSource";
+import { Suspense, lazy } from "react";
+
+const MarkdownFileEditor = lazy(() =>
+  import("@/components/files/MarkdownFileEditor").then((m) => ({
+    default: m.MarkdownFileEditor,
+  })),
+);
+const FilePreviewView = lazy(() =>
+  import("@/components/workspace/FilePreviewView").then((m) => ({
+    default: m.FilePreviewView,
+  })),
+);
 
 export type FileDirtyState = {
   dirty: boolean;
@@ -40,22 +50,26 @@ export function FileDetail({
 
   if (editable) {
     return (
-      <MarkdownFileEditor
-        source={source}
-        path={path}
-        name={name}
-        onClose={onClose}
-        hostedInTab
-        onDirtyChange={onDirtyChange}
-      />
+      <Suspense fallback={null}>
+        <MarkdownFileEditor
+          source={source}
+          path={path}
+          name={name}
+          onClose={onClose}
+          hostedInTab
+          onDirtyChange={onDirtyChange}
+        />
+      </Suspense>
     );
   }
   return (
-    <FilePreviewView
-      source={source}
-      path={path}
-      name={name}
-      onDirtyChange={onDirtyChange}
-    />
+    <Suspense fallback={null}>
+      <FilePreviewView
+        source={source}
+        path={path}
+        name={name}
+        onDirtyChange={onDirtyChange}
+      />
+    </Suspense>
   );
 }

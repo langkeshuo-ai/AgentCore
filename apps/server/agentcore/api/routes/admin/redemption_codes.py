@@ -1,10 +1,11 @@
 """Admin card-secret inventory for 链动小铺 auto-delivery."""
 
+from __future__ import annotations
+
 from datetime import UTC, datetime
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.admin.audit import record_admin_audit
 from agentcore.api.dependencies import AdminUser, get_db
@@ -14,10 +15,12 @@ from agentcore.api.schemas.seats import (
     RedemptionCodeLine,
     RedemptionCodeListResponse,
 )
-from agentcore.billing.seat_service import issue_batch, void_code
 from agentcore.core.errors import NotFoundError
-from agentcore.db.models.seats import RedemptionCode
-from agentcore.db.repositories import RedemptionCodeRepository
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.models.seats import RedemptionCode
 
 router = APIRouter()
 
@@ -44,6 +47,8 @@ async def list_redemption_codes(
     offset: int = Query(0, ge=0),
     session: AsyncSession = Depends(get_db),
 ) -> RedemptionCodeListResponse:
+    from agentcore.db.repositories import RedemptionCodeRepository
+
     repo = RedemptionCodeRepository(session)
     rows, total = await repo.list_all(sku=sku, status=status, limit=limit, offset=offset)
     unused = await repo.unused_counts()
@@ -66,6 +71,8 @@ async def create_redemption_codes(
     admin: AdminUser,
     session: AsyncSession = Depends(get_db),
 ) -> CreateRedemptionCodesResponse:
+    from agentcore.billing.seat_service import issue_batch
+
     batch_id, codes = await issue_batch(
         session, sku=body.sku, count=body.count, created_by=admin.user_id
     )
@@ -86,6 +93,9 @@ async def void_redemption_code(
     admin: AdminUser,
     session: AsyncSession = Depends(get_db),
 ) -> None:
+    from agentcore.billing.seat_service import void_code
+    from agentcore.db.repositories import RedemptionCodeRepository
+
     row_repo = RedemptionCodeRepository(session)
     existing = await row_repo.get_by_id(code_id)
     if existing is None:

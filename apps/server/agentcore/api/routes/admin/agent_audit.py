@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends
 
 from agentcore.api.dependencies import AdminUser, get_agent_audit_repo, get_turn_metrics_repo
 from agentcore.api.schemas.agent_audit import AdminAgentAuditSummary
-from agentcore.db.repositories import AgentAuditEventRepository, TurnMetricsRepository
+
+if TYPE_CHECKING:
+    from agentcore.db.repositories import AgentAuditEventRepository, TurnMetricsRepository
 
 router = APIRouter(tags=["admin"])
 

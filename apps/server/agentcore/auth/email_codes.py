@@ -6,12 +6,20 @@ import re
 import secrets
 
 from agentcore.core.errors import ValidationError
-from agentcore.security import hash_password, verify_password
 
 CODE_LENGTH = 6
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 # Timing equalizer when no challenge row exists (same posture as login).
-_DUMMY_CODE_HASH = hash_password("000000")
+_DUMMY_CODE_HASH: str | None = None
+
+
+def _dummy_code_hash() -> str:
+    global _DUMMY_CODE_HASH
+    if _DUMMY_CODE_HASH is None:
+        from agentcore.security import hash_password
+
+        _DUMMY_CODE_HASH = hash_password("000000")
+    return _DUMMY_CODE_HASH
 
 
 def generate_email_code() -> str:
@@ -19,12 +27,16 @@ def generate_email_code() -> str:
 
 
 def hash_email_code(code: str) -> str:
+    from agentcore.security import hash_password
+
     return hash_password(code)
 
 
 def verify_email_code(code: str, stored_hash: str | None) -> bool:
     """Compare ``code`` to a stored hash, or to a dummy hash when none exists."""
-    return verify_password(code, stored_hash or _DUMMY_CODE_HASH)
+    from agentcore.security import verify_password
+
+    return verify_password(code, stored_hash or _dummy_code_hash())
 
 
 def normalize_email(raw: str | None) -> str:

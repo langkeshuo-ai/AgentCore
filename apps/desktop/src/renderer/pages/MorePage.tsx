@@ -1,6 +1,8 @@
 import { NarrowBackHeader } from "@/components/layout/NarrowBackHeader";
 import { NarrowMenuButton } from "@/components/layout/NarrowMenuButton";
 import { SectionLabel, SurfaceNavLink } from "@/components/ui";
+import { useLocalDeployment } from "@/hooks/useLocalDeployment";
+import { isHostedOnlyPath } from "@/lib/deployment";
 import { useNarrowLayoutState } from "@/lib/narrowLayout";
 import { NARROW_HIDDEN_SETTINGS_PATHS } from "@/lib/narrowProduct";
 import { cn } from "@/lib/utils";
@@ -76,11 +78,12 @@ const NAV_GROUPS: NavGroup[] = [
 
 /** 窄屏不上：Git 本机凭据、快捷键。通用露出字号与发送方式。联网搜索单独一页，窄屏仍在。权威 → 前端技术 §五。 */
 
-function visibleGroups(narrow: boolean): NavGroup[] {
+function visibleGroups(narrow: boolean, local: boolean): NavGroup[] {
   return NAV_GROUPS.map((group) => ({
     ...group,
     items: group.items.filter(
       (item) =>
+        (!local || !isHostedOnlyPath(item.path)) &&
         (narrow || item.path !== "/more/model") &&
         (!narrow || !NARROW_HIDDEN_SETTINGS_PATHS.has(item.path)),
     ),
@@ -123,7 +126,8 @@ export function MorePage() {
   const { isNarrow } = useNarrowLayoutState();
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const groups = visibleGroups(isNarrow);
+  const local = useLocalDeployment();
+  const groups = visibleGroups(isNarrow, local);
   const isIndex = pathname === "/more";
 
   if (isNarrow) {

@@ -9583,6 +9583,68 @@
         "title": "LoginResponse",
         "type": "object"
       },
+      "MagpieStatusResponse": {
+        "properties": {
+          "backend": {
+            "enum": [
+              "magpie",
+              "configured"
+            ],
+            "title": "Backend",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "model_count": {
+            "title": "Model Count",
+            "type": "integer"
+          },
+          "network_policy": {
+            "enum": [
+              "magpie_managed",
+              "strict_local"
+            ],
+            "title": "Network Policy",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "ready",
+              "unavailable",
+              "incompatible",
+              "auth_required",
+              "empty_catalog",
+              "policy_blocked",
+              "disabled"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "backend",
+          "state",
+          "version",
+          "model_count",
+          "network_policy",
+          "message"
+        ],
+        "title": "MagpieStatusResponse",
+        "type": "object"
+      },
       "MarkReadRequest": {
         "description": "Advance this user's read cursor (drives unread counts + read receipts).",
         "properties": {
@@ -10400,7 +10462,8 @@
             "description": "Credential origin for the account default model.",
             "enum": [
               "byok",
-              "platform"
+              "platform",
+              "magpie"
             ],
             "title": "Origin",
             "type": "string"
@@ -10490,7 +10553,8 @@
             "description": "Credential origin when this model is selected (row attribute).",
             "enum": [
               "byok",
-              "platform"
+              "platform",
+              "magpie"
             ],
             "title": "Origin",
             "type": "string"
@@ -10788,15 +10852,16 @@
         "description": "One slot in a model combination (main / worker).",
         "properties": {
           "model": {
-            "maxLength": 200,
+            "maxLength": 2048,
             "title": "Model",
             "type": "string"
           },
           "origin": {
-            "description": "Credential origin: byok (user key) or platform (operator catalog)",
+            "description": "Credential origin: byok, platform, or local Magpie gateway",
             "enum": [
               "byok",
-              "platform"
+              "platform",
+              "magpie"
             ],
             "title": "Origin",
             "type": "string"
@@ -40033,6 +40098,72 @@
         "summary": "Test Llm Provider",
         "tags": [
           "llm-providers"
+        ]
+      }
+    },
+    "/v1/users/me/magpie": {
+      "get": {
+        "description": "Gateway faults are dependency state, not expired product authentication.",
+        "operationId": "get_magpie_status_v1_users_me_magpie_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "access_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Access Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MagpieStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Magpie Status",
+        "tags": [
+          "models"
         ]
       }
     },

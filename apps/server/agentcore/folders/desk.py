@@ -7,16 +7,26 @@ Exported ``resolve_desk_access`` is the single gate for accepted membership
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
-
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import TYPE_CHECKING, Literal
 
 from agentcore.core.logging import get_logger
-from agentcore.db.models import Conversation, Folder
-from agentcore.db.repositories.folder_members import FolderMemberRepository
-from agentcore.db.repositories.folders import FolderRepository
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.models import Conversation, Folder
 
 logger = get_logger(__name__)
+
+
+class _LazyFolderRepository:
+    def __call__(self, session: AsyncSession):
+        from agentcore.db.repositories.folders import FolderRepository
+
+        return FolderRepository(session)
+
+
+FolderRepository = _LazyFolderRepository()
 
 DeskRole = Literal["owner", "editor", "viewer"]
 WRITABLE_ROLES: frozenset[str] = frozenset({"owner", "editor"})
@@ -74,6 +84,8 @@ async def resolve_desk_access(
     session: AsyncSession, *, folder_id: str, user_id: str
 ) -> DeskAccess | None:
     """Accepted member (incl. owner via Folder.user_id) or None → 404."""
+    from agentcore.db.repositories.folder_members import FolderMemberRepository
+
     folder = await FolderRepository(session).get_by_id_unscoped(folder_id)
     if folder is None:
         return None

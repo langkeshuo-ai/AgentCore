@@ -6,6 +6,7 @@
  */
 
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ChatPaneProvider } from "@/lib/chatPane";
 import { NarrowLayoutProvider } from "@/lib/narrowLayout";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -57,6 +58,10 @@ const profileRows = vi.hoisted(() => ({
       worker: null,
     },
   ] as Array<Record<string, unknown>>,
+}));
+const deployment = vi.hoisted(() => ({ local: false }));
+vi.mock("@/hooks/useLocalDeployment", () => ({
+  useLocalDeployment: () => deployment.local,
 }));
 const PROFILE_FULL = profileRows.data[0];
 const PROFILE_CHAT = {
@@ -541,6 +546,7 @@ function seedOpenConversation(id: string) {
 
 beforeEach(async () => {
   capState.native = false;
+  deployment.local = false;
   genMock.value = false;
   sendingMock.value = false;
   handleSendMock.mockClear();
@@ -597,6 +603,19 @@ function expectWorldThenSend(root: ParentNode = document) {
 }
 
 describe("TurnComposer variants", () => {
+  it.each([false, true])(
+    "local composer removes orchestration in existing conversation=%s",
+    (existing) => {
+      deployment.local = true;
+      if (existing) seedOpenConversation("c-local");
+      renderComposer();
+      if (existing)
+        fireEvent.click(screen.getByRole("button", { name: "更多" }));
+      expect(screen.queryByRole("switch", { name: "统筹" })).toBeNull();
+      expect(screen.getByLabelText(/能力：/)).toBeTruthy();
+      expect(screen.getByLabelText(/权限：/)).toBeTruthy();
+    },
+  );
   it("defaults to card: world row outside the card, model in send cluster", () => {
     const { container } = renderComposer();
     expect(
@@ -885,6 +904,42 @@ describe("TurnComposer variants", () => {
     const row = screen.getByText("上传附件到云端工作区失败");
     expect(row.closest("output")?.className).toContain("text-muted-foreground");
     expect(row.closest("output")?.className).not.toContain("destructive");
+  });
+
+  it("split pane stop targets the pane's conversation", () => {
+    const paneId = "conv-pane-stop";
+    const focusId = "conv-focus-stop";
+    useConversationStore.setState({
+      currentConversationId: focusId,
+      byId: {
+        [paneId]: { ...EMPTY_RUNTIME, turnPhase: "streaming" },
+        [focusId]: { ...EMPTY_RUNTIME, turnPhase: "streaming" },
+      },
+    } as never);
+    genMock.value = true;
+    const stop = vi.fn();
+    const original = useConversationStore.getState().stopGeneration;
+    useConversationStore.setState({ stopGeneration: stop } as never);
+    try {
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <TooltipProvider>
+              <ChatPaneProvider id={paneId}>
+                <TurnComposer variant="bar" />
+              </ChatPaneProvider>
+            </TooltipProvider>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "停止生成" }));
+      expect(stop).toHaveBeenCalledWith(paneId);
+    } finally {
+      useConversationStore.setState({ stopGeneration: original } as never);
+    }
   });
 
   it("generating + empty: bar shows only 停止生成 (no mid-flight send)", () => {

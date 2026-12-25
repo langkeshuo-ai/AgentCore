@@ -1,16 +1,22 @@
 """Tool switches: account default, and the list stored on one conversation."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from agentcore.api.dependencies import AuthUser, get_conversation_repo, get_user_repo
 from agentcore.core.errors import NotFoundError
-from agentcore.db.repositories import ConversationRepository, UserRepository
 from agentcore.tools.switchboard import (
     SWITCHES,
     normalize_disabled_tools,
     switch_member_names,
 )
+
+if TYPE_CHECKING:
+    from agentcore.db.repositories import ConversationRepository, UserRepository
 
 router = APIRouter(tags=["tool-switches"])
 

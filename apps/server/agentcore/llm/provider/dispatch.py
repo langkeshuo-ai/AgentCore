@@ -37,7 +37,9 @@ class ProtocolDispatchProvider:
         extra_headers: dict[str, str] | None = None,
         display_name: str | None = None,
         vendor_id: str = "custom",
+        provider_id: str | None = None,
     ) -> None:
+        self._provider_id = provider_id
         self._name = name
         self._api_key = api_key
         self._base_url = base_url.rstrip("/")
@@ -50,6 +52,7 @@ class ProtocolDispatchProvider:
             base_url=base_url,
             extra_headers=extra_headers,
             display_name=display_name,
+            provider_id=provider_id,
         )
         self._anthropic: AnthropicMessagesProvider | None = None
         self._responses: OpenAIResponsesProvider | None = None
@@ -61,6 +64,7 @@ class ProtocolDispatchProvider:
             "base_url": self._base_url,
             "extra_headers": self._extra_headers,
             "display_name": self._display_name,
+            "provider_id": self._provider_id,
         }
 
     def _off_protocol_kwargs(self) -> dict:
@@ -129,6 +133,7 @@ def build_credential_leaf(
     extra_headers: dict[str, str] | None = None,
     display_name: str | None = None,
     vendor_id: str = "custom",
+    provider_id: str | None = None,
 ) -> ProtocolDispatchProvider:
     """BYOK / platform-member leaf: dispatch chat vs /messages vs /responses."""
     return ProtocolDispatchProvider(
@@ -138,4 +143,5 @@ def build_credential_leaf(
         extra_headers=extra_headers,
         display_name=display_name,
         vendor_id=vendor_id,
+        provider_id=provider_id,
     )

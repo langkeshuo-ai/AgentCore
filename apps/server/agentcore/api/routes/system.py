@@ -34,15 +34,25 @@ from importlib.metadata import version as _package_version
 from fastapi import APIRouter, Response, status
 from pydantic import BaseModel, Field
 
-from agentcore.cache.redis_health import redis_ready
 from agentcore.config import settings
 from agentcore.core.logging import get_logger
-from agentcore.db.base import database_ready
 from agentcore.observability.disk import observe_disk
 from agentcore.observability.stream_timing import elapsed_ms, mono_now
 
 router = APIRouter(tags=["system"])
 logger = get_logger(__name__)
+
+
+async def database_ready() -> bool:
+    from agentcore.db.base import database_ready as _impl
+
+    return await _impl()
+
+
+async def redis_ready() -> bool:
+    from agentcore.cache.redis_health import redis_ready as _impl
+
+    return await _impl()
 
 # Last HTTP readiness outcome. Success is logged only on transition so K8s
 # probes (every few seconds) do not flood jsonl. not_ready: first hit always,

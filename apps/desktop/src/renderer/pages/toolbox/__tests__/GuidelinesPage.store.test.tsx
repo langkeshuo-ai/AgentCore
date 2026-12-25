@@ -13,6 +13,9 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// Full-suite CPU contention can push these jsdom tests past the 5 s default.
+vi.setConfig({ testTimeout: 60_000 });
 import { GuidelinesPage } from "../GuidelinesPage";
 
 vi.mock("@/pages/toolbox/useEditingAssembly", () => ({

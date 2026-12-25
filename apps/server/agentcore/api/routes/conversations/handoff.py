@@ -1,9 +1,11 @@
 """Local→云 handoff: snapshot / dispatch a cloud job / list / diff / apply (P2e)."""
 
+from __future__ import annotations
+
 import asyncio
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import (
     AuthUser,
@@ -20,38 +22,46 @@ from agentcore.api.schemas import (
     HandoffJobListResponse,
     HandoffJobSummary,
 )
-from agentcore.api.sse import sse_response
-from agentcore.conversation.common import resolve_local_binding
-from agentcore.conversation.quota import QuotaLimits, enforce_quota
-from agentcore.conversation.rate_limit import enforce_user_message_rate_limit
-from agentcore.conversation.service import dispatch_handoff
 from agentcore.core.error_codes import ErrorCode
 from agentcore.core.errors import ConflictError, NotFoundError, ValidationError
 from agentcore.core.logging import get_logger
-from agentcore.db.repositories import (
-    ConversationRepository,
-    CostEventRepository,
-    HandoffJobRepository,
-)
-from agentcore.folders.placement import resolve_folder_placement
-from agentcore.runtime.events import (
-    EventSink,
-    error_event,
-    handoff_apply_done,
-    handoff_snapshot_done,
-)
-from agentcore.storage import SnapshotNotFound
-from agentcore.workspace.handoff import snapshot_local
-from agentcore.workspace.handoff_apply import ApplySelection, apply_handoff
-from agentcore.workspace.handoff_diff import compute_handoff_diff
-from agentcore.workspace.handoff_reclaim import reclaim_after_apply
-from agentcore.workspace.locate import LocalBinding, build_workspace
 
 from ._helpers import _get_owned_conversation, _require_owned_conversation
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.repositories import (
+        ConversationRepository,
+        CostEventRepository,
+        HandoffJobRepository,
+    )
+    from agentcore.runtime.events import EventSink
+    from agentcore.workspace.handoff_apply import ApplySelection
+    from agentcore.workspace.locate import LocalBinding
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
 logger = get_logger(__name__)
+
+
+async def reclaim_after_apply(**kwargs):
+    from agentcore.workspace.handoff_reclaim import reclaim_after_apply as _impl
+
+    return await _impl(**kwargs)
+
+
+def build_workspace(**kwargs):
+    from agentcore.workspace.locate import build_workspace as _impl
+
+    return _impl(**kwargs)
+
+
+async def apply_handoff(**kwargs):
+    from agentcore.workspace.handoff_apply import apply_handoff as _impl
+
+    return await _impl(**kwargs)
+
 
 # Terminal statuses where Diff may still be read while snapshots remain.
 _DIFFABLE = frozenset({"succeeded", "applied", "discarded"})
@@ -77,6 +87,9 @@ async def _run_handoff(
     stream closes. Any failure is surfaced as an inline ``error`` event (never an
     unhandled crash on this detached task), so the client always learns the outcome.
     """
+    from agentcore.runtime.events import error_event, handoff_snapshot_done
+    from agentcore.workspace.handoff import snapshot_local
+
     try:
         ref = await snapshot_local(
             user_id=user_id,
@@ -120,6 +133,10 @@ async def handoff_local_workspace(
     Binding resolution matches turn routing (``resolve_local_binding``): project
     chats inherit the folder bind; 裸聊 uses ``local_root_id`` or container root.
     """
+    from agentcore.api.sse import sse_response
+    from agentcore.conversation.common import resolve_local_binding
+    from agentcore.runtime.events import EventSink
+
     conv = await _get_owned_conversation(conversation_id, user.user_id, conv_repo)
     binding = await resolve_local_binding(session, conv)
     if binding is None:
@@ -162,6 +179,13 @@ async def dispatch_handoff_job(
     Binding resolution matches turn routing (``resolve_local_binding``).
     Gated like ``send_message`` (it spends tokens): rate limit → ownership → quota.
     """
+    from agentcore.api.sse import sse_response
+    from agentcore.conversation.common import resolve_local_binding
+    from agentcore.conversation.quota import QuotaLimits, enforce_quota
+    from agentcore.conversation.rate_limit import enforce_user_message_rate_limit
+    from agentcore.conversation.service import dispatch_handoff
+    from agentcore.runtime.events import EventSink
+
     await enforce_user_message_rate_limit(user.user_id)
     conv = await _get_owned_conversation(conversation_id, user.user_id, conv_repo)
     await enforce_quota(cost_repo, user.user_id, limits=QuotaLimits.for_user(user))
@@ -250,6 +274,9 @@ async def get_handoff_job_diff(
         raise NotFoundError("交接任务不存在")
     if job.status not in _DIFFABLE or not job.result_snapshot_id:
         raise ConflictError("交接任务尚未产出结果")
+    from agentcore.storage import SnapshotNotFound
+    from agentcore.workspace.handoff_diff import compute_handoff_diff
+
     try:
         changes = await compute_handoff_diff(
             user_id=user.user_id,
@@ -296,6 +323,10 @@ async def _run_apply(
     After a successful apply pass the job is marked ``applied`` and the cloud host
     is soft-deleted (§7.6 结束可收) — soft-delete only; hard purge waits retention.
     """
+    from agentcore.folders.placement import resolve_folder_placement
+    from agentcore.runtime.events import error_event, handoff_apply_done
+    from agentcore.storage import SnapshotNotFound
+
     try:
         backend = build_workspace(
             user_id=user_id,
@@ -382,6 +413,11 @@ async def apply_handoff_job(
     409 while the job has not succeeded yet, or after applied/discarded; 422 when the
     conversation is not in local mode (nothing local to apply onto).
     """
+    from agentcore.api.sse import sse_response
+    from agentcore.conversation.common import resolve_local_binding
+    from agentcore.runtime.events import EventSink
+    from agentcore.workspace.handoff_apply import ApplySelection
+
     conv = await _get_owned_conversation(conversation_id, user.user_id, conv_repo)
     job = await job_repo.get_by_id(job_id, user_id=user.user_id)
     if job is None or job.source_conversation_id != conversation_id:

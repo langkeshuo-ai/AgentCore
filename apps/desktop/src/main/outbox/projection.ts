@@ -206,13 +206,28 @@ function syncLocalTurnLeaseHeartbeatLoop(): void {
 async function heartbeatOccupiedLocalTurns(): Promise<void> {
   const snapshots = [...occupied.entries()];
   for (const [userMessageId, meta] of snapshots) {
-    if (!occupied.has(userMessageId)) continue;
+    if (occupied.get(userMessageId) !== meta) continue;
     try {
       const result = await bearerPostJson(
         localTurnsPath(meta.conversationId, "/heartbeat"),
         { message_id: meta.messageId },
       );
+      if (occupied.get(userMessageId) !== meta) continue;
       if (!result.ok) {
+        if (isPermanentHttpFailure(result.status)) {
+          occupied.delete(userMessageId);
+          clearOpenSync(userMessageId);
+          logDesktop({
+            level: "warn",
+            event: "outbox.local_turn_heartbeat_stopped",
+            fields: {
+              conversation_id: meta.conversationId,
+              user_message_id: userMessageId,
+              status: result.status,
+            },
+          });
+          continue;
+        }
         logDesktop({
           level: "warn",
           event: "outbox.local_turn_heartbeat_failed",
@@ -224,6 +239,7 @@ async function heartbeatOccupiedLocalTurns(): Promise<void> {
         });
       }
     } catch (err) {
+      if (occupied.get(userMessageId) !== meta) continue;
       logDesktop({
         level: "warn",
         event: "outbox.local_turn_heartbeat_failed",
@@ -235,6 +251,7 @@ async function heartbeatOccupiedLocalTurns(): Promise<void> {
       });
     }
   }
+  syncLocalTurnLeaseHeartbeatLoop();
 }
 
 /**

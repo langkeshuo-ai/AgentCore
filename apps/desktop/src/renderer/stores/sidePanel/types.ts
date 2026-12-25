@@ -101,6 +101,8 @@ export function browserDismissKey(conversationId: string | null): string {
  * message so two turns that each pin a run never collide in the strip (§9.3).
  */
 export interface RunDetailTab {
+  /** Captured owner, independent of the currently focused chat. */
+  conversationId?: string | null;
   /** Discriminator: a worker run's structured detail (RunDetailBody). */
   kind: "run";
   /** Dedup identity: `run-detail:<messageId>:<chainRootOrRunId>`. */
@@ -396,7 +398,12 @@ export interface SidePanelState {
    * highlights whatever run tab is active for that turn, so opening / switching
    * / closing tabs keeps the graph in sync (§9.3).
    */
-  showRunDetail: (messageId: string, runId: string, title?: string) => void;
+  showRunDetail: (
+    messageId: string,
+    runId: string,
+    title?: string,
+    conversationId?: string | null,
+  ) => void;
   /**
    * Pin an endpoint chat bubble (the turn's prompt / final answer) and reveal it.
    * The 全屏放大态 surfaces an endpoint here (no chat column alongside); the inline

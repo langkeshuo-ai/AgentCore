@@ -12,13 +12,14 @@ Permanent delete / rename / 最近删除 remain access-session only: 彻底删
 只由用户确认（删除弹窗勾选，或「最近删除」里再确认），恢复是用户的补救面。
 """
 
+from __future__ import annotations
+
 from collections.abc import Sequence
 from datetime import datetime, timedelta
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import (
     AuthUser,
@@ -48,27 +49,28 @@ from agentcore.core.errors import (
     ValidationError,
 )
 from agentcore.core.logging import get_logger
-from agentcore.db.repositories import FolderRepository
-from agentcore.folders.desk import resolve_desk_access
-from agentcore.folders.permanent_delete import (
-    permanent_delete_folder,
-    purge_trashed_folder,
-)
-from agentcore.folders.service import FolderDeskService, FolderDeskView, FolderMemberView
-from agentcore.folders.tree_ops import (
-    FolderTreeError,
-    rename_folder,
-    restore_folder_tree,
-    soft_delete_folder_tree,
-)
-from agentcore.fulfill.declare import declare_receipt_root
-from agentcore.security.tokens import create_folders_token
-from agentcore.workspace.locks import WorkspaceBusyError
-from agentcore.workspace.retention import retention_cutoff
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.repositories import FolderRepository
+    from agentcore.folders.service import FolderDeskService, FolderDeskView, FolderMemberView
 
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/folders", tags=["folders"])
+
+
+async def restore_folder_tree(*args, **kwargs):
+    from agentcore.folders.tree_ops import restore_folder_tree as _impl
+
+    return await _impl(*args, **kwargs)
+
+
+async def purge_trashed_folder(*args, **kwargs):
+    from agentcore.folders.permanent_delete import purge_trashed_folder as _impl
+
+    return await _impl(*args, **kwargs)
 
 # Recycle-bin page size. A project list is human-scale; this only bounds a pathological
 # account, and「最近删除」has no paging UI to spend a cursor on.
@@ -151,6 +153,8 @@ def _member_summary(view: FolderMemberView) -> FolderMemberSummary:
 
 async def _require_folder_owner(session: AsyncSession, folder_id: str, user_id: str):
     """Owner-only mutate: members get 403; outsiders 404 (no existence leak)."""
+    from agentcore.folders.desk import resolve_desk_access
+
     access = await resolve_desk_access(session, folder_id=folder_id, user_id=user_id)
     if access is None:
         raise NotFoundError("文件夹不存在")
@@ -169,6 +173,8 @@ class FoldersTokenResponse(BaseModel):
 @router.post("/token", response_model=FoldersTokenResponse)
 async def mint_folders_token(user: AuthUser) -> FoldersTokenResponse:
     """Exchange the caller's cookie/Bearer access session for a folders narrow ticket."""
+    from agentcore.security.tokens import create_folders_token
+
     return FoldersTokenResponse(
         token=create_folders_token(user.user_id),
         expires_in_sec=settings.folders_token_expire_minutes * 60,
@@ -195,6 +201,8 @@ async def create_folder(
     is old but *this* install may be new to the folder.
     """
     if body.mode == "local":
+        from agentcore.fulfill.declare import declare_receipt_root
+
         assert body.local_root_id is not None  # validated by CreateFolderRequest
         declare_receipt_root(user.user_id, body.local_root_id)
         existing = await repo.find_active_by_local_binding(
@@ -248,6 +256,8 @@ async def list_deleted_folders(
     Access-session only — the folders narrow ticket is for the sidecar CEO's roster
     chores, and recovery is the user's own remedy surface.
     """
+    from agentcore.workspace.retention import retention_cutoff
+
     cutoff = retention_cutoff()
     folders = await repo.list_deleted_by_user(
         user.user_id, not_before=cutoff, limit=_TRASH_LIST_LIMIT
@@ -278,6 +288,9 @@ async def restore_deleted_folder(
     The bare-chat auto cloud desk pointer stays
     cleared — see :meth:`FolderRepository.restore`.
     """
+    from agentcore.workspace.locks import WorkspaceBusyError
+    from agentcore.workspace.retention import retention_cutoff
+
     folder = await repo.get_deleted_by_id(folder_id, user_id=user.user_id)
     if not folder:
         raise NotFoundError("项目不存在或不在最近删除中")
@@ -318,6 +331,9 @@ async def purge_deleted_folder(
     released at soft-delete and may already host a new folder). Restore that
     wins the race is 409; a busy workspace is the same 409 restore already uses.
     """
+    from agentcore.workspace.locks import WorkspaceBusyError
+    from agentcore.workspace.retention import retention_cutoff
+
     folder = await repo.get_deleted_by_id(folder_id, user_id=user.user_id)
     if not folder:
         raise NotFoundError("项目不存在或不在最近删除中")
@@ -352,6 +368,9 @@ async def empty_deleted_folders(
     stays in the bin and is counted in ``skipped_busy``; the rest continue.
     A restore that already won is skipped, not a failure of the whole empty.
     """
+    from agentcore.workspace.locks import WorkspaceBusyError
+    from agentcore.workspace.retention import retention_cutoff
+
     cutoff = retention_cutoff()
     folder_ids = await repo.list_deleted_ids_by_user(user.user_id, not_before=cutoff)
     purged = 0
@@ -502,6 +521,9 @@ async def update_folder(
     out from under a running turn is not something to do silently, and neither is
     queueing the user's rename behind it (不得静默改名).
     """
+    from agentcore.folders.tree_ops import FolderTreeError, rename_folder
+    from agentcore.workspace.locks import WorkspaceBusyError
+
     fields = body.model_fields_set
     await _require_folder_owner(session, folder_id, user.user_id)
     folder = None
@@ -539,6 +561,10 @@ async def delete_folder(
     the same soft-delete path. The irreversible twin below stays
     access-session only.
     """
+    from agentcore.db.repositories import FolderRepository
+    from agentcore.folders.tree_ops import soft_delete_folder_tree
+    from agentcore.workspace.locks import WorkspaceBusyError
+
     try:
         await _require_folder_owner(session, folder_id, user.user_id)
         repo = FolderRepository(session)
@@ -569,6 +595,8 @@ async def delete_folder_permanent(
     Distinct from ``DELETE /{folder_id}`` (soft-delete + archive members).
     Local-mode OS directories are never touched — only DB + server-side data.
     """
+    from agentcore.folders.permanent_delete import permanent_delete_folder
+
     await _require_folder_owner(session, folder_id, user.user_id)
     deleted = await permanent_delete_folder(folder_id=folder_id, user_id=user.user_id)
     if not deleted:

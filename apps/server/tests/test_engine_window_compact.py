@@ -611,3 +611,10 @@ async def test_summarize_worker_fold_reuses_live_window_and_tools(
     assert captured["tools"] == tools
     assert captured["tool_choice"] == "none"
     assert captured["model"] == "deepseek-v4-pro"
+
+
+def test_window_compact_reuses_core_estimate_text_tokens() -> None:
+    from agentcore.core.text import estimate_text_tokens as core_estimate
+    from agentcore.runtime.engine import window_compact as wc
+
+    assert wc.estimate_text_tokens is core_estimate

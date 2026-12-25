@@ -241,3 +241,56 @@ def test_fold_uses_projected_replay_not_fat_journal(monkeypatch):
     fat = estimate_message_tokens(assistant, journals={"a1": journals["a1"]})
     raw_receipt = 160
     assert fat < raw_receipt
+
+
+def test_clear_stale_tool_results_scans_tokens_once_per_row(monkeypatch):
+    import agentcore.conversation.transcript as transcript
+
+    monkeypatch.setattr(settings, "compaction_recency_token_budget", 0, raising=True)
+    calls = 0
+    original = transcript.estimate_text_tokens
+
+    def counted(text):
+        nonlocal calls
+        calls += 1
+        return original(text)
+
+    monkeypatch.setattr(transcript, "estimate_text_tokens", counted)
+    rounds = 12
+    entries = [_boundary("cap", "captain")]
+    for index in range(rounds):
+        entries.append(_llm("cap", f"看{index}", [_call(f"c{index}", "read")]))
+        entries.append(_tool("cap", f"c{index}", "字" * 80))
+    rows = transcript_rows(entries, "结论")
+    tool_rows = [row for row in rows if row["role"] == "tool"]
+    assert len(tool_rows) == rounds
+    assert tool_rows[0]["content"] == CLEARED_TOOL_RESULT
+    assert tool_rows[-1]["content"] == "字" * 80
+    assert calls <= 2 * rounds + 2
+
+
+def test_recency_keep_index_with_journals_scans_tool_tokens_once(monkeypatch):
+    import agentcore.conversation.transcript as transcript
+    from agentcore.conversation.compact_prompt import recency_keep_index
+
+    monkeypatch.setattr(settings, "compaction_recency_token_budget", 0, raising=True)
+    calls = 0
+    original = transcript.estimate_text_tokens
+
+    def counted(text):
+        nonlocal calls
+        calls += 1
+        return original(text)
+
+    monkeypatch.setattr(transcript, "estimate_text_tokens", counted)
+    rounds = 12
+    entries = [_boundary("cap", "captain")]
+    for index in range(rounds):
+        entries.append(_llm("cap", f"看{index}", [_call(f"c{index}", "read")]))
+        entries.append(_tool("cap", f"c{index}", "字" * 80))
+    batch = [
+        SimpleNamespace(role="user", content="问题", id="u1"),
+        SimpleNamespace(role="assistant", content="回答", id="a1"),
+    ]
+    assert recency_keep_index(batch, token_budget=0, journals={"a1": entries}) == 0
+    assert calls <= 2 * rounds + 2

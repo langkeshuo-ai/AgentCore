@@ -1,52 +1,201 @@
-import { ConversationRoute } from "@/components/chat/ConversationRoute";
-import { AppShell } from "@/components/layout/AppShell";
+import { HostedOnlyRoute } from "@/components/layout/HostedOnlyRoute";
 import { RouteError } from "@/components/layout/RouteError";
 import { NarrowBlockedPage } from "@/lib/narrowLayout";
-import { ConversationsPage } from "@/pages/ConversationsPage";
-import { ConversationsPreviewPage } from "@/pages/ConversationsPreviewPage";
-import { FilesPage } from "@/pages/FilesPage";
-import { FilesPreviewPage } from "@/pages/FilesPreviewPage";
-import { FloatWindowPage } from "@/pages/FloatWindowPage";
-import { MessagesPage } from "@/pages/MessagesPage";
-import { MorePage } from "@/pages/MorePage";
-import { OnboardingPreviewPage } from "@/pages/OnboardingPreviewPage";
-import { PreviewPage } from "@/pages/PreviewPage";
-import { TurnDetailPage } from "@/pages/TurnDetailPage";
-import { LegalSettingsPage } from "@/pages/legal/LegalSettingsPage";
-import { LocalCliAssistantsPage } from "@/pages/local-cli/LocalCliAssistantsPage";
-import { LocalCliItemsPage } from "@/pages/local-cli/LocalCliItemsPage";
-import { LocalCliPage } from "@/pages/local-cli/LocalCliPage";
-import { AboutSettings } from "@/pages/more/AboutSettings";
-import { AccountSettings } from "@/pages/more/AccountSettings";
-import { GeneralSettings } from "@/pages/more/GeneralSettings";
-import { GitCredentialSettings } from "@/pages/more/GitCredentialSettings";
-import { ImPrivacySettings } from "@/pages/more/ImPrivacySettings";
-import { ModelSettingsRoute } from "@/pages/more/ModelSettings";
-import { ModelsSettings } from "@/pages/more/ModelsSettings";
-import { MoreIndexRedirect } from "@/pages/more/MoreIndexRedirect";
-import { ProviderSettings } from "@/pages/more/ProviderSettings";
-import { RedirectToOfficialChat } from "@/pages/more/RedirectToOfficialChat";
-import { SearchConnectionSettings } from "@/pages/more/SearchConnectionSettings";
-import { ShortcutsSettings } from "@/pages/more/ShortcutsSettings";
-import { SubscriptionSettings } from "@/pages/more/SubscriptionSettings";
-import { UsageSettings } from "@/pages/more/UsageSettings";
-import { AssemblyShelfPage } from "@/pages/toolbox/AssemblyShelf";
-import { FactoryGuidePage } from "@/pages/toolbox/FactoryGuidePage";
-import { ToolboxShell } from "@/pages/toolbox/ToolboxShell";
-import {
-  AssemblySectionRedirect,
-  OfficialShelfRedirect,
-} from "@/pages/toolbox/assemblyPages";
-import {
-  ManualCollaboration,
-  ManualIntro,
-  ManualMechanism,
-  ManualReference,
-  ManualShell,
-} from "@/pages/toolbox/manual";
 import { APP_PATHS } from "@/pages/toolbox/manual/paths";
-import { MarketPage } from "@/pages/toolbox/market/MarketPage";
+import { lazy } from "react";
 import { Navigate, createHashRouter } from "react-router-dom";
+
+const ConversationRoute = lazy(() =>
+  import("@/components/chat/ConversationRoute").then((m) => ({
+    default: m.ConversationRoute,
+  })),
+);
+const AppShell = lazy(() =>
+  import("@/components/layout/AppShell").then((m) => ({ default: m.AppShell })),
+);
+const ConversationsPage = lazy(() =>
+  import("@/pages/ConversationsPage").then((m) => ({
+    default: m.ConversationsPage,
+  })),
+);
+const ConversationsPreviewPage = lazy(() =>
+  import("@/pages/ConversationsPreviewPage").then((m) => ({
+    default: m.ConversationsPreviewPage,
+  })),
+);
+const FilesPage = lazy(() =>
+  import("@/pages/FilesPage").then((m) => ({ default: m.FilesPage })),
+);
+const FilesPreviewPage = lazy(() =>
+  import("@/pages/FilesPreviewPage").then((m) => ({
+    default: m.FilesPreviewPage,
+  })),
+);
+const FloatWindowPage = lazy(() =>
+  import("@/pages/FloatWindowPage").then((m) => ({
+    default: m.FloatWindowPage,
+  })),
+);
+const MessagesPage = lazy(() =>
+  import("@/pages/MessagesPage").then((m) => ({ default: m.MessagesPage })),
+);
+const MorePage = lazy(() =>
+  import("@/pages/MorePage").then((m) => ({ default: m.MorePage })),
+);
+const OnboardingPreviewPage = lazy(() =>
+  import("@/pages/OnboardingPreviewPage").then((m) => ({
+    default: m.OnboardingPreviewPage,
+  })),
+);
+const PreviewPage = lazy(() =>
+  import("@/pages/PreviewPage").then((m) => ({ default: m.PreviewPage })),
+);
+const TurnDetailPage = lazy(() =>
+  import("@/pages/TurnDetailPage").then((m) => ({
+    default: m.TurnDetailPage,
+  })),
+);
+const LegalSettingsPage = lazy(() =>
+  import("@/pages/legal/LegalSettingsPage").then((m) => ({
+    default: m.LegalSettingsPage,
+  })),
+);
+const LocalCliAssistantsPage = lazy(() =>
+  import("@/pages/local-cli/LocalCliAssistantsPage").then((m) => ({
+    default: m.LocalCliAssistantsPage,
+  })),
+);
+const LocalCliItemsPage = lazy(() =>
+  import("@/pages/local-cli/LocalCliItemsPage").then((m) => ({
+    default: m.LocalCliItemsPage,
+  })),
+);
+const LocalCliPage = lazy(() =>
+  import("@/pages/local-cli/LocalCliPage").then((m) => ({
+    default: m.LocalCliPage,
+  })),
+);
+const AboutSettings = lazy(() =>
+  import("@/pages/more/AboutSettings").then((m) => ({
+    default: m.AboutSettings,
+  })),
+);
+const AccountSettings = lazy(() =>
+  import("@/pages/more/AccountSettings").then((m) => ({
+    default: m.AccountSettings,
+  })),
+);
+const GeneralSettings = lazy(() =>
+  import("@/pages/more/GeneralSettings").then((m) => ({
+    default: m.GeneralSettings,
+  })),
+);
+const GitCredentialSettings = lazy(() =>
+  import("@/pages/more/GitCredentialSettings").then((m) => ({
+    default: m.GitCredentialSettings,
+  })),
+);
+const ImPrivacySettings = lazy(() =>
+  import("@/pages/more/ImPrivacySettings").then((m) => ({
+    default: m.ImPrivacySettings,
+  })),
+);
+const ModelSettingsRoute = lazy(() =>
+  import("@/pages/more/ModelSettings").then((m) => ({
+    default: m.ModelSettingsRoute,
+  })),
+);
+const ModelsSettings = lazy(() =>
+  import("@/pages/more/ModelsSettings").then((m) => ({
+    default: m.ModelsSettings,
+  })),
+);
+const MoreIndexRedirect = lazy(() =>
+  import("@/pages/more/MoreIndexRedirect").then((m) => ({
+    default: m.MoreIndexRedirect,
+  })),
+);
+const ProviderSettings = lazy(() =>
+  import("@/pages/more/ProviderSettings").then((m) => ({
+    default: m.ProviderSettings,
+  })),
+);
+const RedirectToOfficialChat = lazy(() =>
+  import("@/pages/more/RedirectToOfficialChat").then((m) => ({
+    default: m.RedirectToOfficialChat,
+  })),
+);
+const SearchConnectionSettings = lazy(() =>
+  import("@/pages/more/SearchConnectionSettings").then((m) => ({
+    default: m.SearchConnectionSettings,
+  })),
+);
+const ShortcutsSettings = lazy(() =>
+  import("@/pages/more/ShortcutsSettings").then((m) => ({
+    default: m.ShortcutsSettings,
+  })),
+);
+const SubscriptionSettings = lazy(() =>
+  import("@/pages/more/SubscriptionSettings").then((m) => ({
+    default: m.SubscriptionSettings,
+  })),
+);
+const UsageSettings = lazy(() =>
+  import("@/pages/more/UsageSettings").then((m) => ({
+    default: m.UsageSettings,
+  })),
+);
+const AssemblyShelfPage = lazy(() =>
+  import("@/pages/toolbox/AssemblyShelf").then((m) => ({
+    default: m.AssemblyShelfPage,
+  })),
+);
+const FactoryGuidePage = lazy(() =>
+  import("@/pages/toolbox/FactoryGuidePage").then((m) => ({
+    default: m.FactoryGuidePage,
+  })),
+);
+const ToolboxShell = lazy(() =>
+  import("@/pages/toolbox/ToolboxShell").then((m) => ({
+    default: m.ToolboxShell,
+  })),
+);
+const AssemblySectionRedirect = lazy(() =>
+  import("@/pages/toolbox/assemblyPages").then((m) => ({
+    default: m.AssemblySectionRedirect,
+  })),
+);
+const OfficialShelfRedirect = lazy(() =>
+  import("@/pages/toolbox/assemblyPages").then((m) => ({
+    default: m.OfficialShelfRedirect,
+  })),
+);
+const ManualShell = lazy(() =>
+  import("@/pages/toolbox/manual").then((m) => ({ default: m.ManualShell })),
+);
+const ManualIntro = lazy(() =>
+  import("@/pages/toolbox/manual").then((m) => ({ default: m.ManualIntro })),
+);
+const ManualCollaboration = lazy(() =>
+  import("@/pages/toolbox/manual").then((m) => ({
+    default: m.ManualCollaboration,
+  })),
+);
+const ManualMechanism = lazy(() =>
+  import("@/pages/toolbox/manual").then((m) => ({
+    default: m.ManualMechanism,
+  })),
+);
+const ManualReference = lazy(() =>
+  import("@/pages/toolbox/manual").then((m) => ({
+    default: m.ManualReference,
+  })),
+);
+const MarketPage = lazy(() =>
+  import("@/pages/toolbox/market/MarketPage").then((m) => ({
+    default: m.MarketPage,
+  })),
+);
 
 export const router = createHashRouter([
   // Desktop OS float window (UX §四 · 方案 C): sibling of AppShell so it skips
@@ -89,12 +238,30 @@ export const router = createHashRouter([
         path: "whiteboard/:boardId",
         element: <Navigate to={APP_PATHS.toolbox.mine.skills} replace />,
       },
-      { path: "messages", element: <MessagesPage /> },
-      { path: "messages/:chatId", element: <MessagesPage /> },
+      {
+        path: "messages",
+        element: (
+          <HostedOnlyRoute>
+            <MessagesPage />
+          </HostedOnlyRoute>
+        ),
+      },
+      {
+        path: "messages/:chatId",
+        element: (
+          <HostedOnlyRoute>
+            <MessagesPage />
+          </HostedOnlyRoute>
+        ),
+      },
       // Official product_notice in-app detail (官方号双模板 · 图文/长文).
       {
         path: "messages/:chatId/notices/:noticeId",
-        element: <MessagesPage />,
+        element: (
+          <HostedOnlyRoute>
+            <MessagesPage />
+          </HostedOnlyRoute>
+        ),
       },
       {
         path: "toolbox",
@@ -212,7 +379,14 @@ export const router = createHashRouter([
         element: <Navigate to={APP_PATHS.toolbox.mine.skills} replace />,
       },
       // 产品公告 inbox 已迁 IM 官方号；旧书签 / 手册路径收向消息页。
-      { path: "more/notices", element: <RedirectToOfficialChat /> },
+      {
+        path: "more/notices",
+        element: (
+          <HostedOnlyRoute>
+            <RedirectToOfficialChat />
+          </HostedOnlyRoute>
+        ),
+      },
       // Hidden dev route — not in the nav; reach it by typing #/preview. Replays
       // committed conformance vectors through the real dispatch to eyeball every AI
       // state offline (no backend / LLM). See preview/replay.ts.
@@ -271,7 +445,14 @@ export const router = createHashRouter([
             ),
           },
           { path: "account", element: <AccountSettings /> },
-          { path: "messages", element: <ImPrivacySettings /> },
+          {
+            path: "messages",
+            element: (
+              <HostedOnlyRoute>
+                <ImPrivacySettings />
+              </HostedOnlyRoute>
+            ),
+          },
           { path: "usage", element: <UsageSettings /> },
           {
             path: "general",
@@ -306,10 +487,21 @@ export const router = createHashRouter([
             element: <Navigate to={APP_PATHS.more.about} replace />,
           },
           { path: "about", element: <AboutSettings /> },
-          { path: "subscription", element: <SubscriptionSettings /> },
+          {
+            path: "subscription",
+            element: (
+              <HostedOnlyRoute>
+                <SubscriptionSettings />
+              </HostedOnlyRoute>
+            ),
+          },
           {
             path: "sponsor",
-            element: <Navigate to="/more/subscription" replace />,
+            element: (
+              <HostedOnlyRoute>
+                <Navigate to="/more/subscription" replace />
+              </HostedOnlyRoute>
+            ),
           },
           { path: "legal/:docId", element: <LegalSettingsPage /> },
         ],

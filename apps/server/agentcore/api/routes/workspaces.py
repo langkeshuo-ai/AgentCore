@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import mimetypes
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import FileResponse
@@ -71,7 +71,6 @@ from agentcore.api.schemas import (
 )
 from agentcore.config import settings
 from agentcore.core.errors import AuthorizationError, ConflictError, NotFoundError, ValidationError
-from agentcore.db.repositories import ConversationRepository, FolderRepository
 from agentcore.docs_export.md_to_docx import (
     convert_markdown_to_docx,
     docx_path_for_markdown,
@@ -86,7 +85,6 @@ from agentcore.docs_export.workspace_export import (
     export_markdown_to_pdf_path,
 )
 from agentcore.folders.desk import resolve_desk_access
-from agentcore.security.tokens import create_workspaces_token
 from agentcore.storage import SnapshotNotFound
 from agentcore.storage._archive import ArchiveLimitError
 from agentcore.workspace.files import (
@@ -105,7 +103,6 @@ from agentcore.workspace.files import (
     write_file_text,
     zip_subtree_for_download,
 )
-from agentcore.workspace.git import CloneError, clone_repo
 from agentcore.workspace.locate import (
     WorkspaceCoords,
     bare_chat_local_subpath,
@@ -139,6 +136,9 @@ from agentcore.workspace.trash import (
     restore_from_trash,
     trash_retention_days,
 )
+
+if TYPE_CHECKING:
+    from agentcore.db.repositories import ConversationRepository, FolderRepository
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 
@@ -342,6 +342,8 @@ class WorkspacesTokenResponse(BaseModel):
 @router.post("/token", response_model=WorkspacesTokenResponse)
 async def mint_workspaces_token(user: AuthUser) -> WorkspacesTokenResponse:
     """Exchange the caller's cookie/Bearer access session for a workspaces narrow ticket."""
+    from agentcore.security.tokens import create_workspaces_token
+
     return WorkspacesTokenResponse(
         token=create_workspaces_token(user.user_id),
         expires_in_sec=settings.workspaces_token_expire_minutes * 60,
@@ -843,6 +845,8 @@ async def clone_repo_into_workspace(
             auth = await load_git_auth(session, user.user_id)
     except Exception:  # noqa: BLE001 — public clone still works without PAT table
         auth = None
+    from agentcore.workspace.git import CloneError, clone_repo
+
     try:
         dest = await clone_repo(
             **_workspace_coords(user.user_id, target),

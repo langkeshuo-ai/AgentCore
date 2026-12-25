@@ -33,7 +33,6 @@ from agentcore.core.error_codes import ErrorCode
 from agentcore.core.errors import AuthenticationError
 from agentcore.core.logging import get_logger
 from agentcore.security.csrf import CsrfRejectReason, csrf_reject_reason, sign_csrf_token
-from agentcore.security.tokens import decode_access_token
 
 logger = get_logger(__name__)
 
@@ -57,6 +56,7 @@ def issue_csrf_token(response: Response, user_id: str) -> str:
     session lives, and every renewal replaces it. Only a handshake mints — a response
     that merely serves a request leaves the client's token alone.
     """
+
     token = sign_csrf_token(user_id)
     response.headers[CSRF_HEADER] = token
     return token
@@ -68,6 +68,8 @@ def csrf_session_user_id(request: Request) -> str | None:
     token = request.cookies.get(ACCESS_TOKEN_COOKIE)
     if not token:
         return None
+    from agentcore.security.tokens import decode_access_token
+
     try:
         return decode_access_token(token)
     except AuthenticationError:

@@ -29,7 +29,7 @@ DELEGATE_CATALOG_UNAVAILABLE = (
     "这一回合读不到模型目录，点名模型做不了；`model` 留空即跟组合 Worker 槽。禁止 silent 回退。"
 )
 
-_ORIGINS = frozenset({"platform", "byok"})
+_ORIGINS = frozenset({"platform", "byok", "magpie"})
 _UNAVAILABLE_CODES = frozenset({"upstream_protocol_unsupported"})
 _PROTOCOLS = frozenset({"openai_responses", "anthropic_messages"})
 
@@ -47,7 +47,7 @@ def catalog_from_wire(payload: dict[str, Any]) -> ModelCatalog:
     if origin not in _ORIGINS:
         raise ValueError("current.origin")
     model_id = str(current.get("id") or "").strip()
-    if not model_id:
+    if not model_id and origin != "magpie":
         raise ValueError("current.id")
     provider_id = current.get("provider_id")
     if provider_id is not None:

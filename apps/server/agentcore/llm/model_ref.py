@@ -20,6 +20,7 @@ from typing import Literal
 
 PLATFORM_REF_PREFIX = "@platform/"
 BYOK_REF_PREFIX = "@byok/"
+MAGPIE_REF_PREFIX = "@magpie/"
 
 ParseKind = Literal["empty", "ref", "mention", "bad_ref"]
 
@@ -43,8 +44,10 @@ def format_model_ref(
     """Encode a resolved catalog row. Empty / incomplete → empty string."""
     mid = (model or "").strip()
     org = (origin or "").strip().lower()
-    if not mid or org not in ("platform", "byok"):
+    if not mid or org not in ("platform", "byok", "magpie"):
         return ""
+    if org == "magpie":
+        return "" if provider_id is not None else f"{MAGPIE_REF_PREFIX}{mid}"
     if org == "platform":
         return f"{PLATFORM_REF_PREFIX}{mid}"
     pid = (provider_id or "").strip()
@@ -59,6 +62,11 @@ def parse_model_input(raw: str) -> ModelRefParse:
     if not text:
         return ModelRefParse(kind="empty")
     lower = text.lower()
+    if lower.startswith(MAGPIE_REF_PREFIX):
+        model = text[len(MAGPIE_REF_PREFIX) :].strip()
+        if not model:
+            return ModelRefParse(kind="bad_ref", error="目录身份 @magpie/ 后须接完整模型 id。")
+        return ModelRefParse(kind="ref", origin="magpie", model=model)
     if lower.startswith(PLATFORM_REF_PREFIX):
         model = text[len(PLATFORM_REF_PREFIX) :].strip()
         if not model:

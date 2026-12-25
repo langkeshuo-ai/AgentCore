@@ -1,4 +1,4 @@
-import { Button } from "@/components/ui";
+import { Button } from "@/components/ui/button";
 import { AlertTriangle, Home, RotateCw } from "lucide-react";
 import { useEffect } from "react";
 import {

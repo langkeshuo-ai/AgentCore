@@ -1142,15 +1142,20 @@ class MessagingService:
         outgoing = list(await friends.list_pending_outgoing(user_id))
         # Self-heal: drop pending rows that already have a friendship (should not
         # happen after accept, but clears stuck「等待对方处理」if status lagged).
+        friend_ids = await friends.friend_ids_among(
+            user_id,
+            [req.from_user_id for req in incoming]
+            + [req.to_user_id for req in outgoing],
+        )
         kept_in: list[FriendRequest] = []
         for req in incoming:
-            if await friends.are_friends(user_id, req.from_user_id):
+            if req.from_user_id in friend_ids:
                 await friends.set_request_status(req.id, "accepted")
             else:
                 kept_in.append(req)
         kept_out: list[FriendRequest] = []
         for req in outgoing:
-            if await friends.are_friends(user_id, req.to_user_id):
+            if req.to_user_id in friend_ids:
                 await friends.set_request_status(req.id, "accepted")
             else:
                 kept_out.append(req)
@@ -1162,6 +1167,14 @@ class MessagingService:
         if user is None or user.status != "active":
             return None
         return user
+
+    async def get_users(self, user_ids: Sequence[str]) -> dict[str, User]:
+        """Batch sibling of :meth:`get_user` — active users keyed by id."""
+        ids = list(dict.fromkeys(user_ids))
+        if not ids:
+            return {}
+        users = await self._users.get_by_ids(ids)
+        return {uid: user for uid, user in users.items() if user.status == "active"}
 
     async def send_friend_request(
         self,

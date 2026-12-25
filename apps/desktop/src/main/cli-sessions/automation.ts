@@ -11,9 +11,8 @@ import { spawn } from "node:child_process";
  * 约束：应用退出期间不补跑错过的触发；同一自动化不并发重复触发；非法输入直接拒绝。
  */
 import { randomUUID } from "node:crypto";
-import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { resolve } from "node:path";
 import {
   LOCAL_CLI_SCHEDULE_KINDS,
   LOCAL_CLI_SCHEDULE_REUSE_MODES,
@@ -37,6 +36,7 @@ import {
 } from "@shared/local-cli-contract";
 import { MagpieError, isValidModelId } from "../magpie-discovery";
 import { killProcessTree, treeSpawnOptions } from "../proc-tree";
+import { defaultValidateWorkspace } from "../workspace-validation";
 import { LocalCliAutomationStore } from "./automation-store";
 import {
   cronErrorMessage,
@@ -156,21 +156,6 @@ function cloneTask(task: LocalCliTask): LocalCliTask {
 function errorText(err: unknown, fallback: string): string {
   if (err instanceof Error && err.message) return err.message;
   return fallback;
-}
-
-async function defaultValidateWorkspace(cwd: string): Promise<void> {
-  if (typeof cwd !== "string" || !isAbsolute(cwd)) {
-    throw new Error("工作区必须是绝对路径");
-  }
-  const resolved = resolve(cwd);
-  if (dirname(resolved) === resolved) {
-    throw new Error("工作区不能是磁盘根目录");
-  }
-  if (resolved === resolve(homedir())) {
-    throw new Error("工作区不能是用户主目录");
-  }
-  const info = await stat(resolved);
-  if (!info.isDirectory()) throw new Error("工作区必须是目录");
 }
 
 function extractTurnOutcome(

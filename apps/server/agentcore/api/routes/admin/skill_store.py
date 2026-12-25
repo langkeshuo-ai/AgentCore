@@ -1,15 +1,20 @@
 """Admin capability-store queue: listings + reports + takedown."""
 
+from __future__ import annotations
+
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.admin.audit import record_admin_audit
 from agentcore.api.dependencies import AdminUser, get_db
-from agentcore.db.repositories.skill_store import SkillStoreRepository
-from agentcore.db.repositories.users import UserRepository
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.repositories.skill_store import SkillStoreRepository
 
 router = APIRouter()
 
@@ -56,6 +61,8 @@ class AdminSkillStoreReportList(BaseModel):
 
 
 def _store(session: AsyncSession = Depends(get_db)) -> SkillStoreRepository:
+    from agentcore.db.repositories.skill_store import SkillStoreRepository
+
     return SkillStoreRepository(session)
 
 
@@ -112,6 +119,8 @@ async def admin_get_listing(
     version = await store.get_current_version(listing) if listing is not None else None
     if listing is None or version is None:
         raise HTTPException(status_code=404, detail={"message": "找不到这个技能"})
+    from agentcore.db.repositories.users import UserRepository
+
     author = await UserRepository(session).get_by_id(listing.author_user_id)
     author_name = _author_label(author.display_name, author.username) if author else ""
     return AdminSkillStoreListingDetail(
@@ -136,11 +145,14 @@ async def admin_list_reports(
     session: AsyncSession = Depends(get_db),
     store: SkillStoreRepository = Depends(_store),
 ) -> AdminSkillStoreReportList:
+    from agentcore.db.repositories.users import UserRepository
+
     rows, total = await store.list_reports(page=page, page_size=page_size)
     users = UserRepository(session)
+    reporters = await users.get_by_ids([report.user_id for report, _, _ in rows])
     data: list[AdminSkillStoreReportRow] = []
     for report, listing, version in rows:
-        reporter = await users.get_by_id(report.user_id)
+        reporter = reporters.get(report.user_id)
         data.append(
             AdminSkillStoreReportRow(
                 id=report.id,
@@ -185,6 +197,8 @@ async def admin_takedown_listing(
         target_type="skill_store_listing",
         target_id=listing.id,
     )
+    from agentcore.db.repositories.users import UserRepository
+
     author = await UserRepository(session).get_by_id(listing.author_user_id)
     author_name = _author_label(author.display_name, author.username) if author else ""
     return AdminSkillStoreListingRow(

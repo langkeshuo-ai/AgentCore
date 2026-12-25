@@ -333,26 +333,6 @@ class AdminSystemStatus(BaseModel):
 # --- Admin: 操作审计 (audit trail) ---
 
 
-class AdminAuditLogLine(BaseModel):
-    """One privileged operator action, newest-first in the audit feed."""
-
-    id: str
-    actor_id: str
-    actor_username: str
-    action: str
-    target_type: str
-    target_id: str | None
-    detail: dict[str, Any] | None
-    created_at: datetime
-
-
-class AdminAuditLogListResponse(BaseModel):
-    data: list[AdminAuditLogLine]
-    total: int
-    page: int
-    page_size: int
-
-
 # --- Admin: 运营观测看板 (观测, P1) ---
 # The operator-facing health view, sourced from turn_metrics (the per-turn
 # telemetry DB sink) rather than the dev log firehose (logs/dev.jsonl). Admin-gated

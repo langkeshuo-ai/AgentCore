@@ -1,4 +1,5 @@
 import { api } from "@/services/api";
+import { type ModelCatalog, findCatalogItem } from "@/services/models";
 import type { components } from "@/types/api.generated";
 
 /**
@@ -11,6 +12,13 @@ import type { components } from "@/types/api.generated";
  */
 
 type Schemas = components["schemas"];
+
+export type MagpieStatus = Schemas["MagpieStatusResponse"];
+
+/** Authenticated deployment status; a failed request is not hosted-mode detection. */
+export function getMagpieStatus(): Promise<MagpieStatus> {
+  return api.get<MagpieStatus>("/v1/users/me/magpie");
+}
 
 /** 单个 BYOK 服务商的设置视图（永不含明文 Key）。 */
 export type LlmProviderView = Schemas["LlmProviderView"];
@@ -51,7 +59,7 @@ export function updateLlmProvider(
   );
 }
 
-/** 删除某服务商（组合槽位引用由后端静默回落，不硬失败）。 */
+/** 删除服务商。本地版保留失效槽位，调用前要求手动重选，不更换付费来源。 */
 export function deleteLlmProvider(
   providerId: string,
 ): Promise<{ status: string }> {
@@ -76,7 +84,18 @@ export function testLlmProvider(providerId: string): Promise<LlmProviderView> {
 export function defaultChatSupportsTools(
   response: LlmProvidersResponse | undefined | null,
   providerId?: string | null,
+  catalog?: ModelCatalog | null,
 ): boolean | null | undefined {
+  const current = catalog?.current;
+  if (current?.id) {
+    const row = findCatalogItem(catalog?.models ?? [], {
+      id: current.id,
+      origin: current.origin,
+      providerId: current.provider_id,
+    });
+    if (row) return (row.capabilities ?? []).includes("tools");
+    if (current.origin === "magpie") return false;
+  }
   const id = providerId?.trim();
   if (!id) return undefined;
   return response?.providers.find((p) => p.id === id)?.supports_tools;

@@ -16,11 +16,10 @@ import asyncio
 import importlib
 import time
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Depends, Header
 from fastapi.responses import HTMLResponse
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import AuthUser, get_db
 from agentcore.api.routes.conversations._helpers import (
@@ -43,22 +42,49 @@ from agentcore.api.schemas.demo_tape import (
     DemoTapeSummary,
 )
 from agentcore.api.sse import release_request_db_before_sse
-from agentcore.conversation.service import stream_chat
 from agentcore.core.logging import get_logger
-from agentcore.db.repositories import CostEventRepository, MessageRepository
-from agentcore.demo_tape import director as director_ctl
 from agentcore.demo_tape.catalog import list_tapes
-from agentcore.demo_tape.launch import prepare_demo_tape_launch, require_replay_enabled
-from agentcore.runtime.events import EventSink
-from agentcore.runtime.turn.runs import turn_runs
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.runtime.events import EventSink
 
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/demo-tape", tags=["demo-tape"])
 
 
+class _LazyTurnRuns:
+    def __getattr__(self, name):
+        from agentcore.runtime.turn.runs import turn_runs
+
+        return getattr(turn_runs, name)
+
+    def __setattr__(self, name, value):
+        from agentcore.runtime.turn.runs import turn_runs
+
+        setattr(turn_runs, name, value)
+
+
+turn_runs = _LazyTurnRuns()
+
+
+def require_replay_enabled():
+    from agentcore.demo_tape.launch import require_replay_enabled as _impl
+
+    return _impl()
+
+
+async def prepare_demo_tape_launch(*args, **kwargs):
+    from agentcore.demo_tape.launch import prepare_demo_tape_launch as _impl
+
+    return await _impl(*args, **kwargs)
+
+
 async def _wait_for_user_message(conversation_id: str, *, timeout_s: float = 10.0) -> None:
     from agentcore.db.base import async_session_factory
+    from agentcore.db.repositories import MessageRepository
 
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
@@ -136,6 +162,10 @@ async def start_demo_tape(
     x_client_platform: Annotated[str | None, Header(alias="X-Client-Platform")] = None,
 ) -> DemoTapeStartResponse:
     """Create cloud session, bind tape, start replay turn (attach via GET …/stream)."""
+    from agentcore.conversation.service import stream_chat
+    from agentcore.db.repositories import CostEventRepository
+    from agentcore.runtime.events import EventSink
+
     prepared = await prepare_demo_tape_launch(
         tape_id=body.tape_id,
         user=user,
@@ -247,6 +277,8 @@ async def director_console_rev() -> dict[str, str]:
 
 @router.get("/director/sessions", response_model=DemoTapeDirectorSessionsResponse)
 async def director_list_sessions(_user: AuthUser) -> DemoTapeDirectorSessionsResponse:
+    from agentcore.demo_tape import director as director_ctl
+
     require_replay_enabled()
     sessions = [_status_model(s) for s in director_ctl.list_sessions()]
     return DemoTapeDirectorSessionsResponse(sessions=sessions)
@@ -259,6 +291,8 @@ async def director_list_sessions(_user: AuthUser) -> DemoTapeDirectorSessionsRes
 async def director_status(
     conversation_id: str, _user: AuthUser
 ) -> DemoTapeDirectorStatus:
+    from agentcore.demo_tape import director as director_ctl
+
     return _status_model(director_ctl.status_for_conversation(conversation_id))
 
 
@@ -269,6 +303,8 @@ async def director_status(
 async def director_chapters(
     conversation_id: str, _user: AuthUser
 ) -> DemoTapeDirectorChaptersResponse:
+    from agentcore.demo_tape import director as director_ctl
+
     chapters = [
         DemoTapeDirectorChapter(
             id=c.id, label=c.label, t_ms=c.t_ms, event_index=c.event_index
@@ -287,6 +323,8 @@ async def director_chapters(
 async def director_pause(
     conversation_id: str, _user: AuthUser
 ) -> DemoTapeDirectorStatus:
+    from agentcore.demo_tape import director as director_ctl
+
     return _status_model(director_ctl.pause(conversation_id))
 
 
@@ -297,6 +335,8 @@ async def director_pause(
 async def director_resume(
     conversation_id: str, _user: AuthUser
 ) -> DemoTapeDirectorStatus:
+    from agentcore.demo_tape import director as director_ctl
+
     return _status_model(director_ctl.resume_soft(conversation_id))
 
 
@@ -309,6 +349,8 @@ async def director_speed(
     body: DemoTapeDirectorSpeedRequest,
     _user: AuthUser,
 ) -> DemoTapeDirectorStatus:
+    from agentcore.demo_tape import director as director_ctl
+
     return _status_model(director_ctl.set_speed(conversation_id, body.speed))
 
 
@@ -328,6 +370,8 @@ async def director_seek(
 
     def _setup(sink: EventSink) -> None:
         emit_preflight_warnings(sink, preflight)
+
+    from agentcore.demo_tape import director as director_ctl
 
     raw = await director_ctl.seek(
         conversation_id=conversation_id,

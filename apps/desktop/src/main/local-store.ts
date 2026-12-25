@@ -4,15 +4,7 @@
  *
  * Cloud remains the authority on reconnect; this is a read cache only.
  */
-import {
-  mkdir,
-  readFile,
-  readdir,
-  rename,
-  rm,
-  unlink,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import {
   LOCAL_STORE_CHANNELS,
@@ -27,6 +19,7 @@ import {
   type LocalStoreUser,
 } from "@shared/local-store-contract";
 import { app, ipcMain } from "electron";
+import { writeFileAtomic } from "./atomic-file";
 
 const META_VERSION = 1 as const;
 
@@ -53,25 +46,6 @@ function withMetaLock<T>(fn: () => Promise<T>): Promise<T> {
   const run = metaChain.then(fn, fn);
   metaChain = run.catch(() => undefined);
   return run;
-}
-
-let tmpSeq = 0;
-
-/** Unique temp path — a shared one lets a second instance steal our rename. */
-function tmpPathFor(target: string): string {
-  tmpSeq += 1;
-  return `${target}.${process.pid}-${tmpSeq}.tmp`;
-}
-
-async function writeFileAtomic(target: string, data: string): Promise<void> {
-  const tmp = tmpPathFor(target);
-  try {
-    await writeFile(tmp, data, "utf-8");
-    await rename(tmp, target);
-  } catch (err) {
-    await unlink(tmp).catch(() => undefined);
-    throw err;
-  }
 }
 
 function rootDir(): string {

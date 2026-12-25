@@ -1065,6 +1065,140 @@ def test_recency_keep_counts_replayed_tool_receipt():
     assert recency_keep_index(batch, token_budget=80, journals=journals) == 2
 
 
+def _legacy_recency_keep_index(batch, *, token_budget, journals=None):
+    from agentcore.conversation.compact_prompt import estimate_message_tokens
+
+    n = len(batch)
+    starts = [i for i, m in enumerate(batch) if getattr(m, "role", None) == "user"]
+    if not starts:
+        return n
+    keep_from = starts[-1]
+    used = sum(estimate_message_tokens(m, journals) for m in batch[keep_from:])
+    budget = max(0, token_budget)
+    for start in reversed(starts[:-1]):
+        turn_tokens = sum(
+            estimate_message_tokens(m, journals) for m in batch[start:keep_from]
+        )
+        if used + turn_tokens > budget:
+            break
+        used += turn_tokens
+        keep_from = start
+    return keep_from
+
+
+def test_recency_keep_index_matches_legacy_semantics():
+    from agentcore.conversation.compact_prompt import recency_keep_index
+
+    journals = {
+        "a1": [
+            {
+                "kind": "round_boundary",
+                "payload": {"run_id": "cap", "role": "captain"},
+            },
+            {
+                "kind": "llm_call",
+                "payload": {
+                    "run_id": "cap",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "c1",
+                            "type": "function",
+                            "function": {"name": "read", "arguments": "{}"},
+                        }
+                    ],
+                },
+            },
+            {
+                "kind": "tool_call",
+                "payload": {
+                    "run_id": "cap",
+                    "tool_call_id": "c1",
+                    "result": "字" * 400,
+                },
+            },
+        ]
+    }
+    cases = [
+        ([], 100, None),
+        (
+            [_msg("assistant", _token_blob(10)), _msg("assistant", _token_blob(10))],
+            100,
+            None,
+        ),
+        (
+            [_msg("user", _token_blob(10)), _msg("assistant", _token_blob(10))],
+            100,
+            None,
+        ),
+        (
+            [_msg("user", _token_blob(10)), _msg("assistant", _token_blob(10))],
+            5,
+            None,
+        ),
+        (_budget_turns(10, 10, 10, 10), 0, None),
+        (_budget_turns(10, 10, 10, 10), 15, None),
+        (_budget_turns(10, 10, 10, 10), 20, None),
+        (_budget_turns(10, 10, 10, 10), 25, None),
+        (_budget_turns(10, 10, 10, 10), 40, None),
+        (_budget_turns(10, 10, 10, 10), 1000, None),
+        (_budget_turns(10, 10, 10, 10), -5, None),
+        ([_msg("user", ""), _msg("assistant", "")], 0, None),
+        (
+            [
+                _msg("user", ""),
+                _msg("assistant", ""),
+                _msg("user", ""),
+                _msg("assistant", ""),
+            ],
+            0,
+            None,
+        ),
+        (
+            [
+                _msg("user", _token_blob(10)),
+                _msg("assistant", _token_blob(10), id="a1"),
+            ],
+            80,
+            journals,
+        ),
+        (
+            [
+                _msg("user", _token_blob(10)),
+                _msg("assistant", _token_blob(10), id="a1"),
+                _msg("user", _token_blob(10)),
+                _msg("assistant", _token_blob(10), id="a2"),
+            ],
+            80,
+            journals,
+        ),
+    ]
+    for batch, budget, js in cases:
+        assert recency_keep_index(
+            batch, token_budget=budget, journals=js
+        ) == _legacy_recency_keep_index(batch, token_budget=budget, journals=js)
+
+
+def test_recency_keep_index_estimates_each_message_at_most_once(monkeypatch):
+    import agentcore.conversation.compact_prompt as compact_prompt
+
+    calls = 0
+    original = compact_prompt.estimate_message_tokens
+
+    def counted(message, journals=None):
+        nonlocal calls
+        calls += 1
+        return original(message, journals)
+
+    monkeypatch.setattr(compact_prompt, "estimate_message_tokens", counted)
+    batch = _budget_turns(*([10] * 50))
+    assert compact_prompt.recency_keep_index(batch, token_budget=10**9) == 0
+    assert calls == len(batch)
+    calls = 0
+    assert compact_prompt.recency_keep_index(batch, token_budget=1) == len(batch) - 2
+    assert calls <= len(batch)
+
+
 def test_select_fold_token_budget_not_message_count():
     batch = _msgs(30)
     fold = _select_fold(batch, token_budget=12, min_fold=4)

@@ -12,29 +12,42 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import TYPE_CHECKING
 
 from agentcore.core.errors import NotFoundError, ValidationError
 from agentcore.core.logging import get_logger
-from agentcore.db.base import async_session_factory
-from agentcore.db.models import UserSearchProvider
-from agentcore.db.repositories.search import UserSearchProviderRepository
-from agentcore.db.repositories.users import UserRepository
 from agentcore.llm.provider_service import (
     load_official_deepseek_provider,
     official_deepseek_provider_label,
 )
 from agentcore.search.choice import DEEPSEEK, SearchTarget
-from agentcore.tools.builtin.web.cloud_fallback import get_inference_search_credentials
-from agentcore.tools.builtin.web.deepseek import (
-    DEEPSEEK_SEARCH_BASE_URL,
-    DeepSeekBackend,
-)
-from agentcore.tools.builtin.web.search_backend import describe_search_error
 from agentcore.tools.builtin.web.search_quota import SearchQuotaSnapshot, search_quota_snapshot
 
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.models import UserSearchProvider
+
 logger = get_logger(__name__)
+
+
+class _LazyDeepSeekBackend:
+    def __call__(self, *args, **kwargs):
+        from agentcore.tools.builtin.web.deepseek import DeepSeekBackend
+
+        return DeepSeekBackend(*args, **kwargs)
+
+
+DeepSeekBackend = _LazyDeepSeekBackend()
+
+
+def get_inference_search_credentials():
+    from agentcore.tools.builtin.web.cloud_fallback import (
+        get_inference_search_credentials as _impl,
+    )
+
+    return _impl()
+
 
 PLATFORM = "platform"
 CONNECTED = "connected"
@@ -66,6 +79,8 @@ class SearchConnectionView:
 
 
 def normalize_search_base_url(protocol: str, base_url: str) -> str:
+    from agentcore.tools.builtin.web.deepseek import DEEPSEEK_SEARCH_BASE_URL
+
     del base_url
     if protocol != DEEPSEEK:
         raise ValidationError("不支持的搜索服务")
@@ -90,6 +105,9 @@ def _failure_detail(message: str) -> str:
 
 class SearchConnectionService:
     def __init__(self, session: AsyncSession) -> None:
+        from agentcore.db.repositories.search import UserSearchProviderRepository
+        from agentcore.db.repositories.users import UserRepository
+
         self._session = session
         self._repo = UserSearchProviderRepository(session)
         self._users = UserRepository(session)
@@ -230,6 +248,8 @@ def _slot(
 
 
 async def _probe(base_url: str, api_key: str) -> None:
+    from agentcore.tools.builtin.web.search_backend import describe_search_error
+
     backend = DeepSeekBackend(api_key, base_url)
     try:
         await backend.search(_PROBE_QUERY, max_results=1)
@@ -243,6 +263,8 @@ async def note_own_search_failure(user_id: str, message: str) -> None:
     """Mark the selected own engine needs-reconnect. Never raises into the search call."""
     if not _UUID_RE.fullmatch(user_id or ""):
         return
+    from agentcore.db.base import async_session_factory
+
     try:
         async with async_session_factory() as session:
             await SearchConnectionService(session).mark_selected_failed(user_id, message)

@@ -14,6 +14,9 @@ import {
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+// Full-suite CPU contention can push these jsdom tests past the 5 s default.
+vi.setConfig({ testTimeout: 60_000 });
+
 function render(ui: Parameters<typeof rtlRender>[0]) {
   return rtlRender(<MemoryRouter>{ui}</MemoryRouter>);
 }

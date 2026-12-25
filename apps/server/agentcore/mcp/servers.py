@@ -7,31 +7,19 @@ import re
 import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
-
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.config import settings
 from agentcore.config.auth import dev_cors_origin_regex
 from agentcore.core.errors import KeyStorageUnavailableError, NotFoundError, ValidationError
 from agentcore.core.logging import get_logger
-from agentcore.core.net import classify_url
-from agentcore.db.models.mcp import UserMcpOauthPending, UserMcpServer
-from agentcore.db.repositories.mcp_servers import (
-    UserMcpOauthPendingRepository,
-    UserMcpServerRepository,
-)
-from agentcore.mcp.http import McpHttpError, StreamableHttpMcpClient
-from agentcore.mcp.oauth import (
-    authorization_url,
-    discover_authorization,
-    exchange_code,
-    pkce_pair,
-    refresh_access_token,
-    register_client,
-)
 from agentcore.security.keys import KeyEncryptor
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.models.mcp import UserMcpServer
 
 logger = get_logger(__name__)
 
@@ -88,6 +76,8 @@ def _unpack_tokens(blob: bytes | None) -> dict[str, Any]:
 
 
 async def _validate_url(url: str) -> str:
+    from agentcore.core.net import classify_url
+
     raw = url.strip()
     parsed = urlparse(raw)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
@@ -147,6 +137,11 @@ def _auth_header(tokens: dict[str, Any], *, auth_kind: str) -> str | None:
 
 class McpServerService:
     def __init__(self, session: AsyncSession) -> None:
+        from agentcore.db.repositories.mcp_servers import (
+            UserMcpOauthPendingRepository,
+            UserMcpServerRepository,
+        )
+
         self._session = session
         self._repo = UserMcpServerRepository(session)
         self._pending = UserMcpOauthPendingRepository(session)
@@ -260,6 +255,13 @@ class McpServerService:
         redirect_uri: str,
         return_origin: str,
     ) -> str:
+        from agentcore.mcp.oauth import (
+            authorization_url,
+            discover_authorization,
+            pkce_pair,
+            register_client,
+        )
+
         row = await self._repo.get(server_id, user_id=user_id)
         if row is None:
             raise NotFoundError("MCP Server 不存在")
@@ -290,6 +292,8 @@ class McpServerService:
         secret_enc = (
             _require_encryptor().encrypt(client_secret.encode()) if client_secret else None
         )
+        from agentcore.db.models.mcp import UserMcpOauthPending
+
         await self._pending.put(
             UserMcpOauthPending(
                 state=state,
@@ -323,6 +327,8 @@ class McpServerService:
         )
 
     async def finish_oauth(self, *, code: str, state: str) -> tuple[str, str]:
+        from agentcore.mcp.oauth import exchange_code
+
         await self._pending.purge_expired()
         pending = await self._pending.take(state)
         if pending is None or pending.expires_at <= datetime.now(UTC):
@@ -382,6 +388,8 @@ class McpServerService:
 
 
 async def handshake_server(row: UserMcpServer) -> tuple[list[dict[str, Any]], str]:
+    from agentcore.mcp.http import McpHttpError, StreamableHttpMcpClient
+
     tokens = _unpack_tokens(row.token_enc)
     header = _auth_header(tokens, auth_kind=row.auth_kind)
     client = StreamableHttpMcpClient(row.url, authorization=header)
@@ -412,6 +420,9 @@ async def handshake_server(row: UserMcpServer) -> tuple[list[dict[str, Any]], st
 async def _try_refresh(
     row: UserMcpServer, tokens: dict[str, Any]
 ) -> dict[str, Any] | None:
+    from agentcore.mcp.http import McpHttpError
+    from agentcore.mcp.oauth import refresh_access_token
+
     refresh = str(tokens.get("refresh_token") or "").strip()
     if not refresh:
         return None
@@ -452,6 +463,8 @@ async def list_remote_tools(
     session: AsyncSession, user_id: str
 ) -> list[tuple[UserMcpServer, list[dict[str, Any]]]]:
     """Handshake account servers; skip failures so chat still starts."""
+    from agentcore.db.repositories.mcp_servers import UserMcpServerRepository
+
     rows = await UserMcpServerRepository(session).list_for_user(user_id)
     out: list[tuple[UserMcpServer, list[dict[str, Any]]]] = []
     ready = 0
@@ -490,6 +503,8 @@ async def call_remote_tool(
     roots: tuple[dict[str, str], ...] = (),
 ) -> dict[str, Any]:
     from agentcore.db.base import async_session_factory
+    from agentcore.db.repositories.mcp_servers import UserMcpServerRepository
+    from agentcore.mcp.http import McpHttpError, StreamableHttpMcpClient
 
     async with async_session_factory() as session:
         row = await UserMcpServerRepository(session).get(server_id, user_id=user_id)

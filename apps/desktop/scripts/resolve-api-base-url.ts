@@ -1,4 +1,10 @@
 import { loadEnv } from "electron-vite";
+import { LOCAL_API_BASE } from "../src/main/local-runtime/constants";
+
+export function localRuntimeBuild(mode: string): boolean {
+  // Vite reserves "local" for its .env.local suffix.
+  return mode === "desktop-local";
+}
 
 const FALLBACK_API_BASE = "http://localhost:8000";
 
@@ -15,6 +21,7 @@ export function resolveApiBaseUrl(
   command: string,
   envDir: string,
 ): string {
+  if (localRuntimeBuild(mode)) return LOCAL_API_BASE;
   if (command === "build" || mode === "production") {
     const saved = process.env.VITE_API_URL;
     delete process.env.VITE_API_URL;

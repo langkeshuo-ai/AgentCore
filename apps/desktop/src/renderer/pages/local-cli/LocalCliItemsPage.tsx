@@ -6,6 +6,7 @@ import {
   Select,
   Textarea,
 } from "@/components/ui";
+import { errorMessage } from "@/lib/errMsg";
 import {
   LOCAL_WORK_ARCHIVE_REASON_LABELS,
   LOCAL_WORK_ITEM_STATUS_LABELS,
@@ -38,11 +39,6 @@ import {
 } from "react";
 import { useNavigate } from "react-router-dom";
 import { LocalCliTabs } from "./LocalCliTabs";
-
-function errorMessage(err: unknown): string {
-  if (err instanceof Error && err.message) return err.message;
-  return "事项操作失败";
-}
 
 const COLUMNS: Array<{ status: LocalWorkItemStatus; label: string }> = [
   { status: "open", label: LOCAL_WORK_ITEM_STATUS_LABELS.open },
@@ -98,7 +94,7 @@ export function LocalCliItemsPage() {
       setItems(itemList);
       setAssistants(assistantList);
     } catch (err) {
-      setError(errorMessage(err));
+      setError(errorMessage(err, "事项操作失败"));
     }
   }, [api]);
 
@@ -114,7 +110,7 @@ export function LocalCliItemsPage() {
       setEditNotes(loaded.item.notes);
     } catch (err) {
       setDetail(null);
-      setDetailError(errorMessage(err));
+      setDetailError(errorMessage(err, "事项操作失败"));
     }
   }, [api, selectedId]);
 
@@ -209,7 +205,7 @@ export function LocalCliItemsPage() {
       setSelectedId(created.item.id);
       refresh();
     } catch (err) {
-      setError(errorMessage(err));
+      setError(errorMessage(err, "事项操作失败"));
     } finally {
       setCreating(false);
     }
@@ -226,7 +222,7 @@ export function LocalCliItemsPage() {
       });
       refresh();
     } catch (err) {
-      setDetailError(errorMessage(err));
+      setDetailError(errorMessage(err, "事项操作失败"));
     } finally {
       setSavingItem(false);
     }
@@ -241,7 +237,7 @@ export function LocalCliItemsPage() {
       });
       refresh();
     } catch (err) {
-      setDetailError(errorMessage(err));
+      setDetailError(errorMessage(err, "事项操作失败"));
     }
   }
 
@@ -257,7 +253,7 @@ export function LocalCliItemsPage() {
       setArchiveNote("");
       refresh();
     } catch (err) {
-      setDetailError(errorMessage(err));
+      setDetailError(errorMessage(err, "事项操作失败"));
     }
   }
 
@@ -268,7 +264,7 @@ export function LocalCliItemsPage() {
       await api.reopenItem(detail.item.id);
       refresh();
     } catch (err) {
-      setDetailError(errorMessage(err));
+      setDetailError(errorMessage(err, "事项操作失败"));
     }
   }
 
@@ -326,7 +322,7 @@ export function LocalCliItemsPage() {
       );
       refresh();
     } catch (err) {
-      setDetailError(errorMessage(err));
+      setDetailError(errorMessage(err, "事项操作失败"));
     } finally {
       setDispatching(false);
     }

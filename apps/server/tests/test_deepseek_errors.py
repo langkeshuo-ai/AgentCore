@@ -636,6 +636,13 @@ def test_passthrough_region_403_is_not_regionerror():
     assert is_auth_rejection(403, body) is False
 
 
+def test_model_access_denied_403_is_not_auth_rejection():
+    from agentcore.llm.errors import is_auth_rejection
+
+    body = b'{"error":{"code":"model_access_denied","message":"model access denied"}}'
+    assert is_auth_rejection(403, body) is False
+
+
 async def test_passthrough_region_403_does_not_offer_china_opt_in():
     from agentcore.llm.errors import OPENCODE_REGION_BYOK_MESSAGE
 

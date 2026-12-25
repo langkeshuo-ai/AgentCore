@@ -1,13 +1,19 @@
 """Last-picked boundary — silent account fallback for new conversations."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from agentcore.api.dependencies import AuthUser, get_user_repo
 from agentcore.core.types import DEFAULT_PERMISSION_AXES, WorkspaceBoundary
-from agentcore.db.repositories import UserRepository
 
 router = APIRouter(prefix="/users/me/autonomy", tags=["autonomy"])
+
+if TYPE_CHECKING:
+    from agentcore.db.repositories import UserRepository
 
 
 class AutonomyView(BaseModel):

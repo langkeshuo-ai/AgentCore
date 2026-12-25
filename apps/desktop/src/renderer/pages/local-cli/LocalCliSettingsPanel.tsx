@@ -1,15 +1,11 @@
 import { Button, Input } from "@/components/ui";
+import { errorMessage } from "@/lib/errMsg";
 import type { LocalCliApi } from "@shared/local-cli-contract";
 import {
   LOCAL_CLI_DEFAULT_MAX_RUNNING,
   isValidMaxRunning,
 } from "@shared/local-cli-contract";
 import { useCallback, useEffect, useState } from "react";
-
-function errorMessage(err: unknown): string {
-  if (err instanceof Error && err.message) return err.message;
-  return "本地 CLI 设置操作失败";
-}
 
 /** 本地 CLI 设置面板：全局并发上限（主进程持久化，默认 4）。 */
 export function LocalCliSettingsPanel({ api }: { api: LocalCliApi }) {
@@ -28,7 +24,7 @@ export function LocalCliSettingsPanel({ api }: { api: LocalCliApi }) {
       setSaved(settings.maxRunning);
       setValue(String(settings.maxRunning));
     } catch (err) {
-      setError(errorMessage(err));
+      setError(errorMessage(err, "本地 CLI 设置操作失败"));
     } finally {
       setLoading(false);
     }
@@ -54,7 +50,7 @@ export function LocalCliSettingsPanel({ api }: { api: LocalCliApi }) {
       setValue(String(settings.maxRunning));
       setNotice(`已保存全局并发上限：${settings.maxRunning}。`);
     } catch (err) {
-      setError(errorMessage(err));
+      setError(errorMessage(err, "本地 CLI 设置操作失败"));
     } finally {
       setSaving(false);
     }

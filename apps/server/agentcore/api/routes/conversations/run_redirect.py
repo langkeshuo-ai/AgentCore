@@ -1,7 +1,9 @@
 """User-initiated worker redirect during an active delegate batch, plus the terminal-outcome
 accept収口 (跑一半改方向 Step 4)."""
 
-from typing import Any
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends
 
@@ -17,10 +19,11 @@ from agentcore.api.schemas import (
     SubmitRunRedirectResponse,
 )
 from agentcore.core.logging import get_logger
-from agentcore.db.repositories import AgentAuditEventRepository, ConversationRepository
-from agentcore.runtime.runs.intervene import accept_run_redirect
 
 from ._helpers import _require_conversation_write
+
+if TYPE_CHECKING:
+    from agentcore.db.repositories import AgentAuditEventRepository, ConversationRepository
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
@@ -42,6 +45,8 @@ async def submit_run_redirect(
     The response says whether the engine actually took it (``accepted``): a run the
     live plan can't reach never enters the queue, and never reports success.
     """
+    from agentcore.runtime.runs.intervene import accept_run_redirect
+
     await _require_conversation_write(conversation_id, user.user_id, conv_repo._session)
     ack = accept_run_redirect(
         execution_id=body.execution_id,

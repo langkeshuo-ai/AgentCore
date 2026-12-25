@@ -5,6 +5,10 @@
 - ``DELETE /v1/admin/beta-group/moderators/{user_id}`` revoke
 """
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends
 
 from agentcore.api.dependencies import AdminUser, get_messaging_service
@@ -13,7 +17,9 @@ from agentcore.api.schemas import (
     BetaGroupModeratorsResponse,
     StatusResponse,
 )
-from agentcore.messaging import MessagingService
+
+if TYPE_CHECKING:
+    from agentcore.messaging import MessagingService
 
 router = APIRouter()
 

@@ -18,37 +18,27 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import AccountApiUser, AuthUser, get_db
 from agentcore.api.schemas import ModelCatalogResponse
 from agentcore.config import settings
-from agentcore.conversation.log_export import (
+from agentcore.conversation.log_export_constants import (
     DEFAULT_FOCUS,
     FOCUS_PROCESS,
     MAX_CHUNK_CHARS,
-    normalize_focus,
-    page_conversation,
-    search_hit_from_messages,
 )
 from agentcore.core.errors import NotFoundError
 from agentcore.core.search_query import SEARCH_DEFAULT_LIMIT, SEARCH_HARD_CAP
 from agentcore.core.types import is_uuid_id
-from agentcore.db.models import Document
-from agentcore.db.repositories import (
-    ConversationRepository,
-    DocumentRepository,
-    FolderRepository,
-    MessageRepository,
-    TurnJournalRepository,
-)
-from agentcore.memory.always_quota import AlwaysQuotaExceededError
-from agentcore.memory.rules_injection import mutate_user_rule
-from agentcore.security.tokens import create_account_token
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.models import Document
 
 router = APIRouter(prefix="/account", tags=["account"])
 
@@ -100,6 +90,8 @@ async def list_account_models(
 @router.post("/token", response_model=AccountTokenResponse)
 async def mint_account_token(user: AuthUser) -> AccountTokenResponse:
     """Exchange the caller's cookie/Bearer access session for an account narrow ticket."""
+    from agentcore.security.tokens import create_account_token
+
     return AccountTokenResponse(
         token=create_account_token(user.user_id),
         expires_in_sec=settings.account_token_expire_minutes * 60,
@@ -148,6 +140,13 @@ async def search_account_conversations(
     session: AsyncSession = Depends(get_db),
 ) -> ConversationSearchResponse:
     """Owner-scoped conversation search (account ticket or access)."""
+    from agentcore.conversation.log_export import search_hit_from_messages
+    from agentcore.db.repositories import (
+        ConversationRepository,
+        FolderRepository,
+        MessageRepository,
+    )
+
     if body.check_folder_owned and body.folder_id:
         folder = await FolderRepository(session).get_by_id(
             body.folder_id, user_id=user.user_id
@@ -170,13 +169,22 @@ async def search_account_conversations(
         updated_after=updated_after,
     )
     msg_repo = MessageRepository(session)
+    query = (body.query or "").strip()
+    msgs_by_conv: dict[str, Sequence[Any]] = {}
+    try:
+        msgs_by_conv = await msg_repo.list_all_for_conversations(
+            [row["conversation_id"] for row in rows]
+        )
+    except Exception:  # noqa: BLE001 — snippet is best-effort
+        msgs_by_conv = {}
     out_rows: list[ConversationSearchRow] = []
     for row in rows:
         snippet: str | None = None
         hit_index: int | None = None
         try:
-            msgs = await msg_repo.list_all_for_conversation(row["conversation_id"])
-            hit = search_hit_from_messages(msgs, (body.query or "").strip())
+            hit = search_hit_from_messages(
+                msgs_by_conv.get(row["conversation_id"], []), query
+            )
             if hit:
                 snippet = hit.snippet
                 hit_index = hit.message_index
@@ -318,6 +326,13 @@ async def read_account_conversation(
     Default ``focus=dialogue`` (user/assistant visible text). ``process`` includes
     tools / debate / thinking. Pages are message-index cursors.
     """
+    from agentcore.conversation.log_export import normalize_focus, page_conversation
+    from agentcore.db.repositories import (
+        ConversationRepository,
+        MessageRepository,
+        TurnJournalRepository,
+    )
+
     cid = (body.conversation_id or "").strip()
     if not cid or not is_uuid_id(cid):
         return ConversationReadResponse(status="soft_miss", conversation_id=cid)
@@ -439,6 +454,8 @@ async def list_account_user_rules(
     session: AsyncSession = Depends(get_db),
 ) -> AccountRulesListResponse:
     """Account markdown, plus this folder when ``folder_id`` is set."""
+    from agentcore.db.repositories import DocumentRepository
+
     repo = DocumentRepository(session)
     account_always, account_demand, account_paths = _channel_lists(
         await repo.list_scoped_markdown(user.user_id, None)
@@ -520,6 +537,10 @@ async def _mutate_account_rule(
     apply: str | None = None,
     description: str | None = None,
 ) -> AccountRuleMutationResponse:
+    from agentcore.db.repositories import DocumentRepository
+    from agentcore.memory.always_quota import AlwaysQuotaExceededError
+    from agentcore.memory.rules_injection import mutate_user_rule
+
     try:
         result = await mutate_user_rule(
             DocumentRepository(session),

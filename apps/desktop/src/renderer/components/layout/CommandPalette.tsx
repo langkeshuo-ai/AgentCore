@@ -7,6 +7,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { getConversations } from "@/hooks/useConversations";
 import { getFolders, useFolders } from "@/hooks/useFolders";
+import { useLocalDeployment } from "@/hooks/useLocalDeployment";
 import { isNativeRuntime } from "@/lib/capabilities";
 import { useNarrowLayoutState } from "@/lib/narrowLayout";
 import {
@@ -323,10 +324,12 @@ export function CommandPalette() {
   // Commands reflect the live UI state (toggle hints, the active theme) and are
   // filtered locally — no backend round-trip, so they show even while a search
   // is in flight or the backend is down.
+  const local = useLocalDeployment();
   const commands = useMemo(
     () =>
       buildPaletteCommands({
         navigate,
+        local,
         theme,
         sidebarCollapsed,
         demoTapes,
@@ -336,6 +339,7 @@ export function CommandPalette() {
       }),
     [
       navigate,
+      local,
       theme,
       sidebarCollapsed,
       demoTapes,

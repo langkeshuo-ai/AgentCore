@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import TYPE_CHECKING
 
 from agentcore.billing.redemption import generate_code, hash_code, normalize_code, prefix_of
 from agentcore.billing.seats import (
@@ -21,10 +20,14 @@ from agentcore.billing.seats import (
 from agentcore.core.errors import ConflictError, NotFoundError, ValidationError
 from agentcore.core.logging import get_logger
 from agentcore.core.types import new_id
-from agentcore.db.models import User
-from agentcore.db.models.seats import RedemptionCode
-from agentcore.db.repositories import RedemptionCodeRepository, UserRepository
 from agentcore.mail.sender import send_text
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.models import User
+    from agentcore.db.models.seats import RedemptionCode
+    from agentcore.db.repositories import UserRepository
 
 logger = get_logger(__name__)
 
@@ -82,6 +85,8 @@ async def redeem_code(
     raw_code: str,
     now: datetime | None = None,
 ) -> SeatChange:
+    from agentcore.db.repositories import RedemptionCodeRepository, UserRepository
+
     now = now or datetime.now(UTC)
     users = UserRepository(session)
     codes = RedemptionCodeRepository(session)
@@ -119,6 +124,9 @@ async def issue_batch(
     count: int,
     created_by: str,
 ) -> tuple[str, list[str]]:
+    from agentcore.db.models.seats import RedemptionCode
+    from agentcore.db.repositories import RedemptionCodeRepository
+
     paid = _paid(sku)
     if count < 1 or count > _MAX_BATCH:
         raise ValidationError(f"一次最多生成 {_MAX_BATCH} 个兑换码")
@@ -161,6 +169,8 @@ async def issue_batch(
 
 
 async def void_code(session: AsyncSession, *, code_id: str, now: datetime | None = None) -> None:
+    from agentcore.db.repositories import RedemptionCodeRepository
+
     now = now or datetime.now(UTC)
     codes = RedemptionCodeRepository(session)
     row = await codes.get_by_id(code_id)
@@ -177,6 +187,7 @@ async def void_code(session: AsyncSession, *, code_id: str, now: datetime | None
 async def run_seat_sweep(*, now: datetime | None = None) -> dict[str, int]:
     """Expire / apply pending / remind. Best-effort; one failed user does not abort."""
     from agentcore.db.base import async_session_factory
+    from agentcore.db.repositories import UserRepository
 
     now = now or datetime.now(UTC)
     from agentcore.billing.seats import REMIND

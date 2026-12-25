@@ -25,6 +25,7 @@ import { useBrowserRegion } from "@/components/workspace/BrowserLivePanel";
 import { BrowserPanel } from "@/components/workspace/BrowserPanel";
 import { ConversationChangesPanel } from "@/components/workspace/ConversationChangesPanel";
 import { WorkspaceMode } from "@/components/workspace/WorkspacePanel";
+import { ChatPaneProvider } from "@/lib/chatPaneContext";
 import {
   shouldBounceChangesTabToWorkspace,
   shouldPinChangesTab,
@@ -566,11 +567,13 @@ export function SidePanel() {
           if (activeTabId !== tab.id) return null;
           return (
             <div key={tab.id} className="absolute inset-0">
-              <RunDetailScroll
-                key={`${tab.id}:${tab.runId}`}
-                messageId={tab.messageId}
-                runId={tab.runId}
-              />
+              <ChatPaneProvider id={tab.conversationId ?? null}>
+                <RunDetailScroll
+                  key={`${tab.id}:${tab.runId}`}
+                  messageId={tab.messageId}
+                  runId={tab.runId}
+                />
+              </ChatPaneProvider>
             </div>
           );
         })}

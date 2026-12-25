@@ -6,6 +6,7 @@ import {
   Select,
   Textarea,
 } from "@/components/ui";
+import { errorMessage } from "@/lib/errMsg";
 import {
   assistantName,
   dispatchScopeSummary,
@@ -32,11 +33,6 @@ import {
   magpieSelectionError,
   useMagpieCatalog,
 } from "./MagpieModelPicker";
-
-function errorMessage(err: unknown): string {
-  if (err instanceof Error && err.message) return err.message;
-  return "助手操作失败";
-}
 
 interface AssistantFormState {
   id: string;
@@ -109,7 +105,7 @@ export function LocalCliAssistantsPage() {
     try {
       setAssistants(await api.listAssistants());
     } catch (err) {
-      setError(errorMessage(err));
+      setError(errorMessage(err, "助手操作失败"));
     }
   }, [api]);
 
@@ -224,7 +220,7 @@ export function LocalCliAssistantsPage() {
       setForm(formFrom(saved));
       void loadAssistants();
     } catch (err) {
-      setFormError(errorMessage(err));
+      setFormError(errorMessage(err, "助手操作失败"));
     } finally {
       setSaving(false);
     }
@@ -242,7 +238,7 @@ export function LocalCliAssistantsPage() {
       setNotice(`已删除助手「${assistant.name}」`);
       void loadAssistants();
     } catch (err) {
-      setError(errorMessage(err));
+      setError(errorMessage(err, "助手操作失败"));
     }
   }
 

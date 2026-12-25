@@ -21,6 +21,13 @@ from datetime import datetime
 from typing import Any
 
 from agentcore.conversation.failure_visible import export_visible_text
+from agentcore.conversation.log_export_constants import (
+    DEFAULT_FOCUS,
+    FOCUS_DIALOGUE,
+    FOCUS_PROCESS,
+    FOCUS_VALUES,
+    MAX_CHUNK_CHARS,
+)
 from agentcore.core.search_query import (
     earliest_term_in_text,
     parse_conversation_search_terms,
@@ -32,13 +39,6 @@ from agentcore.runtime.journal import KIND_TURN_END
 # ``ToolResult.output_limit`` ≥ returned chunk length — never lean on the
 # default 4000 head+tail truncate. Normal dialogue pages sit far below this;
 # it is not a content-shaping budget.
-MAX_CHUNK_CHARS = 100_000
-
-FOCUS_DIALOGUE = "dialogue"
-FOCUS_PROCESS = "process"
-FOCUS_VALUES = frozenset({FOCUS_DIALOGUE, FOCUS_PROCESS})
-DEFAULT_FOCUS = FOCUS_DIALOGUE
-
 # Snippet length for search rows (match-centered when query hits).
 SEARCH_SNIPPET_CHARS = 240
 _SNIPPET_RADIUS = 80

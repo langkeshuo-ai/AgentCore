@@ -420,6 +420,9 @@ class FakeFriends:
     async def are_friends(self, user_a, user_b):
         return self._pair(user_a, user_b) in self._pairs
 
+    async def friend_ids_among(self, user_id, other_ids):
+        return {uid for uid in other_ids if self._pair(user_id, uid) in self._pairs}
+
     async def list_friend_ids(self, user_id):
         out = []
         for a, b in self._pairs:

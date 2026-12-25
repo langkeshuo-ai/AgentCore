@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from fastapi import APIRouter, Depends
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.admin.audit import record_admin_audit
 from agentcore.api.dependencies import AdminUser, get_db
@@ -18,22 +17,16 @@ from agentcore.api.schemas import (
     UpdatePlatformCredentialRequest,
 )
 from agentcore.config import settings
-from agentcore.llm.platform_credential_service import (
-    PlatformCredentialService,
-)
-from agentcore.llm.platform_credential_service import (
-    PlatformCredentialView as ServiceView,
-)
-from agentcore.llm.platform_pool import (
-    iter_platform_pool_members,
-    pick_enabled_platform_pool_member,
-)
-from agentcore.llm.platform_pool_scheduler import (
-    account_runtime_for_admin,
-    clear_account_runtime_state,
-    pick_schedulable_platform_pool_member,
-)
-from agentcore.llm.tool_surface import tool_surface_limits_as_dict
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.llm.platform_credential_service import (
+        PlatformCredentialService,
+    )
+    from agentcore.llm.platform_credential_service import (
+        PlatformCredentialView as ServiceView,
+    )
 
 router = APIRouter(tags=["admin"])
 
@@ -41,10 +34,14 @@ router = APIRouter(tags=["admin"])
 def get_platform_credential_service(
     session: AsyncSession = Depends(get_db),
 ) -> PlatformCredentialService:
+    from agentcore.llm.platform_credential_service import PlatformCredentialService
+
     return PlatformCredentialService(session)
 
 
 def _same_as_env(credential_id: str) -> bool:
+    from agentcore.llm.platform_pool import iter_platform_pool_members
+
     env_key = settings.platform_api_key.strip()
     env_url = (settings.platform_base_url or "").rstrip("/")
     if not env_key:
@@ -57,11 +54,15 @@ def _same_as_env(credential_id: str) -> bool:
 
 
 def _picked_id() -> str | None:
+    from agentcore.llm.platform_pool_scheduler import pick_schedulable_platform_pool_member
+
     member = pick_schedulable_platform_pool_member()
     return member.id if member is not None else None
 
 
 def _view(row: ServiceView, *, picked_id: str | None = None) -> PlatformCredentialView:
+    from agentcore.llm.platform_pool_scheduler import account_runtime_for_admin
+
     runtime = account_runtime_for_admin(row.id)
     limits = row.tool_surface_limits
     active = picked_id if picked_id is not None else _picked_id()
@@ -89,6 +90,8 @@ def _view(row: ServiceView, *, picked_id: str | None = None) -> PlatformCredenti
 
 
 def _fallback() -> Literal["pool", "env", "none"]:
+    from agentcore.llm.platform_pool import pick_enabled_platform_pool_member
+
     if pick_enabled_platform_pool_member() is not None:
         return "pool"
     if settings.platform_api_key.strip():
@@ -97,6 +100,8 @@ def _fallback() -> Literal["pool", "env", "none"]:
 
 
 def _audit_detail(view: ServiceView) -> dict[str, object]:
+    from agentcore.llm.tool_surface import tool_surface_limits_as_dict
+
     return {
         "label": view.label,
         "base_url": view.base_url,
@@ -215,6 +220,11 @@ async def clear_platform_credential_runtime(
     service: PlatformCredentialService = Depends(get_platform_credential_service),
 ) -> PlatformCredentialView:
     """Drop cooling / exhausted / blocked flags so the member is schedulable again."""
+    from agentcore.llm.platform_pool_scheduler import (
+        account_runtime_for_admin,
+        clear_account_runtime_state,
+    )
+
     view = await service.get_credential(credential_id)
     prior = account_runtime_for_admin(credential_id)
     clear_account_runtime_state(credential_id)

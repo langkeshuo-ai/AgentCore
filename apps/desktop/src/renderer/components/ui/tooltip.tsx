@@ -43,8 +43,9 @@ export function TooltipContent({
 }
 
 interface SimpleTooltipProps {
-  /** The tip content shown on hover / focus. */
-  label: ReactNode;
+  /** The tip content shown on hover / focus. A function defers expensive
+   * formatting (e.g. `toLocaleString`) until the tooltip actually arms. */
+  label: ReactNode | (() => ReactNode);
   /** The trigger element — styled in place via `asChild` (must accept a ref). */
   children: ReactNode;
   side?: ComponentProps<typeof TooltipPrimitive.Content>["side"];
@@ -87,7 +88,7 @@ export function SimpleTooltip({
     <Tooltip defaultOpen={armedBy === "focus"}>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
       <TooltipContent side={side} align={align}>
-        {label}
+        {typeof label === "function" ? label() : label}
       </TooltipContent>
     </Tooltip>
   );

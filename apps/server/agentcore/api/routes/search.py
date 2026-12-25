@@ -9,7 +9,10 @@ implementation is ILIKE rather than ``to_tsvector`` on purpose: stock PostgreSQL
 does not segment Chinese, so FTS would under-recall this product's content (§6.3).
 """
 
+from __future__ import annotations
+
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends, Query
 
@@ -20,11 +23,13 @@ from agentcore.api.dependencies import (
     get_message_repo,
 )
 from agentcore.api.schemas import SearchItem, SearchResponse, SearchSection
-from agentcore.db.repositories import (
-    ConversationRepository,
-    FolderRepository,
-    MessageRepository,
-)
+
+if TYPE_CHECKING:
+    from agentcore.db.repositories import (
+        ConversationRepository,
+        FolderRepository,
+        MessageRepository,
+    )
 
 router = APIRouter(prefix="/search", tags=["search"])
 

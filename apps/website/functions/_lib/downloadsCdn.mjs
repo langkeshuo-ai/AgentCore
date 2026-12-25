@@ -203,12 +203,16 @@ export function androidArtifactUrls(version, filename) {
 
 /**
  * Desktop feed manifest written on sync (website discovers version here;
- * winUrl/macUrl are GitHub so官网不依赖品牌域带宽).
+ * winUrl/macUrl are GitHub so官网不依赖品牌域带宽). winSha512/macSha512 come
+ * from electron-builder's latest.yml / latest-mac.yml and let the desktop
+ * updater verify the downloaded installer; omitted when no yml hash was found.
  * @param {{
  *   version: string,
  *   winFilename: string,
  *   macFilename?: string,
  *   releaseNotesUrl?: string,
+ *   winSha512?: string,
+ *   macSha512?: string,
  * }} input
  */
 export function buildDesktopLatestJson(input) {
@@ -219,6 +223,8 @@ export function buildDesktopLatestJson(input) {
       input.releaseNotesUrl || githubReleaseNotesUrl(input.version),
     winFilename: input.winFilename,
     macFilename,
+    ...(input.winSha512 ? { winSha512: input.winSha512 } : {}),
+    ...(input.macSha512 ? { macSha512: input.macSha512 } : {}),
     winUrl: githubDesktopAssetUrl(input.version, input.winFilename),
     macUrl: macFilename
       ? githubDesktopAssetUrl(input.version, macFilename)

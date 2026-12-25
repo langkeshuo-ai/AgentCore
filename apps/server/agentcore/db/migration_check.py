@@ -25,20 +25,23 @@ exists to apply.
 
 from __future__ import annotations
 
+import ast
 import asyncio
+import contextlib
+import logging
+import re
 from pathlib import Path
-from typing import NoReturn
+from typing import TYPE_CHECKING, NoReturn
 
-from alembic import command
-from alembic.config import Config
-from alembic.runtime.migration import MigrationContext
-from alembic.script import ScriptDirectory
-from sqlalchemy import Connection, inspect
+from sqlalchemy import Connection, inspect, text
 
 import agentcore.db as _db_pkg
 from agentcore.config import settings
 from agentcore.core.logging import get_logger
 from agentcore.db.base import engine
+
+if TYPE_CHECKING:
+    from alembic.config import Config
 
 logger = get_logger(__name__)
 
@@ -49,6 +52,52 @@ class SchemaUpgradeError(RuntimeError):
     """Debug startup cannot serve until ``alembic upgrade head`` reaches head."""
 
 
+_DATABASE_URL_RE = re.compile(r"(?i)\bpostgres(?:ql)?(?:\+\w+)?://[^\s'\")\]]+")
+_SENSITIVE_PAIR_RE = re.compile(
+    r"(?i)\b(password|passwd|secret|token|api[_-]?key)\s*[=:]\s*[^\s,;]+"
+)
+_LONG_HEX_RE = re.compile(r"\b[0-9a-fA-F]{32,}\b")
+_PARAMETERS_RE = re.compile(r"\[parameters:.*?\]", re.DOTALL)
+
+
+def _sanitize_detail(value: object, limit: int = 600) -> str:
+    """Keep a diagnostic message useful without echoing credentials/connection strings."""
+    text = str(value)
+    text = _DATABASE_URL_RE.sub("[redacted-url]", text)
+    text = _SENSITIVE_PAIR_RE.sub(r"\1=[redacted]", text)
+    text = _LONG_HEX_RE.sub("[redacted]", text)
+    text = _PARAMETERS_RE.sub("[parameters: [redacted]]", text)
+    return " ".join(text.split())[:limit]
+
+
+def _exception_chain(exc: BaseException, limit: int = 6) -> list[str]:
+    """Sanitized exception chain, including wrapped SQLAlchemy/asyncpg causes."""
+    chain: list[str] = []
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen and len(chain) < limit:
+        seen.add(id(current))
+        chain.append(f"{type(current).__name__}: {_sanitize_detail(current)}")
+        current = current.__cause__ or current.__context__
+    return chain
+
+
+class _RevisionProgress(logging.Handler):
+    """Record Alembic's ``Running upgrade <from> -> <to>`` line for failure diagnostics."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.INFO)
+        self.last: str | None = None
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            message = record.getMessage()
+        except Exception:
+            return
+        if "Running upgrade" in message:
+            self.last = _sanitize_detail(message, 300)
+
+
 def _alembic_config() -> Config:
     """Alembic Config without loading ``alembic.ini``.
 
@@ -56,10 +105,56 @@ def _alembic_config() -> Config:
     reconfigure the root logger and pollute the app's structured logging setup.
     ``env.py`` still overrides ``sqlalchemy.url`` from ``settings.database_url``.
     """
+    from alembic.config import Config
+
     migrations_dir = Path(_db_pkg.__file__).resolve().parent / "migrations"
     cfg = Config()
     cfg.set_main_option("script_location", str(migrations_dir))
     return cfg
+
+
+class _NeedsAlembicError(Exception):
+    """Migration scripts use a shape the lightweight head scan does not parse."""
+
+
+def _migration_revision_info(path: Path) -> tuple[str, set[str]]:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    revision: str | None = None
+    down_revisions: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            targets = [t.id for t in node.targets if isinstance(t, ast.Name)]
+            value_node = node.value
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            targets = [node.target.id]
+            value_node = node.value
+        else:
+            continue
+        if value_node is None:
+            continue
+        if "branch_labels" in targets or "depends_on" in targets:
+            if ast.literal_eval(value_node) is not None:
+                raise _NeedsAlembicError
+            continue
+        if "revision" in targets:
+            value = ast.literal_eval(value_node)
+            if not isinstance(value, str):
+                raise _NeedsAlembicError
+            revision = value
+        elif "down_revision" in targets:
+            value = ast.literal_eval(value_node)
+            if isinstance(value, str):
+                down_revisions.add(value)
+            elif isinstance(value, (tuple, list)):
+                for item in value:
+                    if not isinstance(item, str):
+                        raise _NeedsAlembicError
+                    down_revisions.add(item)
+            elif value is not None:
+                raise _NeedsAlembicError
+    if revision is None:
+        raise _NeedsAlembicError
+    return revision, down_revisions
 
 
 def _script_heads() -> set[str]:
@@ -67,8 +162,27 @@ def _script_heads() -> set[str]:
 
     Resolved from the package location rather than the cwd so the result is the
     same whether the server is launched from ``apps/server`` or elsewhere.
+    Parses the literal ``revision`` / ``down_revision`` assignments directly so
+    startup does not import Alembic (and its Mako/Pygments stack) just to compare
+    revisions; exotic scripts fall back to Alembic for exact semantics.
     """
-    return set(ScriptDirectory.from_config(_alembic_config()).get_heads())
+    versions_dir = Path(_db_pkg.__file__).resolve().parent / "migrations" / "versions"
+    try:
+        if not versions_dir.is_dir():
+            raise _NeedsAlembicError
+        revisions: set[str] = set()
+        referenced: set[str] = set()
+        for path in sorted(versions_dir.glob("*.py")):
+            revision, downs = _migration_revision_info(path)
+            revisions.add(revision)
+            referenced.update(downs)
+        if not revisions:
+            raise _NeedsAlembicError
+        return revisions - referenced
+    except (_NeedsAlembicError, ValueError, TypeError, SyntaxError, OSError, UnicodeDecodeError):
+        from alembic.script import ScriptDirectory
+
+        return set(ScriptDirectory.from_config(_alembic_config()).get_heads())
 
 
 def _db_heads(sync_conn: Connection) -> set[str]:
@@ -77,7 +191,10 @@ def _db_heads(sync_conn: Connection) -> set[str]:
     Returns an empty set when the table is absent (a schema never put under
     Alembic management).
     """
-    return set(MigrationContext.configure(sync_conn).get_current_heads())
+    if not inspect(sync_conn).has_table("alembic_version"):
+        return set()
+    rows = sync_conn.execute(text("SELECT version_num FROM alembic_version")).fetchall()
+    return {str(row[0]) for row in rows if row[0]}
 
 
 def _schema_gaps(sync_conn: Connection) -> tuple[list[str], list[str]]:
@@ -121,6 +238,8 @@ def _upgrade_to_head() -> None:
     ``env.py`` calls ``asyncio.run(...)``, which is illegal inside a running
     event loop — callers must use ``asyncio.to_thread``.
     """
+    from alembic import command
+
     command.upgrade(_alembic_config(), "head")
 
 
@@ -181,7 +300,48 @@ async def _auto_upgrade_dev() -> None:
         logger.debug("db.migrations_upgrade_noop", heads=sorted(after))
 
 
-async def check_migrations() -> None:
+async def _check_schema_gaps(heads: set[str]) -> None:
+    try:
+        async with engine.connect() as conn:
+            missing_tables, missing_columns = await conn.run_sync(_schema_gaps)
+    except Exception as exc:  # a flaky check must never break startup
+        logger.warning(
+            "db.migration_check_failed",
+            error=str(exc),
+            phase="schema",
+            exc_info=True,
+        )
+        return
+
+    if missing_tables or missing_columns:
+        # At head yet incomplete: every query touching these 500s until a
+        # migration lands, so this is a root cause, not routine startup noise.
+        logger.error(
+            "db.schema_orm_ahead",
+            heads=sorted(heads),
+            missing_tables=missing_tables,
+            missing_columns=missing_columns,
+            detail=(
+                "database is at migration head but lacks schema the ORM maps — "
+                "a model changed without its migration; write one before querying it"
+            ),
+        )
+        return
+
+    logger.debug("db.migrations_ok", heads=sorted(heads))
+
+
+async def check_schema_gaps() -> None:
+    """Compare the live schema to the ORM metadata (notice-only, never raises)."""
+    try:
+        heads = _script_heads()
+    except Exception as exc:  # a flaky check must never break startup
+        logger.warning("db.migration_check_failed", error=str(exc), exc_info=True)
+        return
+    await _check_schema_gaps(heads)
+
+
+async def check_migrations(*, defer_schema_check: bool = False) -> None:
     """Report schema drift. Debug refuses to serve when the database is not at head.
 
     In debug, attempts an auto-upgrade first; production only reports drift.
@@ -195,6 +355,10 @@ async def check_migrations() -> None:
       they are merged.
     - DB *at* head yet missing schema the ORM maps — a model changed without its
       migration, which no revision compare can see.
+
+    ``defer_schema_check`` lets the lifespan run the ORM-vs-live schema comparison
+    in the background after readiness; the revision check stays on the critical
+    path (debug still refuses to serve when behind head).
     """
     if settings.debug:
         await _auto_upgrade_dev()
@@ -243,31 +407,50 @@ async def check_migrations() -> None:
             raise SchemaUpgradeError(detail)
         return
 
+    if defer_schema_check:
+        return
+
+    await _check_schema_gaps(heads)
+
+
+async def upgrade_local_schema() -> None:
+    """Explicit desktop-owned upgrade; unlike the hosted notice, fail closed."""
+    phase = "preflight"
+    heads: set[str] = set()
+    progress = _RevisionProgress()
+    progress_logger = logging.getLogger("alembic.runtime.migration")
+    progress_logger.addHandler(progress)
     try:
-        async with engine.connect() as conn:
-            missing_tables, missing_columns = await conn.run_sync(_schema_gaps)
-    except Exception as exc:  # a flaky check must never break startup
-        logger.warning(
-            "db.migration_check_failed",
-            error=str(exc),
-            phase="schema",
-            exc_info=True,
-        )
-        return
-
-    if missing_tables or missing_columns:
-        # At head yet incomplete: every query touching these 500s until a
-        # migration lands, so this is a root cause, not routine startup noise.
-        logger.error(
-            "db.schema_orm_ahead",
-            heads=sorted(heads),
-            missing_tables=missing_tables,
-            missing_columns=missing_columns,
-            detail=(
-                "database is at migration head but lacks schema the ORM maps — "
-                "a model changed without its migration; write one before querying it"
-            ),
-        )
-        return
-
-    logger.debug("db.migrations_ok", heads=sorted(heads))
+        try:
+            heads = _script_heads()
+            if len(heads) != 1:
+                raise SchemaUpgradeError("Local runtime requires one migration head")
+            phase = "upgrade"
+            await asyncio.to_thread(_upgrade_to_head)
+            phase = "verify"
+            async with engine.connect() as conn:
+                current = await conn.run_sync(_db_heads)
+                missing_tables, missing_columns = await conn.run_sync(_schema_gaps)
+            if current != heads or missing_tables or missing_columns:
+                raise SchemaUpgradeError("Local database schema does not match this application")
+        finally:
+            progress_logger.removeHandler(progress)
+    except SchemaUpgradeError:
+        raise
+    except Exception as exc:
+        # Log the sanitized cause (phase/revision/underlying SQL or asyncpg error) so a
+        # failed local startup is diagnosable without exposing credentials in the
+        # user-facing SchemaUpgradeError message.
+        with contextlib.suppress(Exception):
+            logger.error(
+                "db.migration_upgrade_failed",
+                local=True,
+                phase=phase,
+                error_type=type(exc).__name__,
+                error=_sanitize_detail(exc),
+                error_chain=_exception_chain(exc),
+                heads=sorted(heads),
+                upgrade_progress=progress.last,
+            )
+        # Database connection exceptions may include credentials. Do not echo them.
+        raise SchemaUpgradeError("Local database upgrade failed; data was preserved") from None

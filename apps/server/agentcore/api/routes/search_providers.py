@@ -5,11 +5,12 @@ DeepSeek BYOK service key. Connect probes and, only on success, saves and
 selects that engine.
 """
 
-from typing import Literal
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Literal
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import AuthUser, get_db
 from agentcore.core.logging import get_logger
@@ -20,6 +21,9 @@ from agentcore.search.connection import (
     SearchSlotView,
 )
 from agentcore.tools.builtin.web.search_quota import SearchQuotaSnapshot
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = get_logger(__name__)
 

@@ -1,10 +1,11 @@
 """Turn re-execution and durable resume: regenerate / list paused / resume (结构化挂起)."""
 
+from __future__ import annotations
+
 import asyncio
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import (
     AuthUser,
@@ -25,35 +26,14 @@ from agentcore.api.sse import (
     sse_resume_deferred_response,
     sse_resume_settled_response,
 )
-from agentcore.conversation.rate_limit import enforce_user_message_rate_limit
-from agentcore.conversation.service import continue_chat, regenerate_chat, resume_chat
 from agentcore.core.errors import NotFoundError
 from agentcore.core.logging import get_logger
-from agentcore.db.base import async_session_factory
-from agentcore.db.repositories import ConversationRepository, TurnJournalRepository
-from agentcore.fulfill.origin import current_origin_device
-from agentcore.runtime.checkpoints import CheckpointResponse
 from agentcore.runtime.events import (
     EventSink,
     publish_conversation_signal,
     resume_deferred,
     resume_settled,
 )
-from agentcore.runtime.interaction_orphan import orphan_live_turn_hot_pending
-from agentcore.runtime.journal.pending_interactions import fold_pending_interactions
-from agentcore.runtime.settlement import prewrite_cold_resume_settlement
-from agentcore.runtime.suspension import (
-    TurnSuspension,
-    suspension_summary_fields,
-)
-from agentcore.runtime.suspension.consumed import classify_resume_miss
-from agentcore.runtime.suspension.persistence import (
-    claim_paused_turn,
-    list_paused_turns,
-    load_paused_turn,
-    paused_turn_exists,
-)
-from agentcore.runtime.turn.runs import ResumeDeferredWaiter, turn_runs
 
 from ._helpers import (
     _preflight_owned_chat_turn,
@@ -61,9 +41,90 @@ from ._helpers import (
     emit_preflight_warnings,
 )
 
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.repositories import ConversationRepository
+    from agentcore.runtime.suspension import TurnSuspension
+
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
+
+
+def async_session_factory(*args, **kwargs):
+    from agentcore.db.base import async_session_factory as _impl
+
+    return _impl(*args, **kwargs)
+
+
+async def regenerate_chat(*args, **kwargs):
+    from agentcore.conversation.service import regenerate_chat as _impl
+
+    return await _impl(*args, **kwargs)
+
+
+async def resume_chat(*args, **kwargs):
+    from agentcore.conversation.service import resume_chat as _impl
+
+    return await _impl(*args, **kwargs)
+
+
+async def continue_chat(*args, **kwargs):
+    from agentcore.conversation.service import continue_chat as _impl
+
+    return await _impl(*args, **kwargs)
+
+
+async def enforce_user_message_rate_limit(*args, **kwargs):
+    from agentcore.conversation.rate_limit import enforce_user_message_rate_limit as _impl
+
+    return await _impl(*args, **kwargs)
+
+
+async def load_paused_turn(*args, **kwargs):
+    from agentcore.runtime.suspension.persistence import load_paused_turn as _impl
+
+    return await _impl(*args, **kwargs)
+
+
+async def prewrite_cold_resume_settlement(*args, **kwargs):
+    from agentcore.runtime.settlement import prewrite_cold_resume_settlement as _impl
+
+    return await _impl(*args, **kwargs)
+
+
+async def claim_paused_turn(*args, **kwargs):
+    from agentcore.runtime.suspension.persistence import claim_paused_turn as _impl
+
+    return await _impl(*args, **kwargs)
+
+
+async def paused_turn_exists(*args, **kwargs):
+    from agentcore.runtime.suspension.persistence import paused_turn_exists as _impl
+
+    return await _impl(*args, **kwargs)
+
+
+async def classify_resume_miss(*args, **kwargs):
+    from agentcore.runtime.suspension.consumed import classify_resume_miss as _impl
+
+    return await _impl(*args, **kwargs)
+
+
+class _LazyTurnRuns:
+    def __getattr__(self, name):
+        from agentcore.runtime.turn.runs import turn_runs
+
+        return getattr(turn_runs, name)
+
+    def __setattr__(self, name, value):
+        from agentcore.runtime.turn.runs import turn_runs
+
+        setattr(turn_runs, name, value)
+
+
+turn_runs = _LazyTurnRuns()
 
 
 def _paused_summary(f: TurnSuspension) -> PausedTurnSummary:
@@ -71,6 +132,8 @@ def _paused_summary(f: TurnSuspension) -> PausedTurnSummary:
     paused-list + recovery endpoints). Kind-specific slots come from the shared
     :func:`~agentcore.runtime.suspension.suspension_summary_fields` codec registry
     (same source as the sidecar ``paused_summary``)."""
+    from agentcore.runtime.suspension import suspension_summary_fields
+
     return PausedTurnSummary(
         message_id=f.message_id,
         kind=f.kind,
@@ -97,6 +160,9 @@ async def _pending_interaction_summaries(
         if mid:
             live_message_id = str(mid)
             turn_ids.append(live_message_id)
+
+    from agentcore.db.repositories import TurnJournalRepository
+    from agentcore.runtime.journal.pending_interactions import fold_pending_interactions
 
     out: list[PendingInteractionSummary] = []
     seen: set[str] = set()
@@ -164,6 +230,8 @@ async def regenerate_message(
     preflight = await _preflight_owned_chat_turn(conversation_id, user, session)
     await release_request_db_before_sse(session)
 
+    from agentcore.runtime.interaction_orphan import orphan_live_turn_hot_pending
+
     # 触发点④：regenerate 前 orphan 热路 pending（活 turn 的 message_id，非目标用户消息）
     # 停止事实先成立（同 stop 端点）：orphan 途中被取消的 pending 会让宿主提前 unwind。
     turn_runs.mark_user_stop(conversation_id)
@@ -204,6 +272,8 @@ async def get_conversation_recovery(
     Folds reopen probes into a single owner-gated read: live_running / paused /
     pending_interactions (journal fold of hot-path cards).
     """
+    from agentcore.runtime.suspension.persistence import list_paused_turns
+
     await _require_owned_conversation(conversation_id, user.user_id, conv_repo)
     run = turn_runs.get(conversation_id)
     live_running = run is not None and not run.task.done()
@@ -304,6 +374,10 @@ async def resume_message(
     Gated like ``send_message`` (it spends tokens): rate limit → ownership → BYOK/quota
     — all BEFORE settlement/claim, so a refused turn keeps its resumable frame.
     """
+    from agentcore.fulfill.origin import current_origin_device
+    from agentcore.runtime.checkpoints import CheckpointResponse
+    from agentcore.runtime.turn.runs import ResumeDeferredWaiter
+
     await enforce_user_message_rate_limit(user.user_id)
 
     preflight = await _preflight_owned_chat_turn(conversation_id, user, session)

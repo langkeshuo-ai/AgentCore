@@ -113,6 +113,69 @@ describe("manifest parsing", () => {
     ]);
   });
 
+  it("pairs each path/url filename with its electron-builder sha512", () => {
+    const yml = [
+      "version: 0.9.4",
+      "files:",
+      "  - url: AgentCore-0.9.4-win-x64.exe",
+      "    sha512: win-hash-111",
+      "path: AgentCore-0.9.4-win-x64.exe",
+      "sha512: win-hash-111",
+    ].join("\n");
+    const parsed = filenamesFromUpdaterYml(yml);
+    assert.equal(parsed.version, "0.9.4");
+    assert.deepEqual(parsed.filenames, [
+      "AgentCore-0.9.4-win-x64.exe",
+      "AgentCore-0.9.4-win-x64.exe",
+    ]);
+    // shortcut: duplicate path+url entries overwrite in the map — same hash anyway.
+    assert.deepEqual(parsed.sha512ByFilename, {
+      "AgentCore-0.9.4-win-x64.exe": "win-hash-111",
+    });
+  });
+
+  it("keeps each file's sha512 when latest-mac.yml lists dmg and zip", () => {
+    const yml = [
+      "version: 0.9.4",
+      "files:",
+      "  - url: AgentCore-0.9.4-mac-arm64.dmg",
+      "    sha512: dmg-hash-111",
+      "    size: 123",
+      "  - url: AgentCore-0.9.4-mac-arm64.zip",
+      "    sha512: zip-hash-222",
+      "    size: 456",
+      "path: AgentCore-0.9.4-mac-arm64.zip",
+      "sha512: zip-hash-222",
+    ].join("\n");
+    const parsed = filenamesFromUpdaterYml(yml);
+    assert.deepEqual(parsed.filenames, [
+      "AgentCore-0.9.4-mac-arm64.dmg",
+      "AgentCore-0.9.4-mac-arm64.zip",
+      "AgentCore-0.9.4-mac-arm64.zip",
+    ]);
+    assert.deepEqual(parsed.sha512ByFilename, {
+      "AgentCore-0.9.4-mac-arm64.dmg": "dmg-hash-111",
+      "AgentCore-0.9.4-mac-arm64.zip": "zip-hash-222",
+    });
+  });
+
+  it("omits sha512 for entries without one (backward-compatible map)", () => {
+    const parsed = filenamesFromUpdaterYml(
+      "version: 0.9.4\npath: AgentCore-0.9.4-win-x64.exe\n",
+    );
+    assert.deepEqual(parsed.sha512ByFilename, {});
+  });
+
+  it("keeps a bad (empty) sha512 out of the map instead of trusting it", () => {
+    const yml = [
+      "version: 0.9.4",
+      "path: AgentCore-0.9.4-win-x64.exe",
+      "sha512: ",
+    ].join("\n");
+    const parsed = filenamesFromUpdaterYml(yml);
+    assert.deepEqual(parsed.sha512ByFilename, {});
+  });
+
   it("unions hints from json + both yml files", () => {
     const hints = keepHintsFromManifests({
       latestJson: JSON.stringify({

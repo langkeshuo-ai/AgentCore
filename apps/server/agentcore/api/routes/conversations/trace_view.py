@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends
 
 from agentcore.api.dependencies import (
@@ -13,15 +15,16 @@ from agentcore.api.dependencies import (
 )
 from agentcore.api.schemas.trace_view import TurnTraceResponse
 from agentcore.core.errors import NotFoundError
-from agentcore.db.repositories import (
-    ConversationRepository,
-    MessageRepository,
-    TurnJournalRepository,
-    TurnMetricsRepository,
-)
-from agentcore.observability.query.trace_cells import build_turn_trace
 
 from ._helpers import _require_owned_conversation
+
+if TYPE_CHECKING:
+    from agentcore.db.repositories import (
+        ConversationRepository,
+        MessageRepository,
+        TurnJournalRepository,
+        TurnMetricsRepository,
+    )
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
@@ -62,6 +65,8 @@ async def get_turn_trace(
             mode = metrics.mode
             if not isinstance(duration_ms, int) or duration_ms <= 0:
                 duration_ms = metrics.duration_ms
+
+    from agentcore.observability.query.trace_cells import build_turn_trace
 
     journal = await journal_repo.load_owned(message_id, conversation_id)
     payload = build_turn_trace(

@@ -1,4 +1,4 @@
-import { DirTypeIcon, FileTypeIcon } from "@/components/files/FileTypeIcon";
+import { DirTypeIcon, FileTypeIcon } from "@/components/files/LazyFileTypeIcon";
 import { IconButton } from "@/components/ui";
 import { handlePlainPaste } from "@/lib/clipboardPlain";
 import {

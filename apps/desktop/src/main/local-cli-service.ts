@@ -23,13 +23,18 @@ import {
   LOCAL_CLI_DEFAULT_MAX_RUNNING,
   isValidMaxRunning,
 } from "@shared/local-cli-contract";
-import { BrowserWindow, app, ipcMain } from "electron";
+import { app, ipcMain } from "electron";
 import { CliSessionManager } from "./cli-sessions/manager";
 import { ensureReady, getAllRoots } from "./fs/roots";
 import {
   registerLocalCliAutomationIpc,
   shutdownLocalCliAutomation,
 } from "./local-cli-automation-service";
+import {
+  broadcastToWindows,
+  requireObject,
+  requireString,
+} from "./local-cli-ipc";
 import {
   type MagpieCatalogProvider,
   MagpieDiscovery,
@@ -129,37 +134,12 @@ export function getMagpieDiscovery(): MagpieDiscovery | null {
   return discovery;
 }
 
-function broadcastToWindows(channel: string, payload: unknown): void {
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (win.isDestroyed()) continue;
-    try {
-      win.webContents.send(channel, payload);
-    } catch (err) {
-      console.error("[local-cli] broadcast failed", err);
-    }
-  }
-}
-
 function broadcast(record: LocalCliEventRecord): void {
   broadcastToWindows(LOCAL_CLI_CHANNELS.event, record);
 }
 
 function broadcastQueue(snapshot: LocalCliQueueSnapshot): void {
   broadcastToWindows(LOCAL_CLI_CHANNELS.queue, snapshot);
-}
-
-function requireObject(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("Invalid local CLI request");
-  }
-  return value as Record<string, unknown>;
-}
-
-function requireString(value: unknown, name: string): string {
-  if (typeof value !== "string" || !value) {
-    throw new Error(`Invalid ${name}`);
-  }
-  return value;
 }
 
 export interface RegisterLocalCliIpcOptions {

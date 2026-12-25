@@ -484,10 +484,12 @@ async function mergeDesktopLatestJson(channel, nextPartial) {
     winFilename,
     macFilename,
     releaseNotesUrl: nextPartial.releaseNotesUrl || prev?.releaseNotesUrl,
+    winSha512: nextPartial.winSha512,
+    macSha512: nextPartial.macSha512,
   });
 }
 
-function collectDesktopNames(version, desktopDir) {
+export function collectDesktopNames(version, desktopDir) {
   const winName = winInstallerFilename(version);
   const macName = macDmgFilename(version);
   const candidates = [
@@ -496,12 +498,31 @@ function collectDesktopNames(version, desktopDir) {
     "latest-mac.yml",
   ];
   const present = candidates.filter((n) => existsSync(join(desktopDir, n)));
+  // Installer sha512 for the desktop feed's integrity fields: electron-builder
+  // already wrote them into latest.yml / latest-mac.yml beside the artifacts.
+  // Missing yml (or a filename absent from it) leaves the field undefined so
+  // latest.json stays backward-compatible with pre-sha512 feeds.
+  /** @type {{ winSha512?: string, macSha512?: string }} */
+  const hashes = {};
+  for (const name of ["latest.yml", "latest-mac.yml"]) {
+    if (!present.includes(name)) continue;
+    try {
+      const { version: ymlVersion, sha512ByFilename } =
+        filenamesFromUpdaterYml(readFileSync(join(desktopDir, name), "utf8"));
+      if (ymlVersion && version && ymlVersion !== version) continue;
+      if (sha512ByFilename[winName]) hashes.winSha512 = sha512ByFilename[winName];
+      if (sha512ByFilename[macName]) hashes.macSha512 = sha512ByFilename[macName];
+    } catch {
+      // unreadable yml → no integrity fields this sync; consumer falls back to no check
+    }
+  }
   return {
     present,
     hasWin: present.includes(winName),
     hasMac: present.includes(macName),
     winName,
     macName: present.includes(macName) ? macName : "",
+    ...hashes,
   };
 }
 
@@ -543,11 +564,13 @@ function syncDesktopDir(version, desktopDir, channel) {
  * @param {import("../../apps/website/functions/_lib/downloadsCdn.mjs").DesktopChannel} channel
  */
 async function writeDesktopManifest(version, flags, channel) {
-  const { hasWin, hasMac, winName, macName } = flags;
+  const { hasWin, hasMac, winName, macName, winSha512, macSha512 } = flags;
   const manifest = await mergeDesktopLatestJson(channel, {
     version,
     ...(hasWin ? { winFilename: winName } : {}),
     ...(hasMac ? { macFilename: macName } : {}),
+    ...(winSha512 ? { winSha512 } : {}),
+    ...(macSha512 ? { macSha512 } : {}),
     releaseNotesUrl: artifactUrlsForVersion(version).releaseNotesUrl,
   });
 

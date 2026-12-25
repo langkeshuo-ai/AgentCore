@@ -4,12 +4,13 @@ import { SearchField } from "@/components/ui/search-field";
 import {
   type DefaultModelOption,
   type DefaultProviderGroup,
+  MAGPIE_POINTER_ID,
   PLATFORM_ORIGIN_BADGE,
-  PLATFORM_POINTER_ID,
   decodePointer,
   encodePointer,
-  isPlatformGroupId,
+  isByokGroupId,
   modelInChannelCatalog,
+  slotGroupId,
   unavailableReasonCopy,
 } from "@/lib/llmDefaults";
 import {
@@ -66,7 +67,12 @@ function unitPriceSymbol(currency: string | null | undefined): string {
 /** 行尾只留不可用原因。官网倍率贴在目录行名字后。平台单价在对照表；BYOK 单价在右侧卡片。 */
 export function catalogOptionTrailing(opt: DefaultModelOption): string | null {
   if (opt.available === false) {
-    return unavailableReasonCopy(opt.unavailableReason);
+    return (
+      unavailableReasonCopy(opt.unavailableReason) ??
+      (opt.origin === "magpie"
+        ? "该模型当前不在 Magpie 目录中，请重新选择"
+        : null)
+    );
   }
   return null;
 }
@@ -181,10 +187,7 @@ export function triggerSecondaryLine(
 function providerIdFromPointer(value: string): string | null {
   const decoded = value ? decodePointer(value) : null;
   if (!decoded) return null;
-  if (decoded.origin === "platform" || !decoded.provider_id) {
-    return PLATFORM_POINTER_ID;
-  }
-  return decoded.provider_id;
+  return slotGroupId(decoded);
 }
 
 function findOption(
@@ -370,7 +373,7 @@ export function ProfileModelSelect({
 
   const selectedGroup = groups.find((g) => g.providerId === providerId);
   const allowCustom = Boolean(
-    selectedGroup && !isPlatformGroupId(selectedGroup.providerId),
+    selectedGroup && isByokGroupId(selectedGroup.providerId),
   );
 
   const emit = (pid: string, model: string) => {
@@ -426,7 +429,7 @@ export function ProfileModelSelect({
   const valueIsCustom = Boolean(
     decoded?.model &&
       valueProviderId &&
-      !isPlatformGroupId(valueProviderId) &&
+      isByokGroupId(valueProviderId) &&
       !modelInChannelCatalog(valueGroup, decoded.model),
   );
   const activeCustom = useMemo(
@@ -502,9 +505,7 @@ export function ProfileModelSelect({
     }
     if (opt) {
       const reason =
-        opt.available === false
-          ? unavailableReasonCopy(opt.unavailableReason)
-          : null;
+        opt.available === false ? catalogOptionTrailing(opt) : null;
       return {
         title: opt.label,
         badge: opt.badge,
@@ -552,7 +553,9 @@ export function ProfileModelSelect({
         ))}
         {selectedGroup?.orphan ? (
           <p className="mt-1 text-xs text-primary">
-            原服务商已移除，请改选其他渠道与模型后再保存。
+            {selectedGroup.providerId === MAGPIE_POINTER_ID
+              ? "原模型已不在 Magpie 目录中，请重新选择。"
+              : "原服务商已移除，请改选其他渠道与模型后再保存。"}
           </p>
         ) : null}
       </div>
@@ -807,7 +810,9 @@ export function ProfileModelSelect({
 
       {selectedGroup?.orphan ? (
         <p className="mt-1 text-xs text-primary">
-          原服务商已移除，请改选其他渠道与模型后再保存。
+          {selectedGroup.providerId === MAGPIE_POINTER_ID
+            ? "原模型已不在 Magpie 目录中，请重新选择。"
+            : "原服务商已移除，请改选其他渠道与模型后再保存。"}
         </p>
       ) : null}
     </div>
@@ -824,9 +829,7 @@ function ModelOptionRow({
   onPick: () => void;
 }) {
   const unavailable = option.available === false;
-  const reason = unavailable
-    ? unavailableReasonCopy(option.unavailableReason)
-    : null;
+  const reason = unavailable ? catalogOptionTrailing(option) : null;
   const secondary = reason ?? modelOptionSecondary(option);
   const rate = catalogOptionRate(option);
   return (
@@ -891,8 +894,6 @@ export function canChooseFromGroups(groups: DefaultProviderGroup[]): boolean {
     (g) =>
       !g.orphan && g.models.some((m) => !m.custom && m.available !== false),
   );
-  const hasByok = groups.some(
-    (g) => !isPlatformGroupId(g.providerId) && !g.orphan,
-  );
+  const hasByok = groups.some((g) => isByokGroupId(g.providerId) && !g.orphan);
   return hasCatalog || hasByok;
 }

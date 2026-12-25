@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends, Query
 
 from agentcore.api.dependencies import AuthUser, get_agent_audit_repo, get_conversation_repo
@@ -13,10 +15,11 @@ from agentcore.api.schemas.agent_audit import (
     AuditCausalNode,
 )
 from agentcore.core.errors import NotFoundError
-from agentcore.db.repositories import AgentAuditEventRepository, ConversationRepository
-from agentcore.runtime.audit.causal import build_causal_graph
 
 from ._helpers import _require_owned_conversation
+
+if TYPE_CHECKING:
+    from agentcore.db.repositories import AgentAuditEventRepository, ConversationRepository
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
@@ -72,7 +75,12 @@ async def list_turn_audit(
     rows = await audit_repo.list_for_turn(conversation_id=conversation_id, turn_id=message_id)
     if not rows:
         raise NotFoundError("该回合暂无审计记录")
-    causal = _to_causal_graph(build_causal_graph(rows)) if include_causal else None
+    if include_causal:
+        from agentcore.runtime.audit.causal import build_causal_graph
+
+        causal = _to_causal_graph(build_causal_graph(rows))
+    else:
+        causal = None
     return AgentAuditListResponse(
         data=[AgentAuditEventLine.model_validate(row) for row in rows],
         total=len(rows),

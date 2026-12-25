@@ -1,14 +1,21 @@
 """User-facing paid-seat redeem (设置 · 订阅)."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import AuthUser, get_db, get_user_repo
 from agentcore.api.schemas.seats import RedeemSeatRequest, SeatStatus
 from agentcore.billing.seat_service import redeem_code
 from agentcore.billing.seats import published_plan, snapshot_from_user
 from agentcore.config import settings
-from agentcore.db.repositories import UserRepository
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.repositories import UserRepository
 
 router = APIRouter(prefix="/seats", tags=["seats"])
 

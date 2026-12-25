@@ -8,7 +8,10 @@ The service returns ORM/domain objects; this layer owns the Pydantic conversion
 (notably ``User.user_id`` → the API's ``id``).
 """
 
+from __future__ import annotations
+
 import mimetypes
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
@@ -48,8 +51,10 @@ from agentcore.api.schemas._helpers import _avatar_url
 from agentcore.config import settings
 from agentcore.conversation.rate_limit import enforce_user_message_rate_limit
 from agentcore.core.errors import ValidationError
-from agentcore.messaging import ChatView, DirectoryView, MessagingService, ProfileView
 from agentcore.messaging.hub import default_chat_hub
+
+if TYPE_CHECKING:
+    from agentcore.messaging import ChatView, DirectoryView, MessagingService, ProfileView
 
 router = APIRouter(prefix="/messages", tags=["messages"])
 
@@ -570,14 +575,19 @@ async def list_friend_requests(
     box = await svc.list_friend_requests(user_id=user.user_id)
     # Resolve peers by id — do NOT use get_profile (directory gates can 404 and
     # fail the whole inbox, leaving the client on a stale「等待对方处理」row).
-    incoming: list[FriendRequestDetail] = []
-    for req in box.incoming:
-        peer = await svc.get_user(req.from_user_id)
-        incoming.append(_friend_request_detail(req, peer=peer))
-    outgoing: list[FriendRequestDetail] = []
-    for req in box.outgoing:
-        peer = await svc.get_user(req.to_user_id)
-        outgoing.append(_friend_request_detail(req, peer=peer))
+    peer_ids = list(
+        {req.from_user_id for req in box.incoming}
+        | {req.to_user_id for req in box.outgoing}
+    )
+    peers = await svc.get_users(peer_ids) if peer_ids else {}
+    incoming = [
+        _friend_request_detail(req, peer=peers.get(req.from_user_id))
+        for req in box.incoming
+    ]
+    outgoing = [
+        _friend_request_detail(req, peer=peers.get(req.to_user_id))
+        for req in box.outgoing
+    ]
     return FriendRequestListResponse(incoming=incoming, outgoing=outgoing)
 
 

@@ -1,7 +1,7 @@
 """Tests for the workspace git-clone service (决策⑤).
 
-Hermetic: a throwaway local repo is created under ``tmp_path`` and cloned over a
-``file://`` URL, so no network is touched. URL policy (http(s) only) and the
+Hermetic: a throwaway local repo is created under ``tmp_path`` and cloned from
+its local path, so no network is touched. URL policy (http(s) only) and the
 destination guard are tested without spawning git at all. Auto-skips if git is
 not installed.
 """
@@ -20,7 +20,7 @@ pytestmark = pytest.mark.skipif(not __import__("shutil").which("git"), reason="g
 
 
 def _init_source_repo(path: Path) -> None:
-    """Create a one-commit git repo at ``path`` (cloneable over file://)."""
+    """Create a one-commit git repo at ``path`` (cloneable from its local path)."""
     path.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
 
@@ -35,7 +35,7 @@ def _init_source_repo(path: Path) -> None:
     run("commit", "-m", "init")
 
 
-# --- _git_clone mechanics (file:// source) ---
+# --- _git_clone mechanics (local path source) ---
 
 
 async def test_git_clone_copies_repo(tmp_path: Path):
@@ -43,7 +43,9 @@ async def test_git_clone_copies_repo(tmp_path: Path):
     _init_source_repo(src)
     dest = tmp_path / "out" / "cloned"
 
-    await _git_clone(src.as_uri(), dest, depth=1, timeout=60)
+    # A local path (not file://) clones on every platform: Git for Windows
+    # rejects ``file:///C:/...`` as ``'/C:/...'`` in some MSYS builds.
+    await _git_clone(src.as_posix(), dest, depth=1, timeout=60)
 
     # Normalize EOL: git on Windows may apply autocrlf on checkout.
     text = (dest / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
@@ -52,7 +54,7 @@ async def test_git_clone_copies_repo(tmp_path: Path):
 
 
 async def test_git_clone_failure_raises(tmp_path: Path):
-    missing = (tmp_path / "does-not-exist").as_uri()
+    missing = (tmp_path / "does-not-exist").as_posix()
     with pytest.raises(CloneError):
         await _git_clone(missing, tmp_path / "out", depth=1, timeout=60)
 
@@ -117,7 +119,7 @@ async def test_clone_repo_blocks_traversal_dest(tmp_path: Path, monkeypatch):
         )
 
 
-# --- clone_repo end-to-end (file:// allowed via patched scheme list) ---
+# --- clone_repo end-to-end (local path allowed via patched scheme list) ---
 
 
 async def test_clone_repo_end_to_end(tmp_path: Path, monkeypatch):
@@ -126,11 +128,11 @@ async def test_clone_repo_end_to_end(tmp_path: Path, monkeypatch):
 
     monkeypatch.setattr(settings, "data_dir", str(tmp_path / "data"))
     # URL policy (http-only, netloc) is covered by the rejection test above; here we
-    # stub it so a local file:// source can drive the real resolve/clone/return path.
+    # stub it so a local path source can drive the real resolve/clone/return path.
     monkeypatch.setattr(gitmod, "_validate_url", lambda url: None)
 
     dest_rel = await clone_repo(
-        user_id="u1", folder_id="f1", folder_rel_path="f1", conversation_id="c1", repo_url=src.as_uri()
+        user_id="u1", folder_id="f1", folder_rel_path="f1", conversation_id="c1", repo_url=src.as_posix()
     )
     assert dest_rel == "myrepo"
 

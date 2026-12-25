@@ -48,6 +48,7 @@ export const llmProviderKeys = {
   all: ["llm-providers"] as const,
   /** The user's BYOK provider list + deployment caps. */
   list: ["llm-providers", "list"] as const,
+  magpie: ["llm-providers", "magpie-status"] as const,
 };
 
 /** 账号远程 MCP 插头（`GET /v1/users/me/mcp-servers`）。 */

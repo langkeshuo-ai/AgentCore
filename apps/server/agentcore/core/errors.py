@@ -315,7 +315,7 @@ def upstream_rate_limit_error(
     neither — only that our backoff outgrew the ceiling. Those keep the rate-limit
     face, which carries the same「接入自己的 Key」exit without the two claims.
     """
-    if credential_source in ("user", "platform"):
+    if credential_source in ("user", "platform", "magpie"):
         details["credential_source"] = credential_source
     ceiling = MAX_RETRY_AFTER if retry_ceiling is None else retry_ceiling
     declared = retry_after if retry_after_source == RETRY_AFTER_FROM_HEADER else None
@@ -425,7 +425,7 @@ class LLMInsufficientBalanceError(LLMError):
     ):
         name = (provider_name or "").strip()
         source = kwargs.get("credential_source")
-        if source not in ("user", "platform"):
+        if source not in ("user", "platform", "magpie"):
             if name == "platform" or message == self._PLATFORM_MESSAGE:
                 source = "platform"
             else:
@@ -519,7 +519,7 @@ class LLMAuthError(LLMError):
     ):
         name = (provider_name or "").strip()
         source = kwargs.get("credential_source")
-        if source not in ("user", "platform"):
+        if source not in ("user", "platform", "magpie"):
             if name == "platform" or message == self._PLATFORM_MESSAGE:
                 source = "platform"
             else:

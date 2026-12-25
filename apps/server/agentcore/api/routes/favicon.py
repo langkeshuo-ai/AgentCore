@@ -27,20 +27,16 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from html.parser import HTMLParser
+from typing import TYPE_CHECKING
 from urllib.parse import urljoin, urlparse
 
-import httpx
 from fastapi import APIRouter, Query
 from fastapi.responses import Response
 
 from agentcore.core.logging import get_logger
-from agentcore.core.net import (
-    PinnedIPTransport,
-    describe_net_error,
-    is_safe_url,
-    outbound_async_client,
-    web_timeout,
-)
+
+if TYPE_CHECKING:
+    import httpx
 
 logger = get_logger(__name__)
 
@@ -179,6 +175,8 @@ async def _fetch_checked(client: httpx.AsyncClient, url: str) -> httpx.Response 
     Returns the final response, or None if a hop is blocked / too many redirects.
     Unlike ``web_fetch._safe_request`` this does NOT touch the shared egress breaker.
     """
+    from agentcore.core.net import is_safe_url
+
     request = client.build_request("GET", url, headers=_BROWSER_HEADERS)
     for _ in range(_MAX_REDIRECTS + 1):
         if not await is_safe_url(str(request.url)):
@@ -204,6 +202,15 @@ async def _resolve_favicon(domain: str) -> tuple[bytes, str] | None:
     # hop is SSRF-rechecked in _fetch_checked. PinnedIPTransport closes the
     # DNS-rebinding TOCTOU (the relaxed verify rides the inner transport, since a
     # custom transport makes the client-level ``verify`` kwarg a no-op).
+    import httpx
+
+    from agentcore.core.net import (
+        PinnedIPTransport,
+        describe_net_error,
+        outbound_async_client,
+        web_timeout,
+    )
+
     async with outbound_async_client(
         timeout=web_timeout(8.0),
         follow_redirects=False,

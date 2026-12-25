@@ -12,7 +12,10 @@ Two routers:
   page without leaking whether the id ever existed.
 """
 
+from __future__ import annotations
+
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
@@ -32,12 +35,14 @@ from agentcore.api.schemas import (
 )
 from agentcore.conversation.sharing import build_share_snapshot, render_share_html
 from agentcore.core.errors import NotFoundError
-from agentcore.db.models import ConversationShare
-from agentcore.db.repositories import (
-    ConversationRepository,
-    ConversationShareRepository,
-    MessageRepository,
-)
+
+if TYPE_CHECKING:
+    from agentcore.db.models import ConversationShare
+    from agentcore.db.repositories import (
+        ConversationRepository,
+        ConversationShareRepository,
+        MessageRepository,
+    )
 
 router = APIRouter(prefix="/conversations", tags=["sharing"])
 public_router = APIRouter(tags=["shared"])

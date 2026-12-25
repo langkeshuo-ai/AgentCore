@@ -20,10 +20,12 @@ from __future__ import annotations
 import html
 from collections.abc import Sequence
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from markdown_it import MarkdownIt
 
-from agentcore.db.models import Message
+if TYPE_CHECKING:
+    from agentcore.db.models import Message
 
 _SHARED_ROLES = ("user", "assistant")
 _ROLE_LABELS = {"user": "用户", "assistant": "AgentCore"}

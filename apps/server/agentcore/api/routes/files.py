@@ -8,13 +8,19 @@
 （api ⊥ llm），这里只做依赖装配与请求/响应映射。
 """
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import AuthUser, get_cost_event_repo, get_db
 from agentcore.api.schemas import RewriteRequest, RewriteResponse
-from agentcore.assist.rewrite import RewriteInput, rewrite_selection_for_user
-from agentcore.db.repositories import CostEventRepository
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.repositories import CostEventRepository
 
 router = APIRouter(prefix="/files", tags=["files"])
 
@@ -31,6 +37,8 @@ async def rewrite_file_selection(
     无状态、无路径：入参携带选区与前后文文本，返回改写后的选区，交前端用 merge view
     逐块评审。全程不落库。
     """
+    from agentcore.assist.rewrite import RewriteInput, rewrite_selection_for_user
+
     rewritten = await rewrite_selection_for_user(
         session=session,
         user=user,

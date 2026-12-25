@@ -101,7 +101,7 @@ export function MessageTime({ iso }: { iso: string }) {
   const label = formatMessageTime(iso);
   if (!label) return null;
   return (
-    <SimpleTooltip label={new Date(iso).toLocaleString()}>
+    <SimpleTooltip label={() => new Date(iso).toLocaleString()}>
       <span className="ml-1 cursor-default text-xs text-muted-foreground/60">
         {label}
       </span>

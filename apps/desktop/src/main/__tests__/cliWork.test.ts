@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LocalCliAgent } from "@shared/local-cli-contract";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -631,4 +631,49 @@ describe("本地 CLI 工作层 · Magpie 模型目录校验", () => {
     const detail = await work.getItem(dispatched.item.item.id);
     expect(detail.tasks[0]?.status).toBe("completed");
   }, 30000);
+
+  it("默认工作区校验拒绝用户主目录", async () => {
+    const sessionRoot = join(rootDir, "cli-sessions");
+    const sessions = new CliSessionManager({
+      magpie: permissiveMagpie(),
+      rootDir: sessionRoot,
+      run: okRun,
+      validateWorkspace: async () => undefined,
+      validateWorktreePath: async () => undefined,
+    });
+    const work = new CliWorkManager({
+      rootDir: sessionRoot,
+      sessions,
+      events: sessions.sink,
+    });
+
+    await expect(
+      work.saveAssistant({
+        id: "home",
+        name: "主目录助手",
+        job: "校验默认工作区",
+        agent: "claude",
+        model: "test/model",
+        workdir: homedir(),
+      }),
+    ).rejects.toThrow(/用户主目录/);
+
+    await work.saveAssistant({
+      id: "dev",
+      name: "研发",
+      job: "实现",
+      agent: "claude",
+      model: "test/model",
+    });
+    await expect(
+      work.dispatch({
+        title: "任务",
+        brief: "做点事",
+        assistantId: "dev",
+        workdir: homedir(),
+      }),
+    ).rejects.toThrow(/用户主目录/);
+    expect(await work.listTasks()).toEqual([]);
+    expect(await sessions.list()).toEqual([]);
+  });
 });

@@ -167,6 +167,7 @@ async def test_fence_stream_failure_emits_llm_call_failed():
         async for _ in provider.stream(_req()):
             pass
     failed = next(c for c in caps if c.get("event") == "llm.call_failed")
+    assert failed["log_level"] == "error"
     assert failed["stream"] is True
     assert failed["attempt"] == 1
     assert "stream-down" in failed["error"]
@@ -213,7 +214,7 @@ async def test_fence_stream_aclose_with_seen_usage_still_meters(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_fence_stream_aclose_without_usage_does_not_fabricate_bill(monkeypatch):
-    """Pure mid-stream aclose with no usage chunk → failed log only, no meter."""
+    """Pure mid-stream aclose with no usage chunk → info llm.call only, no meter."""
     enqueued: list[object] = []
 
     def _capture_enqueue(**kwargs):
@@ -236,10 +237,13 @@ async def test_fence_stream_aclose_without_usage_does_not_fabricate_bill(monkeyp
         assert (await gen.__anext__()).delta_content == "x"
         await gen.aclose()
 
-    failed = next(c for c in caps if c.get("event") == "llm.call_failed")
-    assert failed["error"] == "stream_closed_by_consumer"
-    assert failed["error_type"] == "GeneratorExit"
-    assert not any(c.get("event") == "llm.call" for c in caps)
+    assert not any(c.get("event") == "llm.call_failed" for c in caps)
+    call = next(c for c in caps if c.get("event") == "llm.call")
+    assert call["log_level"] == "info"
+    assert call["stream"] is True
+    assert call["finish_reason"] == "cancelled"
+    assert call["input_tokens"] == 0
+    assert call["output_tokens"] == 0
     assert enqueued == []
 
 
@@ -267,11 +271,23 @@ async def test_fence_stream_cancelled_logs_closed_not_failed(monkeypatch):
         async for _ in provider.stream(_req()):
             pass
 
-    failed = next(c for c in caps if c.get("event") == "llm.call_failed")
-    assert failed["error"] == "stream_closed_by_consumer"
-    assert failed["error_type"] == "CancelledError"
-    assert not any(c.get("event") == "llm.call" for c in caps)
+    assert not any(c.get("event") == "llm.call_failed" for c in caps)
+    call = next(c for c in caps if c.get("event") == "llm.call")
+    assert call["log_level"] == "info"
+    assert call["stream"] is True
+    assert call["finish_reason"] == "cancelled"
     assert enqueued == []
+
+
+@pytest.mark.asyncio
+async def test_fence_complete_cancelled_does_not_emit_call_failed():
+    """Task cancel during complete() propagates without an llm.call_failed error."""
+    leaf = _FakeLeaf()
+    leaf.complete = AsyncMock(side_effect=asyncio.CancelledError())
+    provider = observe_provider(leaf)
+    with capture_logs() as caps, pytest.raises(asyncio.CancelledError):
+        await provider.complete(_req())
+    assert not any(c.get("event") == "llm.call_failed" for c in caps)
 
 
 @pytest.mark.asyncio

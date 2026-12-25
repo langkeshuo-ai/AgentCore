@@ -8,13 +8,13 @@ M2) whose origin can't rely on SameSite cookies — they send ``Authorization: B
 instead (认证与会话.md §十; resolution in api/dependencies.py).
 """
 
-from typing import Annotated
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Cookie, Depends, Request, Response
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.admin.audit import record_admin_audit
-from agentcore.api.account_cleanup import cleanup_account_resources
 from agentcore.api.dependencies import (
     ACCESS_TOKEN_COOKIE,
     AdminSessionUser,
@@ -60,32 +60,35 @@ from agentcore.api.schemas import (
     UpdateProfileRequest,
     UserResponse,
 )
-from agentcore.auth import AuthService, TokenPair
 from agentcore.auth.client import ClientPlatform, parse_client_platform
-from agentcore.auth.email_codes import is_legacy_register_enabled
-from agentcore.auth.email_service import EmailAuthService
-from agentcore.auth.mfa import AdminMfaService
-from agentcore.auth.service import LoginResult, SessionMeta
 from agentcore.config import settings
 from agentcore.core.errors import AuthenticationError, GoneError, ValidationError
 from agentcore.core.logging import get_logger
-from agentcore.db.models import User
-from agentcore.db.repositories import (
-    ConversationRepository,
-    ConversationShareRepository,
-    CredentialsRepository,
-    UserLlmProviderRepository,
-)
-from agentcore.folders.service import FolderDeskService
-from agentcore.messaging import MessagingService
 from agentcore.middleware.csrf import (
     issue_csrf_token,
     issue_csrf_token_for_cookie_session,
 )
-from agentcore.security.tokens import decode_access_token_claims
-from agentcore.storage.assets import AssetStorage
 
 logger = get_logger(__name__)
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.auth import AuthService, TokenPair
+    from agentcore.auth.email_service import EmailAuthService
+    from agentcore.auth.mfa import AdminMfaService
+    from agentcore.auth.service import SessionMeta
+    from agentcore.db.models import User
+    from agentcore.db.repositories import (
+        ConversationRepository,
+        ConversationShareRepository,
+        CredentialsRepository,
+        UserLlmProviderRepository,
+    )
+    from agentcore.folders.service import FolderDeskService
+    from agentcore.messaging import MessagingService
+    from agentcore.storage.assets import AssetStorage
+
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -113,6 +116,7 @@ RefreshCookie = Annotated[str | None, Cookie(alias=REFRESH_TOKEN_COOKIE)]
 def _session_meta_from_request(
     request: Request, *, platform: ClientPlatform | None = None
 ) -> SessionMeta:
+    from agentcore.auth.service import SessionMeta
     from agentcore.middleware.rate_limit import get_client_ip
 
     return SessionMeta(
@@ -211,6 +215,8 @@ async def register(
     ``/register/send-code`` then ``/register/verify`` so ``users.email`` cannot
     be squatted before inbox proof.
     """
+    from agentcore.auth.email_codes import is_legacy_register_enabled
+
     if not is_legacy_register_enabled():
         raise GoneError("请使用邮箱验证注册：POST /v1/auth/register/send-code")
     from agentcore.middleware.rate_limit import get_client_ip
@@ -380,6 +386,8 @@ async def login_mfa(
         meta=_session_meta_from_request(request, platform=platform),
     )
     _set_auth_cookies(response, tokens, user_id=user.user_id)
+    from agentcore.auth.service import LoginResult
+
     return await _login_response_for(LoginResult(user=user, tokens=tokens), creds_repo)
 
 
@@ -401,6 +409,8 @@ async def refresh(
         # Token invalid/expired/reused: clear cookies so the client logs in again.
         _clear_auth_cookies(response)
         raise
+    from agentcore.security.tokens import decode_access_token_claims
+
     user_id = decode_access_token_claims(tokens.access_token)[0]
     _set_auth_cookies(response, tokens, user_id=user_id)
     return StatusResponse()
@@ -416,6 +426,8 @@ async def logout(
     user_id: str | None = None
     if access_token:
         try:
+            from agentcore.security.tokens import decode_access_token_claims
+
             user_id = decode_access_token_claims(access_token)[0]
         except AuthenticationError:
             user_id = None
@@ -663,6 +675,8 @@ async def delete_account(
     account, and remove the avatar object. Finally clear this device's cookies."""
     avatar_key = user.avatar_key  # captured before soft_delete nulls it
     await service.delete_account(user_id=user.user_id, password=body.password)
+    from agentcore.api.account_cleanup import cleanup_account_resources
+
     await cleanup_account_resources(
         user.user_id,
         avatar_key=avatar_key,

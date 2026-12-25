@@ -154,6 +154,9 @@ async def rewrite_selection_for_user(
     账号，没绑就整条路静默不查（只剩路由那一次 preflight）。改写不属于任何会话，故
     ``conversation_id`` 无从绑定——台账已放宽为可空，这笔花销按 ``role=assist`` 的
     **账户级行**落账（进用量页与额度 SUM，不进任何单回合工资单）。
+
+    preflight 只读不写；拿到凭据后先关闭请求级 session，再发起 LLM 网络调用，避免
+    长耗时改写期间占着 DB 连接。
     """
     with log_context(
         user_id=user.user_id, cost_role=ROLE_ASSIST, persona=PERSONA_REWRITE
@@ -161,6 +164,7 @@ async def rewrite_selection_for_user(
         credentials = await _resolve_assist_credentials(
             session=session, user=user, cost_repo=cost_repo
         )
+        await session.close()
         provider = build_provider(credentials)
         model = resolve_user_model(credentials)
         return await rewrite_selection(provider, data, model=model)

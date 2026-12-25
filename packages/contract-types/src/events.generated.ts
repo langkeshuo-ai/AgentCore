@@ -899,7 +899,7 @@ export interface DebateSideInfo {
   /** 该方辩手模型 id。 */
   model?: string;
   /** 付款来源（行属性）。 */
-  origin?: "platform" | "byok";
+  origin?: "platform" | "byok" | "magpie";
   /** BYOK 服务商 id。 */
   provider_id?: string;
 }
@@ -1097,7 +1097,7 @@ export interface DebateResultPayload {
   /** 裁判模型 id。 */
   moderator_model?: string;
   /** 裁判模型来源。 */
-  moderator_origin?: "platform" | "byok";
+  moderator_origin?: "platform" | "byok" | "magpie";
   /** 裁判 BYOK provider_id。 */
   moderator_provider_id?: string;
   /** 同模型降级明示。 */

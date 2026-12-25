@@ -66,6 +66,21 @@ function finalizeTurnTrace(conversationId: string): void {
   traceTurnEnd(conversationId, lastA?.process);
 }
 
+type WorkerScopedErrorContext = NonNullable<ErrorPayload["context"]> & {
+  role?: string;
+  run_id?: string;
+};
+
+/** Worker/run-scoped errors close via run_failed / coordination, not the turn. */
+function isWorkerScopedError(payload: ErrorPayload): boolean {
+  const ctx = payload.context as WorkerScopedErrorContext | undefined;
+  if (!ctx) return false;
+  return (
+    ctx.role === "worker" ||
+    (typeof ctx.run_id === "string" && ctx.run_id.length > 0)
+  );
+}
+
 export function handleMessageStreamEvent(
   event: SSEEvent,
   ctx: DispatchContext,
@@ -409,11 +424,14 @@ export function handleMessageStreamEvent(
       if (isTerminalPhase(getTurnPhase(conversationId))) {
         return true;
       }
+      const payload = event.payload as ErrorPayload;
+      if (isWorkerScopedError(payload)) {
+        return true;
+      }
       flushPendingContent(conversationId);
       flushPendingFrames(conversationId);
       ensureStreamingAssistant(conversationId);
       const store = useConversationStore.getState();
-      const payload = event.payload as ErrorPayload;
       const mid = lastAssistantProjectionId(
         getRuntime(conversationId).messages,
       );

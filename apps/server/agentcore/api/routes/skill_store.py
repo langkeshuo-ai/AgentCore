@@ -6,16 +6,13 @@ on-demand documents. This route is the cross-user shelf.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import AuthUser, get_db
 from agentcore.api.routes.skill_catalog import _eligible_mine_doc
-from agentcore.db.models import Document
-from agentcore.db.models.skill_store import SkillStoreInstall, SkillStoreListing, SkillStoreVersion
-from agentcore.db.models.users import User
-from agentcore.db.repositories import DocumentRepository, SkillStoreRepository, UserRepository
 from agentcore.db.skill_store_groups import (
     SkillStoreGroupName,
     empty_group_counts,
@@ -24,8 +21,23 @@ from agentcore.documents.frontmatter import (
     set_entry_frontmatter,
     strip_entry_frontmatter,
 )
-from agentcore.memory.account_prepare_cache import drop_account_rules_memory_cache_for_user
 from agentcore.memory.rules_injection import rule_consult_name
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.models import Document
+    from agentcore.db.models.skill_store import (
+        SkillStoreInstall,
+        SkillStoreListing,
+        SkillStoreVersion,
+    )
+    from agentcore.db.models.users import User
+    from agentcore.db.repositories import (
+        DocumentRepository,
+        SkillStoreRepository,
+        UserRepository,
+    )
 
 router = APIRouter(prefix="/skill-store", tags=["skill-store"])
 
@@ -94,11 +106,21 @@ class SkillStoreReportView(BaseModel):
 
 
 def _store(session: AsyncSession = Depends(get_db)) -> SkillStoreRepository:
+    from agentcore.db.repositories import SkillStoreRepository
+
     return SkillStoreRepository(session)
 
 
 def _docs(session: AsyncSession = Depends(get_db)) -> DocumentRepository:
+    from agentcore.db.repositories import DocumentRepository
+
     return DocumentRepository(session)
+
+
+def _user_repo(session: AsyncSession) -> UserRepository:
+    from agentcore.db.repositories import UserRepository
+
+    return UserRepository(session)
 
 
 def _author_label(user: User) -> str:
@@ -334,18 +356,35 @@ async def list_installed(
     live = await _resolve_installs(
         user.user_id, {row.listing_id: row for row in raw}, docs, store
     )
-    users = UserRepository(session)
+    listings = await store.get_listings_by_ids(
+        [install.listing_id for install in raw if install.listing_id in live]
+    )
+    versions = await store.get_versions_by_ids(
+        [
+            listing.current_version_id
+            for listing in listings.values()
+            if listing.current_version_id
+        ]
+    )
+    users = _user_repo(session)
+    authors = await users.get_by_ids(
+        [listing.author_user_id for listing in listings.values()]
+    )
     items: list[SkillStoreInstalledItem] = []
     for install in raw:
         if install.listing_id not in live:
             continue
-        listing = await store.get_listing(install.listing_id)
+        listing = listings.get(install.listing_id)
         if listing is None:
             continue
-        version = await store.get_current_version(listing)
+        version = (
+            versions.get(listing.current_version_id)
+            if listing.current_version_id
+            else None
+        )
         if version is None:
             continue
-        author = await users.get_by_id(listing.author_user_id)
+        author = authors.get(listing.author_user_id)
         if author is None:
             continue
         row = _row(listing, version, author, install)
@@ -368,7 +407,7 @@ async def get_listing(
     is_author = listing.author_user_id == user.user_id
     if listing.status != "published" and not is_author:
         raise HTTPException(status_code=404, detail={"message": "找不到这个技能"})
-    author = await UserRepository(session).get_by_id(listing.author_user_id)
+    author = await _user_repo(session).get_by_id(listing.author_user_id)
     if author is None:
         raise HTTPException(status_code=404, detail={"message": "找不到这个技能"})
     install = await _resolve_install(
@@ -435,7 +474,7 @@ async def unpublish_listing(
     version = await store.get_current_version(listing)
     if version is None:
         raise HTTPException(status_code=404, detail={"message": "找不到这个技能"})
-    author = await UserRepository(session).get_by_id(listing.author_user_id)
+    author = await _user_repo(session).get_by_id(listing.author_user_id)
     assert author is not None
     install = await _resolve_install(
         user.user_id, await store.get_install(user.user_id, listing.id), docs, store
@@ -459,7 +498,7 @@ async def install_listing(
     if existing is not None and existing.version_id == version.id:
         current = await docs.get(existing.document_id, user_id=user.user_id)
         if current is not None:
-            author = await UserRepository(session).get_by_id(listing.author_user_id)
+            author = await _user_repo(session).get_by_id(listing.author_user_id)
             assert author is not None
             row = _row(listing, version, author, existing)
             return SkillStoreInstalledItem(**row.model_dump(), document_id=existing.document_id)
@@ -481,8 +520,10 @@ async def install_listing(
         version_id=version.id,
         document_id=copy.id,
     )
+    from agentcore.memory.account_prepare_cache import drop_account_rules_memory_cache_for_user
+
     drop_account_rules_memory_cache_for_user(user.user_id)
-    author = await UserRepository(session).get_by_id(listing.author_user_id)
+    author = await _user_repo(session).get_by_id(listing.author_user_id)
     assert author is not None
     row = _row(listing, version, author, install)
     return SkillStoreInstalledItem(**row.model_dump(), document_id=copy.id)

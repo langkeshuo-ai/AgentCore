@@ -5,31 +5,15 @@
  *
  * 写入串行化，经临时文件 + rename 原子落盘；损坏文件直接抛错，不静默丢数据。
  */
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type {
   LocalCliSchedule,
   LocalCliTask,
 } from "@shared/local-cli-automation-contract";
+import { writeFileAtomic } from "../atomic-file";
 
 const FILE_VERSION = 1 as const;
-
-let tmpSeq = 0;
-function tmpPathFor(target: string): string {
-  tmpSeq += 1;
-  return `${target}.${process.pid}-${tmpSeq}.tmp`;
-}
-
-async function writeFileAtomic(target: string, data: string): Promise<void> {
-  const tmp = tmpPathFor(target);
-  try {
-    await writeFile(tmp, data, "utf-8");
-    await rename(tmp, target);
-  } catch (err) {
-    await unlink(tmp).catch(() => undefined);
-    throw err;
-  }
-}
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;

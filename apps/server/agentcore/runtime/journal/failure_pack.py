@@ -9,8 +9,10 @@ and does not wait for jsonl. Never ships LLM bodies or user dialogue
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import time
+from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -19,7 +21,7 @@ from agentcore.config import PROJECT_ROOT, settings
 from agentcore.core.logging import get_logger
 from agentcore.observability.query.journal_redact import (
     JOURNAL_REDACT_SCHEMA,
-    redact_journal_row,
+    redact_journal_payload,
 )
 from agentcore.runtime.journal.entries import last_turn_end_finish
 
@@ -58,10 +60,25 @@ def _write_json(path: Path, payload: Any) -> None:
     )
 
 
-def _write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
+def _write_jsonl(path: Path, rows: Iterable[dict[str, Any]]) -> int:
+    encode = json.JSONEncoder(ensure_ascii=False, default=str).encode
+    count = 0
+    chunks: list[str] = []
+    chunk_chars = 0
     with path.open("w", encoding="utf-8") as f:
         for row in rows:
-            f.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
+            line = encode(row)
+            chunks.append(line)
+            chunks.append("\n")
+            chunk_chars += len(line) + 1
+            count += 1
+            if chunk_chars >= 64 * 1024:
+                f.write("".join(chunks))
+                chunks.clear()
+                chunk_chars = 0
+        if chunks:
+            f.write("".join(chunks))
+    return count
 
 
 def _redacted_rows(
@@ -70,21 +87,22 @@ def _redacted_rows(
     message_id: str,
     conversation_id: str,
     trace_id: str,
-) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
+) -> Iterator[dict[str, Any]]:
     for seq, entry in enumerate(entries):
-        payload = entry.get("payload")
-        raw = {
+        raw_payload = entry.get("payload")
+        payload, omitted = redact_journal_payload(
+            raw_payload if isinstance(raw_payload, dict) else {}
+        )
+        yield {
             "turn_id": message_id,
             "seq": seq,
             "kind": entry.get("kind"),
             "ts": entry.get("ts"),
             "conversation_id": conversation_id,
             "trace_id": trace_id,
-            "payload": payload if isinstance(payload, dict) else {},
+            "payload": payload,
+            "_omitted_chars": omitted,
         }
-        rows.append(redact_journal_row(raw))
-    return rows
 
 
 def locate_failure_pack(
@@ -129,12 +147,25 @@ def failure_pack_pointer(
     return {"kind": "journal_only", "path": rel}
 
 
+_GC_MIN_INTERVAL_SECONDS = 3600.0
+_gc_last_run: dict[Path, float] = {}
+
+
+def _maybe_gc_stale_pack_dirs(packs_root: Path, *, now: float | None = None) -> None:
+    current = now if now is not None else time.time()
+    last = _gc_last_run.get(packs_root)
+    if last is not None and current - last < _GC_MIN_INTERVAL_SECONDS:
+        return
+    _gc_last_run[packs_root] = current
+    _gc_stale_pack_dirs(packs_root, now=current)
+
+
 def _gc_stale_pack_dirs(packs_root: Path, *, now: float | None = None) -> None:
     if not packs_root.is_dir():
         return
     cutoff = (now if now is not None else time.time()) - PACK_TTL_DAYS * 86400
     try:
-        children = list(packs_root.iterdir())
+        iterator = os.scandir(packs_root)
     except OSError as e:
         logger.warning(
             "journal.failure_pack_gc_failed",
@@ -142,25 +173,26 @@ def _gc_stale_pack_dirs(packs_root: Path, *, now: float | None = None) -> None:
             error=str(e),
         )
         return
-    for child in children:
-        try:
-            if not child.is_dir():
-                continue
-            if child.stat().st_mtime >= cutoff:
-                continue
-            shutil.rmtree(child)
-            logger.info(
-                "journal.failure_pack_gc_expired",
-                path=str(child).replace("\\", "/"),
-                trace_id=child.name,
-                ttl_days=PACK_TTL_DAYS,
-            )
-        except Exception as e:  # noqa: BLE001 — GC must never break the turn
-            logger.warning(
-                "journal.failure_pack_gc_failed",
-                path=str(child),
-                error=str(e),
-            )
+    with iterator:
+        for entry in iterator:
+            try:
+                if not entry.is_dir():
+                    continue
+                if entry.stat().st_mtime >= cutoff:
+                    continue
+                shutil.rmtree(entry.path)
+                logger.info(
+                    "journal.failure_pack_gc_expired",
+                    path=str(entry.path).replace("\\", "/"),
+                    trace_id=entry.name,
+                    ttl_days=PACK_TTL_DAYS,
+                )
+            except Exception as e:  # noqa: BLE001 — GC must never break the turn
+                logger.warning(
+                    "journal.failure_pack_gc_failed",
+                    path=str(entry.path),
+                    error=str(e),
+                )
 
 
 def write_journal_failure_pack(
@@ -227,7 +259,7 @@ def _write_journal_failure_pack(
         return
 
     root = Path(packs_root) if packs_root is not None else _default_packs_root()
-    _gc_stale_pack_dirs(root)
+    _maybe_gc_stale_pack_dirs(root)
     out_dir = root / trace_name
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -237,7 +269,7 @@ def _write_journal_failure_pack(
         conversation_id=conversation_id,
         trace_id=trace_name,
     )
-    _write_jsonl(out_dir / "journal.redacted.jsonl", rows)
+    row_count = _write_jsonl(out_dir / "journal.redacted.jsonl", rows)
     meta: dict[str, Any] = {
         "schema_version": FAILURE_PACK_SCHEMA,
         "kind": "journal_only",
@@ -248,7 +280,7 @@ def _write_journal_failure_pack(
         "finish_reason": finish,
         "journal": {
             "mode": "redacted",
-            "rows": len(rows),
+            "rows": row_count,
             "schema": JOURNAL_REDACT_SCHEMA,
             "note": ("never ships raw turn_journal; allowlist-redacted kinds/ids/status only"),
         },
@@ -261,6 +293,6 @@ def _write_journal_failure_pack(
         conversation_id=conversation_id,
         message_id=message_id,
         finish_reason=finish,
-        rows=len(rows),
+        rows=row_count,
         path=str(_PACKS_REL / trace_name).replace("\\", "/"),
     )

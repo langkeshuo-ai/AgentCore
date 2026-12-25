@@ -21,7 +21,7 @@ from collections.abc import Sequence
 
 from agentcore.config import settings
 from agentcore.core.logging import get_logger
-from agentcore.core.text import truncate_head_tail
+from agentcore.core.text import estimate_text_tokens, truncate_head_tail
 from agentcore.llm.provider.protocol import LLMMessage, llm_content_text
 
 logger = get_logger(__name__)
@@ -92,26 +92,6 @@ def assistant_round_spans(
         spans.append((i, j))
         i = j
     return spans
-
-
-def estimate_text_tokens(text: str) -> int:
-    """Fold-cut estimate only: ~1 token per CJK char, ~4 chars per other token.
-
-    Not a measured tokenizer. Do not call from ``build_request_window``.
-    """
-    if not text:
-        return 0
-    cjk = 0
-    for char in text:
-        code = ord(char)
-        if (
-            0x3000 <= code <= 0x9FFF
-            or 0xF900 <= code <= 0xFAFF
-            or 0xFF00 <= code <= 0xFFEF
-        ):
-            cjk += 1
-    other = len(text) - cjk
-    return cjk + (other + 3) // 4
 
 
 def estimate_message_tokens(message: LLMMessage) -> int:

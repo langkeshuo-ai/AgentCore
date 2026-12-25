@@ -5,14 +5,15 @@ Also hosts the shared pre-stream DB release so long-lived SSE routes do not
 pin a pooled primary connection for the whole stream lifetime.
 """
 
+from __future__ import annotations
+
 import asyncio
 import json
 from collections import deque
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
-from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import StreamingResponse
 
 from agentcore.core.log_context import get_log_value
@@ -23,6 +24,9 @@ from agentcore.runtime.events import (
     SSEEvent,
     conversation_streams,
 )
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 
 async def release_request_db_before_sse(session: AsyncSession) -> None:

@@ -1,4 +1,7 @@
-import { ensureStreamingAssistant } from "@/services/sse/contentBuffer";
+import {
+  ensureStreamingAssistant,
+  flushPendingContent,
+} from "@/services/sse/contentBuffer";
 import { dispatchSSEEvent } from "@/services/sse/dispatch";
 import { stopConversation } from "@/services/stopTurn";
 import {
@@ -15,7 +18,7 @@ import {
   execRuntime,
   useExecutionStore,
 } from "@/stores/execution";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/services/api", () => ({
   api: {
@@ -50,6 +53,8 @@ const plan: ExecutionPlan = {
 };
 
 beforeEach(() => {
+  vi.stubGlobal("requestAnimationFrame", () => 1);
+  vi.stubGlobal("cancelAnimationFrame", () => {});
   useConversationStore.setState({ currentConversationId: CID, byId: {} });
   useConversationStore.getState().switchConversation(CID);
   useExecutionStore.setState({ byId: {} });
@@ -57,7 +62,46 @@ beforeEach(() => {
   apiPost.mockResolvedValue({ stopped: true });
 });
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 describe("turn stop lifecycle", () => {
+  it("停止显式目标不跟随另一个会话的焦点", async () => {
+    const other = "conv-independent";
+    beginTurnPreflight(CID);
+    enterTurnStreaming(CID);
+    useConversationStore.getState().setGenerating(true, CID);
+    beginTurnPreflight(other);
+    enterTurnStreaming(other);
+    useConversationStore.getState().setGenerating(true, other);
+    useConversationStore.setState({ currentConversationId: other });
+
+    useConversationStore.getState().stopGeneration(CID);
+
+    expect(getTurnPhase(CID)).toBe("stopping");
+    expect(getTurnPhase(other)).toBe("streaming");
+    expect(getRuntime(other).isGenerating).toBe(true);
+    await vi.waitFor(() => {
+      expect(apiPost).toHaveBeenCalledWith(`/v1/conversations/${CID}/stop`);
+    });
+    expect(apiPost).not.toHaveBeenCalledWith(`/v1/conversations/${other}/stop`);
+  });
+
+  it("显式草稿停止不能落回已聚焦的独立会话", () => {
+    beginTurnPreflight("");
+    const other = "conv-independent";
+    beginTurnPreflight(other);
+    enterTurnStreaming(other);
+    useConversationStore.setState({ currentConversationId: other });
+
+    useConversationStore.getState().stopGeneration(null);
+
+    expect(getTurnPhase("")).toBe("stopping");
+    expect(getTurnPhase(other)).toBe("streaming");
+    expect(apiPost).not.toHaveBeenCalled();
+  });
+
   it("预检期间停止 → throwIfCannotOpenStream 阻断开流", () => {
     beginTurnPreflight(CID);
     expect(getTurnPhase(CID)).toBe("preflight");
@@ -585,6 +629,79 @@ describe("turn stop lifecycle", () => {
       {
         type: "error",
         payload: { code: "LLM", message: "上游失败" },
+      } as never,
+      { conversationId: CID, source: "server" },
+    );
+
+    expect(getTurnPhase(CID)).toBe("failed");
+    expect(getRuntime(CID).messages.at(-1)?.error?.code).toBe("LLM");
+    expect(execRuntime(useExecutionStore.getState(), mid).status).toBe(
+      "failed",
+    );
+  });
+
+  it.each([
+    ["role=worker", { role: "worker" }],
+    ["run_id", { run_id: "w1" }],
+  ])(
+    "worker/run 级 error（%s）不把回合打成 failed，后续 content_delta 不被丢",
+    (_label, context) => {
+      beginTurnPreflight(CID);
+      enterTurnStreaming(CID);
+      const mid = useConversationStore.getState().createAssistantMessage(CID);
+      if (!mid) throw new Error("expected assistant message id");
+      useExecutionStore.getState().startExecution(plan, mid);
+
+      dispatchSSEEvent(
+        {
+          type: "error",
+          payload: {
+            code: "LLM_EMPTY_RESPONSE",
+            message: "worker 空响应",
+            context,
+          },
+        } as never,
+        { conversationId: CID, source: "server" },
+      );
+
+      expect(getTurnPhase(CID)).toBe("streaming");
+      expect(getRuntime(CID).messages.at(-1)?.error).toBeUndefined();
+      expect(getRuntime(CID).messages.at(-1)?.isStreaming).toBe(true);
+      expect(execRuntime(useExecutionStore.getState(), mid).status).toBe(
+        "running",
+      );
+
+      dispatchSSEEvent(
+        {
+          type: "content_delta",
+          payload: { delta: "船长继续输出" },
+        } as never,
+        { conversationId: CID, source: "server" },
+      );
+      flushPendingContent(CID);
+
+      expect(getRuntime(CID).messages.at(-1)?.content).toContain(
+        "船长继续输出",
+      );
+      expect(getTurnPhase(CID)).toBe("streaming");
+    },
+  );
+
+  it("captain error（context.role=captain）仍按原逻辑失败", () => {
+    beginTurnPreflight(CID);
+    enterTurnStreaming(CID);
+    const mid = useConversationStore.getState().createAssistantMessage(CID);
+    if (!mid) throw new Error("expected assistant message id");
+    useExecutionStore.getState().startExecution(plan, mid);
+
+    dispatchSSEEvent(
+      {
+        type: "error",
+        payload: {
+          code: "LLM",
+          message: "船长上游失败",
+          context: { role: "captain" },
+        },
       } as never,
       { conversationId: CID, source: "server" },
     );

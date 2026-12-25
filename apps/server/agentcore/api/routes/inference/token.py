@@ -2,20 +2,22 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import AuthUser, get_db, get_user_repo
 from agentcore.config import settings
 from agentcore.conversation.inference_rate_limit import enforce_inference_token_mint_rate_limit
 from agentcore.core.errors import AuthenticationError
-from agentcore.db.models import User
-from agentcore.db.repositories import UserRepository
 from agentcore.llm.resolve import resolve_conversation_model_selection, resolve_user_chat_model
-from agentcore.security.tokens import create_inference_token, decode_inference_token
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.models import User
+    from agentcore.db.repositories import UserRepository
 
 router = APIRouter()
 
@@ -67,6 +69,8 @@ async def mint_inference_token(
     body: InferenceTokenRequest | None = None,
 ) -> InferenceTokenResponse:
     """Exchange the caller's cookie session for a scoped inference token."""
+    from agentcore.security.tokens import create_inference_token
+
     await enforce_inference_token_mint_rate_limit(user.user_id)
     conversation_id = body.conversation_id if body is not None else None
     model = await _resolve_mint_model(
@@ -86,6 +90,8 @@ async def inference_user(
     """Resolve the user from ``Authorization: Bearer <inference-token>``."""
     if not authorization or not authorization.lower().startswith("bearer "):
         raise AuthenticationError("Missing inference token")
+    from agentcore.security.tokens import decode_inference_token
+
     user_id = decode_inference_token(authorization.split(" ", 1)[1].strip())
     user = await user_repo.get_by_id(user_id)
     if user is None or user.status != "active":

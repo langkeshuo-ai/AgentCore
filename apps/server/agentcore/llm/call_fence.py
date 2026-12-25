@@ -20,11 +20,12 @@ same reason — this call should not be made:
   ``/inference/`` route gate. Both refusals raise leaf ``LLMError``s, so they land
   on the ``llm.call_failed`` path like any other pre-upstream leaf failure.
 
-Stream interrupt salvage: consumer ``aclose`` / mid-stream exception still emit
+Stream interrupt salvage: consumer ``aclose`` / task cancel still emit
 ``llm.call`` (and thus meter) when a chunk already carried billable usage; with
-no seen usage they stay observation-only (``llm.call_failed`` / no fabricated
-bill). Chat SSE ``detach_on_disconnect`` is unaffected — this fence only sees
-leaf stream lifecycle, not HTTP client detach.
+no seen usage they stay observation-only (info ``llm.call`` with
+``finish_reason`` ``cancelled`` / ``aborted``, no fabricated bill, never
+``llm.call_failed``). Chat SSE ``detach_on_disconnect`` is unaffected — this
+fence only sees leaf stream lifecycle, not HTTP client detach.
 
 Also forwards leaf-only helpers used outside the chat path (``probe`` /
 ``probe_tools`` / ``list_models`` for BYOK 设置·测试) — the fence must not
@@ -45,6 +46,11 @@ from typing import Any
 from agentcore.core.errors import AgentCoreError
 from agentcore.core.logging import get_logger
 from agentcore.llm.observability import log_llm_call, log_llm_call_failed
+from agentcore.llm.provider.admission_gate import (
+    acquire_llm_slot,
+    llm_admission_slot,
+    release_llm_slot,
+)
 from agentcore.llm.provider.protocol import (
     TURN_SCALE_SCENARIOS,
     LLMChunk,
@@ -217,7 +223,8 @@ class ObservingLLMProvider:
         try:
             raise_if_turn_auth_dead(self._latch_credential_source())
             await self._refuse_if_quota_spent(request)
-            response = await self._inner.complete(request)
+            async with llm_admission_slot():
+                response = await self._inner.complete(request)
         except Exception as e:
             if request.scenario in TURN_SCALE_SCENARIOS:
                 mark_turn_auth_dead(e)
@@ -268,11 +275,14 @@ class ObservingLLMProvider:
         seen_tool_names: set[str] = set()
         aborted = False
         outcome = "open"
-        interrupt_type = "GeneratorExit"
+        slot: asyncio.Semaphore | None = None
+        inner: AsyncIterator[LLMChunk] | None = None
         try:
             raise_if_turn_auth_dead(self._latch_credential_source())
             await self._refuse_if_quota_spent(request)
-            async for chunk in self._inner.stream(request):
+            slot = await acquire_llm_slot()
+            inner = self._inner.stream(request)
+            async for chunk in inner:
                 if chunk.aborted:
                     aborted = True
                 if chunk.stream_reset:
@@ -300,10 +310,9 @@ class ObservingLLMProvider:
                                 tool_names.append(name)
                 yield chunk
             outcome = "ok"
-        except (GeneratorExit, asyncio.CancelledError) as e:
+        except (GeneratorExit, asyncio.CancelledError):
             if outcome != "ok":
                 outcome = "closed"
-            interrupt_type = type(e).__name__
             raise
         except Exception as e:
             outcome = "failed"
@@ -322,6 +331,15 @@ class ObservingLLMProvider:
             )
             raise
         finally:
+            try:
+                if inner is not None:
+                    aclose = getattr(inner, "aclose", None)
+                    if aclose is not None:
+                        await aclose()
+            except Exception as e:  # noqa: BLE001 — close failure must not mask the call outcome
+                logger.warning("llm.stream_close_failed", error=str(e))
+            finally:
+                release_llm_slot(slot)
             # Metering: only ``log_llm_call`` enqueues spend. On consumer aclose /
             # mid-stream failure, still bill **already-seen** usage; never invent
             # tokens when none arrived. Complete streams stay on the ``ok`` path.
@@ -345,34 +363,27 @@ class ObservingLLMProvider:
                     attempt=1,
                 )
             elif outcome == "closed":
-                if self._billable_usage(usage):
-                    observe_emit(
-                        log_llm_call,
-                        scenario=request.scenario,
-                        model=request.model,
-                        usage=usage,
-                        finish_reason=finish_reason or ("aborted" if aborted else "stream_closed"),
-                        latency_ms=latency_ms,
-                        stream=True,
-                        messages=request.messages,
-                        content="".join(content_parts) or None,
-                        reasoning="".join(reasoning_parts) or None,
-                        tool_names=tool_names or None,
-                        tools=request.tools,
-                        provider_name=self._provider_name(),
-                        attempt=1,
-                    )
-                else:
-                    observe_emit(
-                        log_llm_call_failed,
-                        scenario=request.scenario,
-                        model=request.model,
-                        latency_ms=latency_ms,
-                        attempt=1,
-                        error="stream_closed_by_consumer",
-                        error_type=interrupt_type,
-                        stream=True,
-                    )
+                observe_emit(
+                    log_llm_call,
+                    scenario=request.scenario,
+                    model=request.model,
+                    usage=usage,
+                    finish_reason=finish_reason
+                    or (
+                        "aborted"
+                        if aborted
+                        else ("stream_closed" if self._billable_usage(usage) else "cancelled")
+                    ),
+                    latency_ms=latency_ms,
+                    stream=True,
+                    messages=request.messages,
+                    content="".join(content_parts) or None,
+                    reasoning="".join(reasoning_parts) or None,
+                    tool_names=tool_names or None,
+                    tools=request.tools,
+                    provider_name=self._provider_name(),
+                    attempt=1,
+                )
             elif outcome == "failed" and self._billable_usage(usage):
                 # ``log_llm_call_failed`` already ran in ``except``; salvage spend only.
                 observe_emit(

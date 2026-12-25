@@ -1,7 +1,10 @@
 """Conversation-scoped AgentCore/trash list + restore (alias of workspace routes)."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import AuthUser, get_conversation_repo, get_db
 from agentcore.api.schemas import (
@@ -9,23 +12,15 @@ from agentcore.api.schemas import (
     TrashEntrySummary,
     TrashListResponse,
 )
-from agentcore.conversation.common import resolve_local_binding
 from agentcore.core.errors import ConflictError, NotFoundError, ValidationError
-from agentcore.db.models import Conversation
-from agentcore.db.repositories import ConversationRepository
-from agentcore.folders.placement import resolve_workspace_paths
-from agentcore.workspace.locate import workspace_storage_key
-from agentcore.workspace.locks import workspace_lock
-from agentcore.workspace.protocol import AlreadyExists, OutsideWorkspace, WorkspaceIOError
-from agentcore.workspace.trash import (
-    TrashExpiredError,
-    TrashNotFound,
-    list_trash_entries,
-    restore_from_trash,
-    trash_retention_days,
-)
 
 from ._helpers import _get_owned_conversation
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.models import Conversation
+    from agentcore.db.repositories import ConversationRepository
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
@@ -38,6 +33,8 @@ async def _refuse_local_trash(
     Local OS recycle-bin deletes are never listed here. Local no-OS-trash
     fallback entries live on the desktop root; restore via desktop UI.
     """
+    from agentcore.conversation.common import resolve_local_binding
+
     if await resolve_local_binding(session, conv) is not None:
         raise ConflictError(
             f"本地工作区不能经 REST {action}工作区软删区；"
@@ -53,6 +50,9 @@ async def list_conversation_trash(
     session: AsyncSession = Depends(get_db),
 ):
     """List ``AgentCore/trash`` entries for this conversation's workspace."""
+    from agentcore.folders.placement import resolve_workspace_paths
+    from agentcore.workspace.trash import list_trash_entries, trash_retention_days
+
     conv = await _get_owned_conversation(conversation_id, user.user_id, conv_repo)
     await _refuse_local_trash(session, conv, action="列出")
     root, internal_root = await resolve_workspace_paths(
@@ -91,6 +91,16 @@ async def restore_conversation_trash(
     session: AsyncSession = Depends(get_db),
 ):
     """Restore one ``AgentCore/trash`` entry (cloud workspace only)."""
+    from agentcore.folders.placement import resolve_workspace_paths
+    from agentcore.workspace.locate import workspace_storage_key
+    from agentcore.workspace.locks import workspace_lock
+    from agentcore.workspace.protocol import AlreadyExists, OutsideWorkspace, WorkspaceIOError
+    from agentcore.workspace.trash import (
+        TrashExpiredError,
+        TrashNotFound,
+        restore_from_trash,
+    )
+
     conv = await _get_owned_conversation(conversation_id, user.user_id, conv_repo)
     await _refuse_local_trash(session, conv, action="还原")
     key = workspace_storage_key(

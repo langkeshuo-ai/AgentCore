@@ -30,6 +30,25 @@ class ProviderRouter:
         return str(url) if url else None
 
     def _route(self, model: str) -> tuple[LLMProvider, str]:
+        from agentcore.config.local import is_local_mode
+
+        if is_local_mode():
+            from agentcore.core.errors import ValidationError
+            from agentcore.llm.model_ref import parse_model_input
+
+            parsed = parse_model_input(model)
+            if parsed.kind == "ref":
+                prefix = "@magpie" if parsed.origin == "magpie" else parsed.provider_id
+                if parsed.origin == "platform" or not prefix:
+                    raise ValidationError("本地版不使用平台模型。")
+                provider = self._providers.get(prefix)
+                if provider is None:
+                    raise ValidationError("所选模型来源未就绪，禁止切换到默认服务商。")
+                return provider, parsed.model
+            if parsed.kind == "bad_ref":
+                raise ValidationError("模型引用无效，请重新选择。")
+            # A bare model, including UUID/... and vendor-like prefixes, is opaque.
+            return self._default, model
         if _PREFIX_SEP in model:
             prefix, _, rest = model.partition(_PREFIX_SEP)
             provider = self._providers.get(prefix)
@@ -47,8 +66,14 @@ class ProviderRouter:
         provider, model = self._route(request.model)
         if model != request.model:
             request = replace(request, model=model)
-        async for chunk in provider.stream(request):
-            yield chunk
+        inner = provider.stream(request)
+        try:
+            async for chunk in inner:
+                yield chunk
+        finally:
+            aclose = getattr(inner, "aclose", None)
+            if aclose is not None:
+                await aclose()
 
     def clone(self) -> ProviderRouter:
         """Independent router + leaf clients (coordination background drive ownership)."""

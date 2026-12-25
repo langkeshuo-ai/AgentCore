@@ -15,8 +15,14 @@ import {
   type LocalWorkSaveAssistantInput,
   type LocalWorkUpdateItemInput,
 } from "@shared/local-work-contract";
-import { BrowserWindow, app, ipcMain } from "electron";
+import { app, ipcMain } from "electron";
 import { CliWorkManager } from "./cli-work/manager";
+import {
+  broadcastToWindows,
+  optionalString,
+  requireObject,
+  requireString,
+} from "./local-cli-ipc";
 import {
   getLocalCliSessionManager,
   validateAuthorizedWorkspace,
@@ -25,41 +31,6 @@ import {
 let manager: CliWorkManager | null = null;
 let unsubscribeChanges: (() => void) | null = null;
 let registered = false;
-
-function broadcastToWindows(channel: string, payload: unknown): void {
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (win.isDestroyed()) continue;
-    try {
-      win.webContents.send(channel, payload);
-    } catch (err) {
-      console.error("[local-work] broadcast failed", err);
-    }
-  }
-}
-
-function requireObject(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("Invalid local work request");
-  }
-  return value as Record<string, unknown>;
-}
-
-function requireString(value: unknown, name: string): string {
-  if (typeof value !== "string" || !value) {
-    throw new Error(`Invalid ${name}`);
-  }
-  return value;
-}
-
-function optionalString(
-  raw: Record<string, unknown>,
-  name: string,
-): string | undefined {
-  const value = raw[name];
-  if (value === undefined || value === null || value === "") return undefined;
-  if (typeof value !== "string") throw new Error(`Invalid ${name}`);
-  return value;
-}
 
 /** 注册本地 CLI 工作层 IPC。须在 registerLocalCliIpc 之后调用。 */
 export function registerLocalWorkIpc(): void {
@@ -83,18 +54,22 @@ export function registerLocalWorkIpc(): void {
   });
   const current = manager;
   unsubscribeChanges = current.subscribe((change: LocalWorkChange) =>
-    broadcastToWindows(LOCAL_WORK_CHANNELS.changed, change),
+    broadcastToWindows(
+      LOCAL_WORK_CHANNELS.changed,
+      change,
+      "[local-work] broadcast failed",
+    ),
   );
 
   ipcMain.handle(LOCAL_WORK_CHANNELS.listItems, () => current.listItems());
 
   ipcMain.handle(LOCAL_WORK_CHANNELS.createItem, (_e, raw: unknown) => {
-    const args = requireObject(raw);
+    const args = requireObject(raw, "local work");
     const input: LocalWorkCreateItemInput = {
       title: requireString(args.title, "title"),
       ...(args.notes === undefined
         ? {}
-        : { notes: optionalString(args, "notes") ?? "" }),
+        : { notes: optionalString(args.notes, "notes") ?? "" }),
       ...(args.owner === undefined || args.owner === null
         ? {}
         : { owner: requireString(args.owner, "owner") }),
@@ -103,14 +78,14 @@ export function registerLocalWorkIpc(): void {
   });
 
   ipcMain.handle(LOCAL_WORK_CHANNELS.getItem, (_e, raw: unknown) => {
-    const args = requireObject(raw);
+    const args = requireObject(raw, "local work");
     return current.getItem(requireString(args.itemId, "itemId"));
   });
 
   ipcMain.handle(LOCAL_WORK_CHANNELS.updateItem, (_e, raw: unknown) => {
-    const args = requireObject(raw);
+    const args = requireObject(raw, "local work");
     const itemId = requireString(args.itemId, "itemId");
-    const patchRaw = requireObject(args.patch);
+    const patchRaw = requireObject(args.patch, "local work");
     const patch: LocalWorkUpdateItemInput = {};
     if (patchRaw.title !== undefined) {
       patch.title = requireString(patchRaw.title, "title");
@@ -129,7 +104,7 @@ export function registerLocalWorkIpc(): void {
   });
 
   ipcMain.handle(LOCAL_WORK_CHANNELS.archiveItem, (_e, raw: unknown) => {
-    const args = requireObject(raw);
+    const args = requireObject(raw, "local work");
     const note =
       args.note === undefined
         ? undefined
@@ -146,7 +121,7 @@ export function registerLocalWorkIpc(): void {
   });
 
   ipcMain.handle(LOCAL_WORK_CHANNELS.reopenItem, (_e, raw: unknown) => {
-    const args = requireObject(raw);
+    const args = requireObject(raw, "local work");
     return current.reopenItem(requireString(args.itemId, "itemId"));
   });
 
@@ -155,7 +130,7 @@ export function registerLocalWorkIpc(): void {
   );
 
   ipcMain.handle(LOCAL_WORK_CHANNELS.saveAssistant, (_e, raw: unknown) => {
-    const args = requireObject(raw);
+    const args = requireObject(raw, "local work");
     if (args.enabled !== undefined && typeof args.enabled !== "boolean") {
       throw new Error("Invalid enabled");
     }
@@ -179,17 +154,17 @@ export function registerLocalWorkIpc(): void {
       ) as LocalWorkSaveAssistantInput["agent"],
       ...(args.model === undefined
         ? {}
-        : { model: optionalString(args, "model") ?? "" }),
+        : { model: optionalString(args.model, "model") ?? "" }),
       ...(args.effort === undefined
         ? {}
         : {
-            effort: optionalString(args, "effort") as
+            effort: optionalString(args.effort, "effort") as
               | LocalWorkEffort
               | undefined,
           }),
       ...(args.workdir === undefined
         ? {}
-        : { workdir: optionalString(args, "workdir") ?? "" }),
+        : { workdir: optionalString(args.workdir, "workdir") ?? "" }),
       ...(args.enabled === undefined
         ? {}
         : { enabled: args.enabled as boolean }),
@@ -199,7 +174,7 @@ export function registerLocalWorkIpc(): void {
   });
 
   ipcMain.handle(LOCAL_WORK_CHANNELS.removeAssistant, (_e, raw: unknown) => {
-    const args = requireObject(raw);
+    const args = requireObject(raw, "local work");
     return current.removeAssistant(
       requireString(args.assistantId, "assistantId"),
     );
@@ -207,7 +182,7 @@ export function registerLocalWorkIpc(): void {
 
   ipcMain.handle(LOCAL_WORK_CHANNELS.listTasks, (_e, raw: unknown) => {
     if (raw === undefined || raw === null) return current.listTasks();
-    const args = requireObject(raw);
+    const args = requireObject(raw, "local work");
     if (args.itemId === undefined || args.itemId === "") {
       return current.listTasks();
     }
@@ -215,7 +190,7 @@ export function registerLocalWorkIpc(): void {
   });
 
   ipcMain.handle(LOCAL_WORK_CHANNELS.dispatch, (_e, raw: unknown) => {
-    const args = requireObject(raw);
+    const args = requireObject(raw, "local work");
     const input: LocalWorkDispatchInput = {
       title: requireString(args.title, "title"),
       brief: requireString(args.brief, "brief"),
@@ -225,7 +200,7 @@ export function registerLocalWorkIpc(): void {
         : { itemId: requireString(args.itemId, "itemId") }),
       ...(args.notes === undefined
         ? {}
-        : { notes: optionalString(args, "notes") ?? "" }),
+        : { notes: optionalString(args.notes, "notes") ?? "" }),
       ...(args.coordinatorId === undefined || args.coordinatorId === ""
         ? {}
         : {
@@ -233,7 +208,7 @@ export function registerLocalWorkIpc(): void {
           }),
       ...(args.workdir === undefined
         ? {}
-        : { workdir: optionalString(args, "workdir") ?? "" }),
+        : { workdir: optionalString(args.workdir, "workdir") ?? "" }),
     };
     return current.dispatch(input);
   });

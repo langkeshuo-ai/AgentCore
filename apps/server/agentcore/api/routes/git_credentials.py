@@ -5,8 +5,11 @@ accept password parameters. Local mode inherits OS credential helper / ``gh auth
 — this endpoint is the cloud product surface only.
 """
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import AuthUser, get_db
 from agentcore.api.schemas import GitCredentialView, StatusResponse, UpsertGitCredentialRequest
@@ -16,6 +19,9 @@ from agentcore.workspace.git_credentials import (
 from agentcore.workspace.git_credentials import (
     GitCredentialView as ServiceView,
 )
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter(prefix="/users/me/git-credentials", tags=["git-credentials"])
 

@@ -50,6 +50,35 @@ describe("catalogReasoningEffort", () => {
     ).toBeNull();
     expect(catalogReasoningEffort(null, [flash])).toBeNull();
   });
+
+  it("exposes Magpie options even when the gateway leaves the default empty", () => {
+    const magpie: ModelCatalogItem = {
+      id: "magpie-reasoner",
+      ref: "@magpie/magpie-reasoner",
+      origin: "magpie",
+      display_name: "Magpie Reasoner",
+      vendor: "Magpie",
+      capabilities: [],
+      available: true,
+      custom: false,
+      reasoning_effort: { options: ["low", "high"], default: "" },
+    };
+    const spec = catalogReasoningEffort(
+      { model: "magpie-reasoner", origin: "magpie" },
+      [magpie],
+    );
+    expect(spec?.options).toEqual(["low", "high"]);
+    expect(spec?.default).toBe("");
+    expect(
+      resolvedProfileEffort(
+        {
+          main: { model: "magpie-reasoner", origin: "magpie" },
+          reasoning_effort: null,
+        },
+        [magpie],
+      ),
+    ).toBeNull();
+  });
 });
 
 describe("resolvedProfileEffort", () => {

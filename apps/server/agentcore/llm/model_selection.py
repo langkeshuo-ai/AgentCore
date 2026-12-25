@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from agentcore.config import settings
+from agentcore.config.local import is_local_mode
+from agentcore.core.errors import ValidationError
 from agentcore.llm.credentials import LLMCredentials
 from agentcore.llm.profiles import (
     PLATFORM_MODEL_FLASH,
@@ -125,6 +127,8 @@ def select_turn_model(
         return conversation_model.strip()
     if credentials is not None and credentials.default_model:
         return credentials.default_model
+    if is_local_mode():
+        raise ValidationError("请先选择 Magpie 或自建服务商模型")
     if settings.platform_model:
         return settings.platform_model
     return PLATFORM_MODEL_FLASH
@@ -143,7 +147,19 @@ def turn_profiles_for_turn(
     if profile_set is not None:
         return profile_set
     if llm_credentials is not None:
-        return default_turn_profiles(model=select_turn_model(llm_credentials))
+        origin = (
+            "magpie" if llm_credentials.source == "magpie"
+            else "byok" if llm_credentials.source == "user" and llm_credentials.provider_id
+            else "platform" if llm_credentials.source == "platform"
+            else None
+        )
+        return TurnProfiles(
+            model=select_turn_model(llm_credentials),
+            main_origin=origin,
+            main_provider_id=llm_credentials.provider_id if origin == "byok" else None,
+        )
+    if is_local_mode():
+        return default_turn_profiles(model=select_turn_model(None))
     return default_turn_profiles()
 
 
@@ -162,7 +178,7 @@ async def select_turn_profiles(
     from agentcore.llm.model_profiles import LlmModelProfileService
     from agentcore.llm.resolve import resolve_credentials
 
-    if credentials is None:
+    if credentials is None and not is_local_mode():
         credentials = await resolve_credentials(session, user_id, "user_facing")
     expanded = await LlmModelProfileService(session).expand_for_conversation(
         user_id, conv
@@ -181,7 +197,7 @@ async def select_turn_profiles(
             agent_provider_id = (
                 PLATFORM_PROVIDER_SENTINEL
                 if worker.origin == "platform"
-                else worker.provider_id
+                else "@magpie" if worker.origin == "magpie" else worker.provider_id
             )
     return TurnProfiles(
         model=selection.model,
@@ -189,6 +205,8 @@ async def select_turn_profiles(
         agent_provider_id=agent_provider_id,
         reasoning_effort=expanded.reasoning_effort,
         context_budget=expanded.context_budget,
+        main_origin=selection.origin,
+        main_provider_id=selection.provider_id,
     )
 
 
@@ -251,6 +269,16 @@ async def select_model_config(
         resolve_background_user_fallback,
     )
 
+    if is_local_mode():
+        from agentcore.llm.model_profiles import LlmModelProfileService
+        from agentcore.llm.resolve import resolve_selection_credentials
+
+        expanded = await LlmModelProfileService(session).expand_for_conversation_id(
+            user_id, conversation_id
+        )
+        creds = await resolve_selection_credentials(session, user_id, expanded.main)
+        return _model_config_from_creds(creds, expanded.main.model, purpose)
+
     if purpose == "title":
         if platform_catalog_visible():
             cfg = _platform_model_config(_chrome_model(), "title")
@@ -294,6 +322,8 @@ async def select_user_chat_model(session: AsyncSession, user_id: str) -> str:
     cfg = await resolve_model_config(session, user_id, "chat")
     if cfg is not None:
         return cfg.model
+    if is_local_mode():
+        raise ValidationError("请先选择 Magpie 或自建服务商模型")
     platform = platform_llm_credentials()
     if platform is not None:
         return settings.platform_model

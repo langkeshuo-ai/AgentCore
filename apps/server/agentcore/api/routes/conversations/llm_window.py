@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import (
     AuthUser,
@@ -13,16 +14,18 @@ from agentcore.api.dependencies import (
     get_turn_journal_repo,
 )
 from agentcore.api.schemas.llm_window import RunLlmWindowResponse
-from agentcore.conversation.history import load_history_for_turn
 from agentcore.core.errors import NotFoundError
-from agentcore.db.repositories import (
-    ConversationRepository,
-    MessageRepository,
-    TurnJournalRepository,
-)
-from agentcore.runtime.journal.window_wire import history_len_from_journal, project_run_llm_window
 
 from ._helpers import _require_owned_conversation
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.repositories import (
+        ConversationRepository,
+        MessageRepository,
+        TurnJournalRepository,
+    )
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
@@ -48,6 +51,12 @@ async def get_run_llm_window(
     watermark already stored before it. Omitted, the end-state transcript is
     returned with compact left off.
     """
+    from agentcore.conversation.history import load_history_for_turn
+    from agentcore.runtime.journal.window_wire import (
+        history_len_from_journal,
+        project_run_llm_window,
+    )
+
     await _require_owned_conversation(conversation_id, user.user_id, conv_repo)
 
     turn = await msg_repo.get_by_id(message_id, conversation_id=conversation_id)

@@ -1,18 +1,12 @@
 """FastAPI dependencies (DB session, repositories, current user)."""
 
+from __future__ import annotations
+
 from collections.abc import AsyncGenerator
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import Cookie, Depends, Header, Request
-from sqlalchemy.ext.asyncio import AsyncSession
 
-if TYPE_CHECKING:
-    from agentcore.memory import DocumentMemoryStore
-
-from agentcore.admin import AdminService
-from agentcore.auth import AuthService
-from agentcore.auth.email_service import EmailAuthService
-from agentcore.auth.mfa import AdminMfaService
 from agentcore.config import settings
 from agentcore.core.errors import (
     AdminProductForbiddenError,
@@ -21,49 +15,40 @@ from agentcore.core.errors import (
     MfaRequiredError,
     MfaSetupRequiredError,
 )
-from agentcore.db.base import get_session
-from agentcore.db.models import User
-from agentcore.db.repositories import (
-    AdminAuditRepository,
-    AdminMfaRepository,
-    AgentAuditEventRepository,
-    ChatRepository,
-    ConversationRepository,
-    ConversationShareRepository,
-    CostEventRepository,
-    CredentialsRepository,
-    DocumentRepository,
-    EmailChallengeRepository,
-    FolderMemberRepository,
-    FolderRepository,
-    FriendRepository,
-    HandoffJobRepository,
-    MemoryUpdateRepository,
-    MessageRepository,
-    PendingRegistrationRepository,
-    ProductNoticeRepository,
-    PushDeviceRepository,
-    RefreshTokenRepository,
-    TurnJournalRepository,
-    TurnMetricsRepository,
-    UserBlockRepository,
-    UserDirectoryRepository,
-    UserLlmProviderRepository,
-    UserRepository,
-)
-from agentcore.folders.service import FolderDeskService
-from agentcore.messaging import MessagingService
-from agentcore.messaging.hub import HubChatEventPublisher, default_chat_hub
-from agentcore.security.tokens import (
-    TokenAudience,
-    decode_access_token_claims,
-    decode_access_token_family,
-    decode_access_token_mfa_verified,
-    decode_account_token,
-    decode_folders_token,
-    decode_workspaces_token,
-)
-from agentcore.storage.assets import AssetStorage, build_asset_storage
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.admin import AdminService
+    from agentcore.auth import AuthService
+    from agentcore.auth.email_service import EmailAuthService
+    from agentcore.auth.mfa import AdminMfaService
+    from agentcore.db.models import User
+    from agentcore.db.repositories import (
+        AdminAuditRepository,
+        AdminMfaRepository,
+        AgentAuditEventRepository,
+        ConversationRepository,
+        ConversationShareRepository,
+        CostEventRepository,
+        CredentialsRepository,
+        DocumentRepository,
+        FolderRepository,
+        HandoffJobRepository,
+        MemoryUpdateRepository,
+        MessageRepository,
+        ProductNoticeRepository,
+        PushDeviceRepository,
+        TurnJournalRepository,
+        TurnMetricsRepository,
+        UserLlmProviderRepository,
+        UserRepository,
+    )
+    from agentcore.folders.service import FolderDeskService
+    from agentcore.memory import DocumentMemoryStore
+    from agentcore.messaging import MessagingService
+    from agentcore.security.tokens import TokenAudience
+    from agentcore.storage.assets import AssetStorage
 
 # Cookie name carrying the access JWT (set by the auth routes).
 ACCESS_TOKEN_COOKIE = "access_token"
@@ -131,63 +116,88 @@ def _enforce_audience_bounds(request: Request, user: User, aud: str) -> None:
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
     """Yield an async database session."""
+    from agentcore.db.base import get_session
+
     async for session in get_session():
         yield session
 
 
 def get_user_repo(session: AsyncSession = Depends(get_db)) -> UserRepository:
+    from agentcore.db.repositories import UserRepository
+
     return UserRepository(session)
 
 
 def get_admin_mfa_repo(session: AsyncSession = Depends(get_db)) -> AdminMfaRepository:
+    from agentcore.db.repositories import AdminMfaRepository
+
     return AdminMfaRepository(session)
 
 
 def get_admin_mfa_service(
     mfa_repo: AdminMfaRepository = Depends(get_admin_mfa_repo),
 ) -> AdminMfaService:
+    from agentcore.auth.mfa import AdminMfaService
+
     return AdminMfaService(mfa_repo=mfa_repo)
 
 
 def get_admin_service(session: AsyncSession = Depends(get_db)) -> AdminService:
     """Build the admin account-management service (用户管理) on the request session."""
+    from agentcore.admin import AdminService
+    from agentcore.db.repositories import UserRepository
+
     return AdminService(users=UserRepository(session))
 
 
 def get_admin_audit_repo(session: AsyncSession = Depends(get_db)) -> AdminAuditRepository:
+    from agentcore.db.repositories import AdminAuditRepository
+
     return AdminAuditRepository(session)
 
 
 def get_conversation_repo(session: AsyncSession = Depends(get_db)) -> ConversationRepository:
+    from agentcore.db.repositories import ConversationRepository
+
     return ConversationRepository(session)
 
 
 def get_conversation_share_repo(
     session: AsyncSession = Depends(get_db),
 ) -> ConversationShareRepository:
+    from agentcore.db.repositories import ConversationShareRepository
+
     return ConversationShareRepository(session)
 
 
 def get_user_llm_provider_repo(
     session: AsyncSession = Depends(get_db),
 ) -> UserLlmProviderRepository:
+    from agentcore.db.repositories import UserLlmProviderRepository
+
     return UserLlmProviderRepository(session)
 
 
 def get_asset_storage() -> AssetStorage:
     """The process-wide asset store (头像等小对象); filesystem in dev, S3 in prod."""
+    from agentcore.storage.assets import build_asset_storage
+
     return build_asset_storage()
 
 
 def get_folder_repo(session: AsyncSession = Depends(get_db)) -> FolderRepository:
+    from agentcore.db.repositories import FolderRepository
+
     return FolderRepository(session)
 
 
 def get_document_repo(session: AsyncSession = Depends(get_db)) -> DocumentRepository:
+    from agentcore.db.repositories import DocumentRepository
+
     return DocumentRepository(session)
 
 
-def get_memory_store(session: AsyncSession = Depends(get_db)) -> "DocumentMemoryStore":
+def get_memory_store(session: AsyncSession = Depends(get_db)) -> DocumentMemoryStore:
     """A memory store bound to the REQUEST session (Agent记忆与知识系统 §5.7 换底).
 
     Route handlers use this rather than ``default_memory_store()`` so the editor's
@@ -201,46 +211,64 @@ def get_memory_store(session: AsyncSession = Depends(get_db)) -> "DocumentMemory
 
 
 def get_message_repo(session: AsyncSession = Depends(get_db)) -> MessageRepository:
+    from agentcore.db.repositories import MessageRepository
+
     return MessageRepository(session)
 
 
 def get_agent_audit_repo(
     session: AsyncSession = Depends(get_db),
 ) -> AgentAuditEventRepository:
+    from agentcore.db.repositories import AgentAuditEventRepository
+
     return AgentAuditEventRepository(session)
 
 
 def get_memory_update_repo(session: AsyncSession = Depends(get_db)) -> MemoryUpdateRepository:
+    from agentcore.db.repositories import MemoryUpdateRepository
+
     return MemoryUpdateRepository(session)
 
 
 def get_cost_event_repo(session: AsyncSession = Depends(get_db)) -> CostEventRepository:
+    from agentcore.db.repositories import CostEventRepository
+
     return CostEventRepository(session)
 
 
 def get_turn_metrics_repo(
     session: AsyncSession = Depends(get_db),
 ) -> TurnMetricsRepository:
+    from agentcore.db.repositories import TurnMetricsRepository
+
     return TurnMetricsRepository(session)
 
 
 def get_turn_journal_repo(
     session: AsyncSession = Depends(get_db),
 ) -> TurnJournalRepository:
+    from agentcore.db.repositories import TurnJournalRepository
+
     return TurnJournalRepository(session)
 
 
 def get_handoff_job_repo(session: AsyncSession = Depends(get_db)) -> HandoffJobRepository:
+    from agentcore.db.repositories import HandoffJobRepository
+
     return HandoffJobRepository(session)
 
 
 def get_push_device_repo(
     session: AsyncSession = Depends(get_db),
 ) -> PushDeviceRepository:
+    from agentcore.db.repositories import PushDeviceRepository
+
     return PushDeviceRepository(session)
 
 
 def get_notice_repo(session: AsyncSession = Depends(get_db)) -> ProductNoticeRepository:
+    from agentcore.db.repositories import ProductNoticeRepository
+
     return ProductNoticeRepository(session)
 
 
@@ -254,6 +282,17 @@ def get_messaging_service(
     for a Redis / NATS publisher behind the ``ChatEventPublisher`` seam to scale
     past one worker.
     """
+    from agentcore.db.repositories import (
+        ChatRepository,
+        FolderMemberRepository,
+        FriendRepository,
+        UserBlockRepository,
+        UserDirectoryRepository,
+        UserRepository,
+    )
+    from agentcore.messaging import MessagingService
+    from agentcore.messaging.hub import HubChatEventPublisher, default_chat_hub
+
     return MessagingService(
         users=UserRepository(session),
         chats=ChatRepository(session),
@@ -269,6 +308,16 @@ def get_folder_desk_service(
     session: AsyncSession = Depends(get_db),
 ) -> FolderDeskService:
     """Cloud-folder collaboration desk (邀请/成员) on the request session."""
+    from agentcore.db.repositories import (
+        FolderMemberRepository,
+        FolderRepository,
+        UserBlockRepository,
+        UserDirectoryRepository,
+        UserRepository,
+    )
+    from agentcore.folders.service import FolderDeskService
+    from agentcore.messaging.hub import HubChatEventPublisher, default_chat_hub
+
     return FolderDeskService(
         folders=FolderRepository(session),
         members=FolderMemberRepository(session),
@@ -284,6 +333,13 @@ def get_auth_service(
     mfa: AdminMfaService = Depends(get_admin_mfa_service),
 ) -> AuthService:
     """Build AuthService with all repos bound to one request session."""
+    from agentcore.auth import AuthService
+    from agentcore.db.repositories import (
+        CredentialsRepository,
+        RefreshTokenRepository,
+        UserRepository,
+    )
+
     return AuthService(
         users=UserRepository(session),
         credentials=CredentialsRepository(session),
@@ -303,6 +359,15 @@ def get_email_auth_service(
     session: AsyncSession = Depends(get_db),
     mailer=Depends(get_email_sender),
 ) -> EmailAuthService:
+    from agentcore.auth.email_service import EmailAuthService
+    from agentcore.db.repositories import (
+        CredentialsRepository,
+        EmailChallengeRepository,
+        PendingRegistrationRepository,
+        RefreshTokenRepository,
+        UserRepository,
+    )
+
     return EmailAuthService(
         users=UserRepository(session),
         credentials=CredentialsRepository(session),
@@ -317,6 +382,8 @@ def get_email_auth_service(
 def get_credentials_repo(
     session: AsyncSession = Depends(get_db),
 ) -> CredentialsRepository:
+    from agentcore.db.repositories import CredentialsRepository
+
     return CredentialsRepository(session)
 
 
@@ -328,6 +395,12 @@ async def get_current_user(
 ) -> User:
     """Resolve the authenticated user from the access-token cookie (desktop) or an
     ``Authorization: Bearer`` header (mobile/web bearer clients); 401 if absent/invalid."""
+    from agentcore.security.tokens import (
+        decode_access_token_claims,
+        decode_access_token_family,
+        decode_access_token_mfa_verified,
+    )
+
     token = access_token or _bearer_token(authorization)
     if not token:
         raise AuthenticationError("Not authenticated")
@@ -349,6 +422,12 @@ async def get_optional_user(
     user_repo: UserRepository = Depends(get_user_repo),
 ) -> User | None:
     """Like get_current_user but returns None instead of raising when unauthenticated."""
+    from agentcore.security.tokens import (
+        decode_access_token_claims,
+        decode_access_token_family,
+        decode_access_token_mfa_verified,
+    )
+
     token = access_token or _bearer_token(authorization)
     if not token:
         return None
@@ -392,6 +471,8 @@ async def get_folders_api_user(
     The irreversible ``DELETE /{id}/permanent`` deliberately stays
     on ``AuthUser`` — never reachable with a folders ticket.
     """
+    from agentcore.security.tokens import decode_folders_token
+
     bearer = _bearer_token(authorization)
     if bearer:
         try:
@@ -425,6 +506,8 @@ async def get_account_api_user(
     token — it uses the account ticket only. UI conversation / documents /
     memory-editor CRUD stays access-session only (not opened to this dependency).
     """
+    from agentcore.security.tokens import decode_account_token
+
     bearer = _bearer_token(authorization)
     if bearer:
         try:
@@ -458,6 +541,8 @@ async def get_workspaces_api_user(
     Sidecar must never receive an access token — it uses the workspaces ticket
     only. Snapshots / clone / trash restore stay access-session only.
     """
+    from agentcore.security.tokens import decode_workspaces_token
+
     bearer = _bearer_token(authorization)
     if bearer:
         try:
@@ -477,11 +562,11 @@ async def get_workspaces_api_user(
     )
 
 
-AuthUser = Annotated[User, Depends(get_current_user)]
-FoldersApiUser = Annotated[User, Depends(get_folders_api_user)]
-AccountApiUser = Annotated[User, Depends(get_account_api_user)]
-WorkspacesApiUser = Annotated[User, Depends(get_workspaces_api_user)]
-OptionalUser = Annotated[User | None, Depends(get_optional_user)]
+AuthUser = Annotated[Any, Depends(get_current_user)]
+FoldersApiUser = Annotated[Any, Depends(get_folders_api_user)]
+AccountApiUser = Annotated[Any, Depends(get_account_api_user)]
+WorkspacesApiUser = Annotated[Any, Depends(get_workspaces_api_user)]
+OptionalUser = Annotated[Any, Depends(get_optional_user)]
 
 
 async def get_current_admin(
@@ -508,7 +593,7 @@ async def get_current_admin(
     return user
 
 
-AdminUser = Annotated[User, Depends(get_current_admin)]
+AdminUser = Annotated[Any, Depends(get_current_admin)]
 
 
 async def get_admin_session_user(user: AuthUser) -> User:
@@ -518,4 +603,4 @@ async def get_admin_session_user(user: AuthUser) -> User:
     return user
 
 
-AdminSessionUser = Annotated[User, Depends(get_admin_session_user)]
+AdminSessionUser = Annotated[Any, Depends(get_admin_session_user)]

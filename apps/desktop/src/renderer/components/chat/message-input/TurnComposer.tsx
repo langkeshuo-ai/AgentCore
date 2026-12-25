@@ -5,6 +5,7 @@ import { IconButton } from "@/components/ui";
 import { useConversationFileSourceState } from "@/hooks/useConversationFileSource";
 import { useConversations } from "@/hooks/useConversations";
 import { useFolders } from "@/hooks/useFolders";
+import { useLocalDeployment } from "@/hooks/useLocalDeployment";
 import { assemblyIsChatOnly } from "@/lib/assemblyLock";
 import { hasLocalFiles, hasNativeMediaCapture } from "@/lib/capabilities";
 import { useChatPaneId, useChatPaneSliceKey } from "@/lib/chatPane";
@@ -654,8 +655,8 @@ export function TurnComposer({
   );
 
   const stopGeneration = useCallback(() => {
-    useConversationStore.getState().stopGeneration();
-  }, []);
+    useConversationStore.getState().stopGeneration(conversationId);
+  }, [conversationId]);
 
   useEffect(() => {
     if (voice.isRecording) mention.closeMenu();
@@ -735,7 +736,8 @@ export function TurnComposer({
   const gitChip = <ComposerGitStatusChip conversationId={conversationId} />;
   const changesChip = <ComposerChangesChip conversationId={conversationId} />;
   const modelChip = <ModelPicker disabled={deskOccupied} />;
-  const delegateChip = (
+  const local = useLocalDeployment();
+  const delegateChip = local ? null : (
     <ComposerDelegateMode disabled={deskOccupied} chatOnly={chatOnly} />
   );
   const assemblyChip = <AssemblyPicker disabled={deskOccupied} />;

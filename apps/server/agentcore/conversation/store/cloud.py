@@ -1277,46 +1277,43 @@ class CloudStore:
                 if message_id
                 else None
             )
-
-        turn_user = existing_user
-        if turn_user is None and existing_assistant is not None and message_id:
-            async with async_session_factory() as session:
-                turn_user = await MessageRepository(session).user_message_for_assistant(
+            turn_user = existing_user
+            if turn_user is None and existing_assistant is not None and message_id:
+                turn_user = await msg_repo.user_message_for_assistant(
                     conversation_id=conversation_id,
                     assistant_message_id=message_id,
                 )
-            if turn_user is not None:
-                logger.info(
-                    "chat.local_turn_reuse_paired_user",
-                    conversation_id=conversation_id,
-                    message_id=message_id,
-                    user_message_id=turn_user.id,
-                )
+                if turn_user is not None:
+                    logger.info(
+                        "chat.local_turn_reuse_paired_user",
+                        conversation_id=conversation_id,
+                        message_id=message_id,
+                        user_message_id=turn_user.id,
+                    )
 
-        user_msg_id = turn_user.id if turn_user is not None else user_message_id
-        if turn_user is None:
-            # No real user intent → do not insert a visible recovery/empty user row
-            # (ffafc42b). Still settle assistant/journal below when should_settle.
-            # Covers umid≈message_id dirty samples when content is synthetic.
-            if synthetic_user:
-                logger.info(
-                    "chat.local_turn_skip_synthetic_user",
-                    conversation_id=conversation_id,
-                    message_id=message_id,
-                    user_message_id=user_message_id,
-                    dirty_umid_collision=dirty_umid_collision,
-                )
-            else:
-                try:
-                    user_usage: dict[str, Any] = {}
-                    if origin:
-                        user_usage["origin"] = origin
-                    if execution_id:
-                        user_usage["execution_id"] = execution_id
-                    if harvest_kind:
-                        user_usage["harvest_kind"] = harvest_kind
-                    async with async_session_factory() as session:
-                        user_msg = await MessageRepository(session).create(
+            user_msg_id = turn_user.id if turn_user is not None else user_message_id
+            if turn_user is None:
+                # No real user intent → do not insert a visible recovery/empty user row
+                # (ffafc42b). Still settle assistant/journal below when should_settle.
+                # Covers umid≈message_id dirty samples when content is synthetic.
+                if synthetic_user:
+                    logger.info(
+                        "chat.local_turn_skip_synthetic_user",
+                        conversation_id=conversation_id,
+                        message_id=message_id,
+                        user_message_id=user_message_id,
+                        dirty_umid_collision=dirty_umid_collision,
+                    )
+                else:
+                    try:
+                        user_usage: dict[str, Any] = {}
+                        if origin:
+                            user_usage["origin"] = origin
+                        if execution_id:
+                            user_usage["execution_id"] = execution_id
+                        if harvest_kind:
+                            user_usage["harvest_kind"] = harvest_kind
+                        user_msg = await msg_repo.create(
                             conversation_id=conversation_id,
                             role="user",
                             content=user_message,
@@ -1330,15 +1327,15 @@ class CloudStore:
                             agent_mentions=stored_mentions or None,
                         )
                         user_msg_id = user_msg.id
-                except IntegrityError as exc:
-                    if origin == "execution_harvest" and is_execution_harvest_conflict(exc):
-                        from agentcore.runtime.leases.repo import TurnLeaseRepository
+                    except IntegrityError as exc:
+                        if origin == "execution_harvest" and is_execution_harvest_conflict(exc):
+                            from agentcore.runtime.leases.repo import TurnLeaseRepository
 
-                        claimed = None
-                        following = None
-                        in_flight = False
-                        async with async_session_factory() as lookup:
-                            repo = MessageRepository(lookup)
+                            await session.rollback()
+                            claimed = None
+                            following = None
+                            in_flight = False
+                            repo = MessageRepository(session)
                             if execution_id:
                                 claimed = await repo.get_execution_harvest_user(
                                     conversation_id=conversation_id,
@@ -1348,7 +1345,7 @@ class CloudStore:
                                 seconds=settings.turn_lease_ttl_seconds
                             )
                             in_flight = await TurnLeaseRepository(
-                                lookup
+                                session
                             ).exists_fresh_for_conversation(
                                 conversation_id, after=fresh_after
                             )
@@ -1358,46 +1355,46 @@ class CloudStore:
                                     after=claimed.created_at,
                                     after_id=claimed.id,
                                 )
-                        if claimed is not None:
-                            user_msg_id = claimed.id
-                        following_status = (
-                            following.usage.get("status")
-                            if following is not None and isinstance(following.usage, dict)
-                            else None
-                        )
-                        settled = following_status in {
-                            MESSAGE_STATUS_COMPLETE,
-                            MESSAGE_STATUS_FAILED,
-                            MESSAGE_STATUS_INCOMPLETE,
-                        }
-                        if settled or in_flight:
+                            if claimed is not None:
+                                user_msg_id = claimed.id
+                            following_status = (
+                                following.usage.get("status")
+                                if following is not None and isinstance(following.usage, dict)
+                                else None
+                            )
+                            settled = following_status in {
+                                MESSAGE_STATUS_COMPLETE,
+                                MESSAGE_STATUS_FAILED,
+                                MESSAGE_STATUS_INCOMPLETE,
+                            }
+                            if settled or in_flight:
+                                logger.info(
+                                    "chat.local_turn_harvest_idempotent",
+                                    conversation_id=conversation_id,
+                                    message_id=message_id,
+                                    execution_id=execution_id,
+                                    settled=settled,
+                                    in_flight=in_flight,
+                                )
+                                return {
+                                    "user_message_id": user_msg_id,
+                                    "assistant_message_id": None,
+                                    "title": None,
+                                    "noop": True,
+                                }
                             logger.info(
-                                "chat.local_turn_harvest_idempotent",
+                                "chat.local_turn_harvest_claim_continue",
                                 conversation_id=conversation_id,
                                 message_id=message_id,
                                 execution_id=execution_id,
-                                settled=settled,
-                                in_flight=in_flight,
                             )
-                            return {
-                                "user_message_id": user_msg_id,
-                                "assistant_message_id": None,
-                                "title": None,
-                                "noop": True,
-                            }
-                        logger.info(
-                            "chat.local_turn_harvest_claim_continue",
-                            conversation_id=conversation_id,
-                            message_id=message_id,
-                            execution_id=execution_id,
-                        )
-                    else:
-                        logger.info(
-                            "chat.local_turn_idempotent_race",
-                            conversation_id=conversation_id,
-                            message_id=message_id,
-                        )
-                        user_msg_id = user_message_id
+                        else:
+                            logger.info(
+                                "chat.local_turn_idempotent_race",
+                                conversation_id=conversation_id,
+                                message_id=message_id,
+                            )
+                            user_msg_id = user_message_id
 
         assistant_message_id: str | None = None
         raw_local_outcome = (
@@ -1539,6 +1536,8 @@ class CloudStore:
         # Intentional skip — client may delete outbox; never a silent "200 + null id".
         noop = bool(message_id) and not should_settle
         durable: list[dict[str, Any]] | None = None
+        needs_title = False
+        existing_title: str | None = None
         if should_settle:
             async with async_session_factory() as session:
                 # D7: idempotent merge upsert (no early-return when rows already exist).
@@ -1636,6 +1635,12 @@ class CloudStore:
                     prompt_tokens=prompt_tokens,
                     run_error=run_error,
                 )
+                if not skip_derived:
+                    conv = await ConversationRepository(session).get_by_id_unscoped(
+                        conversation_id
+                    )
+                    needs_title = bool(conv and not conv.title)
+                    existing_title = conv.title if conv else None
             # 时序不变量: local terminal/pause snapshot landed → drop segments.
             with contextlib.suppress(Exception):
                 await self.clear_stream_segments(turn_id=message_id)
@@ -1675,10 +1680,13 @@ class CloudStore:
                 "noop": noop,
             }
 
-        async with async_session_factory() as session:
-            conv = await ConversationRepository(session).get_by_id_unscoped(conversation_id)
-            needs_title = bool(conv and not conv.title)
-            existing_title = conv.title if conv else None
+        if not should_settle:
+            async with async_session_factory() as session:
+                conv = await ConversationRepository(session).get_by_id_unscoped(
+                    conversation_id
+                )
+                needs_title = bool(conv and not conv.title)
+                existing_title = conv.title if conv else None
 
         # Synthetic / empty um has no real user intent — never mint title from it.
         # Harvest user text is real-looking but system-authored; skip title from it.

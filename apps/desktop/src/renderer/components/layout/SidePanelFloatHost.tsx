@@ -3,10 +3,8 @@ import {
   type FloatingPanelEntry,
   FloatingPanelHost,
 } from "@/components/layout/FloatingPanelHost";
-import {
-  SidePanelSurfaceBody,
-  sidePanelFloatTitle,
-} from "@/components/layout/SidePanelSurfaceBody";
+import { SidePanelSurfaceBody } from "@/components/layout/SidePanelSurfaceBody";
+import { sidePanelFloatTitle } from "@/components/layout/sidePanelFloatTitle";
 import { canUseOsFloatWindow } from "@/lib/floatWindowApi";
 import {
   WORKSPACE_TAB_ID,

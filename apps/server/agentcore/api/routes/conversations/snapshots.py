@@ -1,7 +1,10 @@
 """Workspace snapshots (axis-3 persistence: backup / kept versions / download)."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends, Response
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import AuthUser, get_conversation_repo, get_db
 from agentcore.api.schemas import (
@@ -10,20 +13,15 @@ from agentcore.api.schemas import (
     SnapshotSummary,
     StatusResponse,
 )
-from agentcore.conversation.common import resolve_local_binding
 from agentcore.core.errors import ConflictError, NotFoundError
-from agentcore.db.models import Conversation
-from agentcore.db.repositories import ConversationRepository
-from agentcore.folders.placement import resolve_folder_placement
-from agentcore.storage import SnapshotNotFound
-from agentcore.workspace.snapshots import (
-    create_snapshot,
-    list_snapshots,
-    read_snapshot,
-    restore_snapshot,
-)
 
 from ._helpers import _get_owned_conversation
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.models import Conversation
+    from agentcore.db.repositories import ConversationRepository
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
@@ -36,6 +34,8 @@ async def _refuse_local_snapshot_mutate(
     Create/restore against the unused server-side mirror would silently snapshot /
     overwrite the wrong tree. Local→云 uses the handoff ARCHIVE channel instead.
     """
+    from agentcore.conversation.common import resolve_local_binding
+
     if await resolve_local_binding(session, conv) is not None:
         raise ConflictError(
             f"本地工作区不能经 REST {action}快照；请用交接打包或在桌面侧操作"
@@ -49,6 +49,8 @@ async def list_conversation_snapshots(
     conv_repo: ConversationRepository = Depends(get_conversation_repo),
 ):
     """List the conversation's workspace snapshots (newest first)."""
+    from agentcore.workspace.snapshots import list_snapshots
+
     conv = await _get_owned_conversation(conversation_id, user.user_id, conv_repo)
     refs = await list_snapshots(
         user_id=user.user_id,
@@ -74,6 +76,9 @@ async def create_conversation_snapshot(
     Local-mode conversations are refused (409) — same gate as
     ``POST /v1/workspaces/{ws_id}/snapshots``; use handoff ARCHIVE instead.
     """
+    from agentcore.folders.placement import resolve_folder_placement
+    from agentcore.workspace.snapshots import create_snapshot
+
     conv = await _get_owned_conversation(conversation_id, user.user_id, conv_repo)
     await _refuse_local_snapshot_mutate(session, conv, action="创建")
     # create_snapshot holds workspace_lock at the sink (A′).
@@ -101,6 +106,10 @@ async def restore_conversation_snapshot(
     Local-mode conversations are refused (409) — restore would rewrite the unused
     server-side mirror, not the user's machine.
     """
+    from agentcore.folders.placement import resolve_folder_placement
+    from agentcore.storage import SnapshotNotFound
+    from agentcore.workspace.snapshots import restore_snapshot
+
     conv = await _get_owned_conversation(conversation_id, user.user_id, conv_repo)
     await _refuse_local_snapshot_mutate(session, conv, action="恢复")
     # restore_snapshot holds workspace_lock at the sink (A′).
@@ -126,6 +135,9 @@ async def download_conversation_snapshot(
     conv_repo: ConversationRepository = Depends(get_conversation_repo),
 ):
     """Download a snapshot archive (zip) of the workspace at that point in time."""
+    from agentcore.storage import SnapshotNotFound
+    from agentcore.workspace.snapshots import read_snapshot
+
     conv = await _get_owned_conversation(conversation_id, user.user_id, conv_repo)
     try:
         data = await read_snapshot(

@@ -361,6 +361,7 @@ class ResponsesSseAssembler:
     thinking_blocks: list[dict] = field(default_factory=list)
     usage: TokenUsage | None = None
     failed_message: str | None = None
+    failed_error: dict[str, Any] | None = None
     _event: str = ""
     _tool_index: dict[int, int] = field(default_factory=dict)
     _next_tool: int = 0
@@ -416,14 +417,27 @@ class ResponsesSseAssembler:
         if kind == "response.failed":
             response = _as_dict(data.get("response"))
             error = _as_dict(response.get("error") or data.get("error"))
-            message = error.get("message")
-            self.failed_message = (
-                str(message) if isinstance(message, str) and message else "上游 Responses 调用失败"
-            )
+            self._set_failed(error)
+            return []
+        if kind == "error" or data.get("error"):
+            error = data.get("error")
+            if isinstance(error, dict):
+                self._set_failed(error)
+            elif isinstance(error, str):
+                self._set_failed({"message": error})
+            else:
+                self._set_failed(data)
             return []
         if kind == "response.incomplete":
             return self._on_completed(_as_dict(data.get("response")) or data)
         return []
+
+    def _set_failed(self, error: dict[str, Any]) -> None:
+        self.failed_error = error
+        message = error.get("message")
+        self.failed_message = (
+            str(message) if isinstance(message, str) and message else "上游 Responses 调用失败"
+        )
 
     def _on_item_added(self, data: dict[str, Any]) -> list[LLMChunk]:
         item = _as_dict(data.get("item"))

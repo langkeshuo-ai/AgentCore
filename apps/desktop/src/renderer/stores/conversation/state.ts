@@ -266,8 +266,8 @@ export interface ConversationState {
     waiting: boolean,
     conversationId?: string | null,
   ) => void;
-  /** Explicit hard cancel of the in-flight turn (disconnect alone does not cancel). */
-  stopGeneration: () => void;
+  /** Cancel the explicit conversation; omitted follows focus, null means draft. */
+  stopGeneration: (conversationId?: string | null) => void;
   setError: (
     message: string,
     retry: (() => void) | null,

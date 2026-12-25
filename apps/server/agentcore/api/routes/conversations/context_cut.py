@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends
 
 from agentcore.api.dependencies import AuthUser, get_conversation_repo
@@ -12,14 +14,11 @@ from agentcore.api.schemas.conversations import (
     ConversationSummary,
     conversation_summary_from_orm,
 )
-from agentcore.conversation.context_cut import (
-    commit_context_cut,
-    preview_context_cut,
-    undo_context_cut,
-)
-from agentcore.db.repositories import ConversationRepository
 
 from ._helpers import _require_conversation_write
+
+if TYPE_CHECKING:
+    from agentcore.db.repositories import ConversationRepository
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
@@ -35,6 +34,8 @@ async def preview_context_cut_route(
     conv_repo: ConversationRepository = Depends(get_conversation_repo),
 ) -> ContextCutPreviewResponse:
     """Summarize everything still in the window before this message. Does not write."""
+    from agentcore.conversation.context_cut import preview_context_cut
+
     await _require_conversation_write(conversation_id, user.user_id, conv_repo._session)
     preview = await preview_context_cut(
         conv_repo._session, conversation_id, body.message_id
@@ -56,6 +57,8 @@ async def commit_context_cut_route(
     conv_repo: ConversationRepository = Depends(get_conversation_repo),
 ) -> ConversationSummary:
     """Store the prose the user confirmed. Does not summarize again."""
+    from agentcore.conversation.context_cut import commit_context_cut
+
     await _require_conversation_write(conversation_id, user.user_id, conv_repo._session)
     conv = await commit_context_cut(
         conv_repo._session,
@@ -74,6 +77,8 @@ async def undo_context_cut_route(
     conv_repo: ConversationRepository = Depends(get_conversation_repo),
 ) -> ConversationSummary:
     """Restore the compaction state from immediately before the latest cut."""
+    from agentcore.conversation.context_cut import undo_context_cut
+
     await _require_conversation_write(conversation_id, user.user_id, conv_repo._session)
     conv = await undo_context_cut(conv_repo._session, conversation_id)
     return conversation_summary_from_orm(conv)

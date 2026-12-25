@@ -3,28 +3,31 @@
 from fastapi import APIRouter
 
 from agentcore.api.routes.inference import proxy, token, web_search
-from agentcore.config import settings
-from agentcore.conversation.quota import QuotaLimits, enforce_quota
-from agentcore.db.base import async_session_factory
-from agentcore.db.repositories import CostEventRepository
-from agentcore.llm.resolve import resolve_user_llm_credentials
-from agentcore.runtime.costing import ROLE_CAPTAIN
-from agentcore.security.tokens import decode_inference_token
 
 router = APIRouter(tags=["inference"])
 router.include_router(token.router)
 router.include_router(proxy.router)
 router.include_router(web_search.router)
 
-# Stable import paths for tests and monkeypatch targets (see test_inference_proxy.py).
-from agentcore.api.routes.inference.proxy import (  # noqa: E402
-    _forward_stream,
-    _forward_unary,
-    _record_proxy_spend,
-    _resolve_inference_credentials,
-    usage_from_deepseek,
-)
-from agentcore.api.routes.inference.token import inference_user  # noqa: E402
+_EXPORTS: dict[str, tuple[str, str]] = {
+    "settings": ("agentcore.config", "settings"),
+    "decode_inference_token": ("agentcore.security.tokens", "decode_inference_token"),
+    "async_session_factory": ("agentcore.db.base", "async_session_factory"),
+    "CostEventRepository": ("agentcore.db.repositories", "CostEventRepository"),
+    "resolve_user_llm_credentials": ("agentcore.llm.resolve", "resolve_user_llm_credentials"),
+    "enforce_quota": ("agentcore.conversation.quota", "enforce_quota"),
+    "QuotaLimits": ("agentcore.conversation.quota", "QuotaLimits"),
+    "ROLE_CAPTAIN": ("agentcore.runtime.costing", "ROLE_CAPTAIN"),
+    "inference_user": ("agentcore.api.routes.inference.token", "inference_user"),
+    "_resolve_inference_credentials": (
+        "agentcore.api.routes.inference.proxy",
+        "_resolve_inference_credentials",
+    ),
+    "usage_from_deepseek": ("agentcore.api.routes.inference.proxy", "usage_from_deepseek"),
+    "_record_proxy_spend": ("agentcore.api.routes.inference.proxy", "_record_proxy_spend"),
+    "_forward_unary": ("agentcore.api.routes.inference.proxy", "_forward_unary"),
+    "_forward_stream": ("agentcore.api.routes.inference.proxy", "_forward_stream"),
+}
 
 __all__ = [
     "router",
@@ -43,3 +46,19 @@ __all__ = [
     "_forward_unary",
     "_forward_stream",
 ]
+
+
+def __getattr__(name: str):
+    target = _EXPORTS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from importlib import import_module
+
+    module = import_module(target[0])
+    value = getattr(module, target[1])
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))

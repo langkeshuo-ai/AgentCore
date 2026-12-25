@@ -23,9 +23,10 @@ from sqlalchemy import BigInteger, cast, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
+from ._sentinel import _UNSET as _UNSET
+
 # Sentinel for "field not provided" in partial updates, distinct from an explicit
 # None (which clears a nullable column).
-_UNSET: object = object()
 
 # Infrastructure conversations that never belong in a user-facing list: ``handoff``
 # hosts a local→云 job run (双模式 P2e/e2). ``standing`` is a retired product mode

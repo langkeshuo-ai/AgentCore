@@ -9,16 +9,21 @@ on-demand documents the user wrote. Official HOW bodies stay in code — the
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import AuthUser, get_db
-from agentcore.db.models import Document
-from agentcore.db.repositories import DocumentRepository
 from agentcore.folders.desk import resolve_desk_access
 from agentcore.memory.rules_injection import rule_consult_name
 from agentcore.runtime.skills import build_system_skill_registry
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.models import Document
+    from agentcore.db.repositories import DocumentRepository
 
 router = APIRouter(prefix="/skill-catalog", tags=["skill-catalog"])
 
@@ -55,6 +60,8 @@ def _eligible_mine_doc(doc: Document) -> bool:
 
 
 def _doc_repo(session: AsyncSession = Depends(get_db)) -> DocumentRepository:
+    from agentcore.db.repositories import DocumentRepository
+
     return DocumentRepository(session)
 
 

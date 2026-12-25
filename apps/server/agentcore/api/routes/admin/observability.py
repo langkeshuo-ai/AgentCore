@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.admin.audit import record_admin_audit
 from agentcore.api.dependencies import (
@@ -34,15 +34,18 @@ from agentcore.api.schemas import (
     TurnMetricLine,
 )
 from agentcore.core.errors import NotFoundError
-from agentcore.db.repositories import (
-    ConversationRepository,
-    CostEventRepository,
-    MessageRepository,
-    TurnJournalRepository,
-    TurnMetricsRepository,
-    UserRepository,
-)
-from agentcore.llm.model_profiles import LlmModelProfileService
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.repositories import (
+        ConversationRepository,
+        CostEventRepository,
+        MessageRepository,
+        TurnJournalRepository,
+        TurnMetricsRepository,
+        UserRepository,
+    )
 
 router = APIRouter(tags=["admin"])
 
@@ -176,6 +179,8 @@ async def observability_conversation(
     # assistant message id (NOT turn_metrics.turn_id, a separate id). Batch-load all
     # assistant turns' journals in one query (no N+1); a plain chat journaled nothing.
     journals = await journal_repo.load_map([m.id for m in rows if m.role == "assistant"])
+
+    from agentcore.llm.model_profiles import LlmModelProfileService
 
     expanded = await LlmModelProfileService(db).expand_for_conversation(conv.user_id, conv)
 

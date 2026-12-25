@@ -39,11 +39,11 @@ from typing import TYPE_CHECKING
 from agentcore.billing.seats import SKUS
 from agentcore.config import settings
 from agentcore.core.errors import QuotaExceededError, utc_moment_iso
-from agentcore.db.repositories import CostEventRepository
 from agentcore.llm.pricing import NANO_PER_CNY, nano_to_yuan
 
 if TYPE_CHECKING:
     from agentcore.db.models import User
+    from agentcore.db.repositories import CostEventRepository
 
 
 # Platform-quota refusals (成本配额与计费 §〇·六 F6): wait for reset; open a

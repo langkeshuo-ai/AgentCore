@@ -2,8 +2,6 @@ import { MinimalTitleBar } from "@/components/layout/TitleBar";
 import { isWebClient } from "@/lib/capabilities";
 import { logEvent } from "@/lib/log";
 import { clearBearerTokens } from "@/lib/sessionAuth";
-import { LoginPage } from "@/pages/LoginPage";
-import { ServiceUnavailablePage } from "@/pages/ServiceUnavailablePage";
 import {
   setServiceUnavailableHandler,
   setUnauthorizedHandler,
@@ -20,7 +18,24 @@ import { disablePush, enablePush } from "@/services/push";
 import { confirmMidSessionOutage } from "@/services/serverHealth";
 import { useAuthStore } from "@/stores/auth";
 import { useServerHealthStore } from "@/stores/serverHealth";
-import { type ReactNode, useCallback, useEffect } from "react";
+import { type ReactNode, Suspense, lazy, useCallback, useEffect } from "react";
+
+const LoginPage = lazy(() =>
+  import("@/pages/LoginPage").then((m) => ({ default: m.LoginPage })),
+);
+const ServiceUnavailablePage = lazy(() =>
+  import("@/pages/ServiceUnavailablePage").then((m) => ({
+    default: m.ServiceUnavailablePage,
+  })),
+);
+
+function PreAuthFallback() {
+  return (
+    <div className="flex h-full w-full items-center justify-center bg-background text-sm text-muted-foreground">
+      加载中…
+    </div>
+  );
+}
 
 /** Poll interval while the hard-wall unavailable page is shown (prod + dev). */
 export const UNAVAILABLE_BOOTSTRAP_POLL_MS = 5000;
@@ -181,9 +196,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (status === "loading") {
     return (
       <PreAuthShell>
-        <div className="flex h-full w-full items-center justify-center bg-background text-sm text-muted-foreground">
-          加载中…
-        </div>
+        <PreAuthFallback />
       </PreAuthShell>
     );
   }
@@ -191,10 +204,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (status === "unavailable") {
     return (
       <PreAuthShell>
-        <ServiceUnavailablePage
-          reason={reason ?? "连不上 AgentCore 服务，请稍后重试。"}
-          onRetry={() => void runBootstrap()}
-        />
+        <Suspense fallback={<PreAuthFallback />}>
+          <ServiceUnavailablePage
+            reason={reason ?? "连不上 AgentCore 服务，请稍后重试。"}
+            onRetry={() => void runBootstrap()}
+          />
+        </Suspense>
       </PreAuthShell>
     );
   }
@@ -202,7 +217,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (status === "unauthenticated") {
     return (
       <PreAuthShell>
-        <LoginPage />
+        <Suspense fallback={<PreAuthFallback />}>
+          <LoginPage />
+        </Suspense>
       </PreAuthShell>
     );
   }

@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import AuthUser, get_conversation_repo, get_db
 from agentcore.api.schemas import (
@@ -16,23 +15,22 @@ from agentcore.api.schemas import (
 )
 from agentcore.core.errors import AuthorizationError, NotFoundError
 from agentcore.core.logging import get_logger
-from agentcore.db.base import async_session_factory
-from agentcore.db.repositories import ConversationRepository, TurnJournalRepository
-from agentcore.runtime.events import (
-    approval_resolved,
-    escalation_resolved,
-)
-from agentcore.runtime.interaction import HOT_KINDS, InteractionKind, default_interaction_registry
-from agentcore.runtime.interaction_orphan import emit_orphan_fact
-from agentcore.runtime.journal.pending_interactions import fold_pending_interactions
-from agentcore.runtime.settlement import already_settled_in_writer, prewrite_settlement
-from agentcore.runtime.turn.runs import turn_runs
-from agentcore.workspace.exec_output import feed_exec_output
 
 from ._helpers import _require_conversation_write
 
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.repositories import ConversationRepository, TurnJournalRepository
+
 logger = get_logger(__name__)
 router = APIRouter(prefix="/conversations", tags=["conversations"])
+
+
+def async_session_factory(*args, **kwargs):
+    from agentcore.db.base import async_session_factory as _impl
+
+    return _impl(*args, **kwargs)
 
 
 class ExecOutputChunk(BaseModel):
@@ -48,6 +46,9 @@ def _settlement_event_for_resolve(
     pending_payload: dict | None,
 ):
     """Build the same ``*_resolved`` SSE the awaiter would emit (D8 同形)."""
+    from agentcore.runtime.events import approval_resolved, escalation_resolved
+    from agentcore.runtime.interaction import InteractionKind
+
     payload = pending_payload or {}
     if body.kind == InteractionKind.APPROVAL.value:
         return approval_resolved(
@@ -76,6 +77,9 @@ async def _journal_pending_for_id(
     conversation_id: str, interaction_id: str, kind: str
 ) -> tuple[str | None, dict | None]:
     """Find a journal-fold pending match; returns (turn_id, payload) or (None, None)."""
+    from agentcore.runtime.journal.pending_interactions import fold_pending_interactions
+    from agentcore.runtime.turn.runs import turn_runs
+
     run = turn_runs.get(conversation_id)
     candidate_ids: list[str] = []
     if run is not None:
@@ -119,6 +123,8 @@ async def resolve_interaction(
         raise AuthorizationError("不能代结桌主的本机审批")
 
     result = interaction_result_from_body(body)
+    from agentcore.runtime.interaction import default_interaction_registry
+
     registry = default_interaction_registry()
     pending = registry.get(interaction_id)
 
@@ -135,6 +141,8 @@ async def resolve_interaction(
 
         event = _settlement_event_for_resolve(body, interaction_id, pending.payload)
         if event is not None:
+            from agentcore.runtime.settlement import already_settled_in_writer, prewrite_settlement
+
             if already_settled_in_writer(event):
                 return StatusResponse(status="already_processed")
             try:
@@ -154,11 +162,15 @@ async def resolve_interaction(
             return StatusResponse(status="already_processed")
         return StatusResponse()
 
+    from agentcore.runtime.interaction import HOT_KINDS
+
     if body.kind in HOT_KINDS:
         turn_id, _payload = await _journal_pending_for_id(
             conversation_id, interaction_id, body.kind
         )
         if turn_id is not None:
+            from agentcore.runtime.interaction_orphan import emit_orphan_fact
+
             await emit_orphan_fact(
                 interaction_id=interaction_id,
                 kind=body.kind,
@@ -188,6 +200,9 @@ async def feed_interaction_output(
     caller ignores it. The final envelope remains the authority.
     """
     await _require_conversation_write(conversation_id, user.user_id, session)
+    from agentcore.runtime.interaction import InteractionKind, default_interaction_registry
+    from agentcore.workspace.exec_output import feed_exec_output
+
     registry = default_interaction_registry()
     pending = registry.get(interaction_id)
     if (

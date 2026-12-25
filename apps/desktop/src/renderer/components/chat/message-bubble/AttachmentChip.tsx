@@ -1,4 +1,4 @@
-import { DirTypeIcon, FileTypeIcon } from "@/components/files/FileTypeIcon";
+import { DirTypeIcon, FileTypeIcon } from "@/components/files/LazyFileTypeIcon";
 import { Button } from "@/components/ui";
 import { SimpleTooltip } from "@/components/ui/tooltip";
 import type { MessageAttachmentMeta } from "@/stores/conversation";

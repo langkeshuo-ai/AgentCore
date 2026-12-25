@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends, Query
 
 from agentcore.api.dependencies import AdminUser, get_admin_audit_repo
-from agentcore.api.schemas import AdminAuditLogLine, AdminAuditLogListResponse
-from agentcore.db.repositories import AdminAuditRepository
+from agentcore.api.schemas.admin_audit_log import (
+    AdminAuditLogLine,
+    AdminAuditLogListResponse,
+)
+
+if TYPE_CHECKING:
+    from agentcore.db.repositories import AdminAuditRepository
 
 router = APIRouter(tags=["admin"])
 

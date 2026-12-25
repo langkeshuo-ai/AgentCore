@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Any
 
 from agentcore.config import settings
@@ -207,14 +208,22 @@ async def persist_turn_journal(
     # best-effort）。这里是所有回合路径（首轮 / 重答 / handoff / resume / salvage）写
     # 耐久 journal 的唯一汇点，故 span 树天然覆盖全路径。导出自身吞异常、绝不影响回合。
     if settings.observability_span_export_enabled:
-        from agentcore.runtime.spans import export_turn_spans
+        try:
+            from agentcore.runtime.spans import export_turn_spans
 
-        export_turn_spans(
-            entries,
-            trace_id=trace_id,
-            conversation_id=conversation_id,
-            message_id=message_id,
-        )
+            await asyncio.to_thread(
+                export_turn_spans,
+                entries,
+                trace_id=trace_id,
+                conversation_id=conversation_id,
+                message_id=message_id,
+            )
+        except Exception as e:  # noqa: BLE001 — observability must never break the turn
+            logger.warning(
+                "obs.span_export_failed",
+                message_id=message_id,
+                error=str(e),
+            )
 
     # Journal-only failure pack (error / degraded / unproductive). Same choke
     # point as span export; never waits on jsonl / query_trace; never raises.
@@ -222,7 +231,8 @@ async def persist_turn_journal(
         try:
             from agentcore.runtime.journal.failure_pack import write_journal_failure_pack
 
-            write_journal_failure_pack(
+            await asyncio.to_thread(
+                write_journal_failure_pack,
                 entries,
                 message_id=message_id,
                 conversation_id=conversation_id,

@@ -1,4 +1,5 @@
 import { Badge, Button, EmptyHint, Select, Textarea } from "@/components/ui";
+import { errorMessage } from "@/lib/errMsg";
 import {
   foldLocalCliEvents,
   localCliQueueStatusLabel,
@@ -21,11 +22,6 @@ import {
 } from "@shared/local-cli-contract";
 import { Crosshair, Send, Square, Wrench, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useMemo, useState } from "react";
-
-function errorMessage(err: unknown): string {
-  if (err instanceof Error && err.message) return err.message;
-  return "本地 CLI 操作失败";
-}
 
 function mergeEvents(
   existing: readonly LocalCliEventRecord[],
@@ -137,7 +133,7 @@ export function LocalCliPane({
       })
       .catch((err) => {
         if (cancelled) return;
-        setError(errorMessage(err));
+        setError(errorMessage(err, "本地 CLI 操作失败"));
       });
     return () => {
       cancelled = true;
@@ -207,7 +203,7 @@ export function LocalCliPane({
       if (!result?.queued) setRunning(true);
       onSessionsChanged();
     } catch (err) {
-      setError(errorMessage(err));
+      setError(errorMessage(err, "本地 CLI 操作失败"));
     } finally {
       setSending(false);
     }
@@ -227,7 +223,7 @@ export function LocalCliPane({
       setQueuePauseReason(snapshot.pauseReason ?? null);
       onSessionsChanged();
     } catch (err) {
-      setError(errorMessage(err));
+      setError(errorMessage(err, "本地 CLI 操作失败"));
     }
   }
 
@@ -245,7 +241,7 @@ export function LocalCliPane({
       setQueuePauseReason(snapshot.pauseReason ?? null);
       onSessionsChanged();
     } catch (err) {
-      setError(errorMessage(err));
+      setError(errorMessage(err, "本地 CLI 操作失败"));
     }
   }
 
@@ -257,7 +253,7 @@ export function LocalCliPane({
       const stopped = await api.stopTurn(sessionId);
       if (!stopped) setRunning(false);
     } catch (err) {
-      setError(errorMessage(err));
+      setError(errorMessage(err, "本地 CLI 操作失败"));
     } finally {
       setStopping(false);
     }
@@ -285,7 +281,7 @@ export function LocalCliPane({
       if (recall) setDraft(cancelled.prompt);
       onSessionsChanged();
     } catch (err) {
-      setError(errorMessage(err));
+      setError(errorMessage(err, "本地 CLI 操作失败"));
     }
   }
 
@@ -310,7 +306,7 @@ export function LocalCliPane({
       onSessionsChanged();
       onSelectSession(result.session.session.id);
     } catch (err) {
-      setError(errorMessage(err));
+      setError(errorMessage(err, "本地 CLI 操作失败"));
     } finally {
       setBusyAction(null);
     }
@@ -326,7 +322,7 @@ export function LocalCliPane({
       onSessionsChanged();
       onSelectSession(result.session.session.id);
     } catch (err) {
-      setError(errorMessage(err));
+      setError(errorMessage(err, "本地 CLI 操作失败"));
     } finally {
       setBusyAction(null);
     }
@@ -344,7 +340,7 @@ export function LocalCliPane({
       await refreshDetail();
       onSessionsChanged();
     } catch (err) {
-      setError(errorMessage(err));
+      setError(errorMessage(err, "本地 CLI 操作失败"));
     } finally {
       setBusyAction(null);
     }
@@ -361,7 +357,7 @@ export function LocalCliPane({
       await refreshDetail();
       onSessionsChanged();
     } catch (err) {
-      setError(errorMessage(err));
+      setError(errorMessage(err, "本地 CLI 操作失败"));
     } finally {
       setBusyAction(null);
     }
@@ -378,7 +374,7 @@ export function LocalCliPane({
       onSessionsChanged();
       onClose();
     } catch (err) {
-      setError(errorMessage(err));
+      setError(errorMessage(err, "本地 CLI 操作失败"));
     } finally {
       setBusyAction(null);
     }

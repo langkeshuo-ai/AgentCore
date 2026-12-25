@@ -1,9 +1,7 @@
 import { useFloatWindowProjectionConsumer } from "@/components/layout/DesktopFloatWindowBridge";
-import {
-  SidePanelSurfaceBody,
-  sidePanelFloatTitle,
-} from "@/components/layout/SidePanelSurfaceBody";
+import { SidePanelSurfaceBody } from "@/components/layout/SidePanelSurfaceBody";
 import { WindowControls } from "@/components/layout/WindowControls";
+import { sidePanelFloatTitle } from "@/components/layout/sidePanelFloatTitle";
 import { isMac, macTitleBarInsetClass } from "@/lib/platform";
 import { useApplyTheme } from "@/lib/theme";
 import { useApplyAppearance } from "@/lib/useApplyAppearance";

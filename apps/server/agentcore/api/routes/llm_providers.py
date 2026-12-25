@@ -5,8 +5,11 @@ remove, and connectivity-test each. Account default combination is under
 ``/users/me/assemblies``.
 """
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import AuthUser, get_db
 from agentcore.api.schemas import (
@@ -19,6 +22,9 @@ from agentcore.api.schemas import (
 from agentcore.core.logging import get_logger
 from agentcore.llm.provider_service import LlmProviderService, LlmProvidersView
 from agentcore.llm.provider_service import LlmProviderView as ServiceProviderView
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = get_logger(__name__)
 

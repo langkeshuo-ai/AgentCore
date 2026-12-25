@@ -58,6 +58,8 @@ import {
   toRecordTurnBody,
   toolFailuresFromJournal,
 } from "../outbox-writeback";
+import { logDesktop } from "../log-service";
+import { isLocalTurnOccupied } from "../outbox/projection";
 
 const dir = () => outboxDir();
 
@@ -1631,6 +1633,7 @@ describe("isSafeOutboxId (F3)", () => {
 describe("local-turn lease heartbeat", () => {
   beforeEach(() => {
     h.bearerPostJson.mockReset();
+    vi.mocked(logDesktop).mockClear();
     resetLocalTurnProjectionForTests();
   });
 
@@ -1656,6 +1659,86 @@ describe("local-turn lease heartbeat", () => {
       h.bearerPostJson.mockClear();
       await vi.advanceTimersByTimeAsync(LOCAL_TURN_LEASE_HEARTBEAT_MS);
       expect(h.bearerPostJson).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      resetLocalTurnProjectionForTests();
+    }
+  });
+
+  it("clears occupied and stops timer on 404", async () => {
+    vi.useFakeTimers();
+    try {
+      h.bearerPostJson.mockResolvedValue({
+        ok: false,
+        status: 404,
+        body: { error: { message: "对话不存在" } },
+      });
+      noteOccupiedLocalTurn("u-hb-404", {
+        conversationId: "c1",
+        messageId: "22222222-2222-4222-8222-222222222222",
+      });
+      expect(isLocalTurnOccupied("u-hb-404")).toBe(true);
+      await vi.advanceTimersByTimeAsync(LOCAL_TURN_LEASE_HEARTBEAT_MS);
+      expect(h.bearerPostJson).toHaveBeenCalledTimes(1);
+      expect(isLocalTurnOccupied("u-hb-404")).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(LOCAL_TURN_LEASE_HEARTBEAT_MS * 3);
+      expect(h.bearerPostJson).toHaveBeenCalledTimes(1);
+      expect(logDesktop).toHaveBeenCalledWith({
+        level: "warn",
+        event: "outbox.local_turn_heartbeat_stopped",
+        fields: {
+          conversation_id: "c1",
+          user_message_id: "u-hb-404",
+          status: 404,
+        },
+      });
+    } finally {
+      vi.useRealTimers();
+      resetLocalTurnProjectionForTests();
+    }
+  });
+
+  it("keeps occupied and retries on 500", async () => {
+    vi.useFakeTimers();
+    try {
+      h.bearerPostJson.mockResolvedValue({
+        ok: false,
+        status: 500,
+        body: {},
+      });
+      noteOccupiedLocalTurn("u-hb-500", {
+        conversationId: "c1",
+        messageId: "22222222-2222-4222-8222-222222222222",
+      });
+      await vi.advanceTimersByTimeAsync(LOCAL_TURN_LEASE_HEARTBEAT_MS);
+      expect(h.bearerPostJson).toHaveBeenCalledTimes(1);
+      expect(isLocalTurnOccupied("u-hb-500")).toBe(true);
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+      await vi.advanceTimersByTimeAsync(LOCAL_TURN_LEASE_HEARTBEAT_MS);
+      expect(h.bearerPostJson).toHaveBeenCalledTimes(2);
+      expect(isLocalTurnOccupied("u-hb-500")).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      resetLocalTurnProjectionForTests();
+    }
+  });
+
+  it("keeps occupied and retries on network error", async () => {
+    vi.useFakeTimers();
+    try {
+      h.bearerPostJson.mockRejectedValue(new Error("offline"));
+      noteOccupiedLocalTurn("u-hb-net", {
+        conversationId: "c1",
+        messageId: "22222222-2222-4222-8222-222222222222",
+      });
+      await vi.advanceTimersByTimeAsync(LOCAL_TURN_LEASE_HEARTBEAT_MS);
+      expect(h.bearerPostJson).toHaveBeenCalledTimes(1);
+      expect(isLocalTurnOccupied("u-hb-net")).toBe(true);
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+      await vi.advanceTimersByTimeAsync(LOCAL_TURN_LEASE_HEARTBEAT_MS);
+      expect(h.bearerPostJson).toHaveBeenCalledTimes(2);
+      expect(isLocalTurnOccupied("u-hb-net")).toBe(true);
     } finally {
       vi.useRealTimers();
       resetLocalTurnProjectionForTests();

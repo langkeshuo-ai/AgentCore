@@ -4,8 +4,11 @@
 The model columns live on the assembly. A conversation stores only ``assembly_id``.
 """
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import AuthUser, get_db
 from agentcore.api.schemas import (
@@ -17,12 +20,14 @@ from agentcore.api.schemas import (
     UpdateLlmModelProfileRequest,
 )
 from agentcore.core.logging import get_logger
-from agentcore.db.repositories import UserRepository
 from agentcore.llm.model_profiles import (
     LlmModelProfileService,
     ModelProfileView,
     ProfileSlot,
 )
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = get_logger(__name__)
 
@@ -70,6 +75,8 @@ async def list_model_profiles(
     service: LlmModelProfileService = Depends(get_profile_service),
     session: AsyncSession = Depends(get_db),
 ):
+    from agentcore.db.repositories import UserRepository
+
     views = await service.list_profiles(user.user_id)
     u = await UserRepository(session).get_by_id(user.user_id)
     default_id = getattr(u, "default_assembly_id", None) if u else None

@@ -276,13 +276,15 @@ def recency_keep_index(
     starts = _user_led_starts(batch)
     if not starts:
         return n
-    keep_from = starts[-1]
-    used = sum(estimate_message_tokens(m, journals) for m in batch[keep_from:])
     budget = max(0, token_budget)
+    keep_from = starts[-1]
+    used = 0
+    for index in range(keep_from, n):
+        used += estimate_message_tokens(batch[index], journals)
     for start in reversed(starts[:-1]):
-        turn_tokens = sum(
-            estimate_message_tokens(m, journals) for m in batch[start:keep_from]
-        )
+        turn_tokens = 0
+        for index in range(start, keep_from):
+            turn_tokens += estimate_message_tokens(batch[index], journals)
         if used + turn_tokens > budget:
             break
         used += turn_tokens

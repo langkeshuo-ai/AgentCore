@@ -17,15 +17,12 @@ every node view so the UI can show and undo the mark.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import AuthUser, get_db, get_document_repo
-from agentcore.db.models import Document
-from agentcore.db.repositories import DocumentRepository, SkillStoreRepository
 from agentcore.documents.frontmatter import (
     FrontmatterEditError,
     FrontmatterError,
@@ -34,12 +31,13 @@ from agentcore.documents.frontmatter import (
     set_entry_frontmatter,
 )
 from agentcore.documents.write_guards import is_ai_core_memory_leaf
-from agentcore.memory import memory_version
-from agentcore.memory.always_quota import (
-    always_entry_chars,
-    check_always_write,
-    measure_always_usage,
-)
+from agentcore.memory.store import memory_version
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.models import Document
+    from agentcore.db.repositories import DocumentRepository
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -143,6 +141,7 @@ def _always_chars(doc: Document) -> int | None:
         return None
     if getattr(doc, "disputed_at", None) is not None:
         return None
+    from agentcore.memory.always_quota import always_entry_chars
     from agentcore.memory.rule_resolve import counts_as_always_content
 
     if not counts_as_always_content(doc.content or ""):
@@ -238,6 +237,8 @@ async def get_always_quota(
     repo: DocumentRepository = Depends(get_document_repo),
 ) -> AlwaysQuotaView:
     """Always-pool usage for the injection context (global + optional project)."""
+    from agentcore.memory.always_quota import measure_always_usage
+
     usage = await measure_always_usage(repo, user.user_id, folder_id=folder_id)
     return AlwaysQuotaView(
         used_chars=usage.used_chars,
@@ -289,6 +290,8 @@ async def create_document(
         role=body.role, kind=body.kind, apply_mode=body.apply_mode, content=body.content
     )
     if is_always:
+        from agentcore.memory.always_quota import check_always_write
+
         decision = await check_always_write(
             repo,
             user.user_id,
@@ -355,6 +358,7 @@ async def update_document_content(
 
     quota_warning: str | None = None
     if doc.kind == "document" and not doc.ai_maintained:
+        from agentcore.memory.always_quota import check_always_write
         from agentcore.memory.rule_resolve import counts_as_always_content
 
         new_is_always = counts_as_always_content(body.content)
@@ -438,6 +442,8 @@ async def patch_document(
         if counts_as_always_content(preview) and not (
             current.apply_mode == "always" or counts_as_always_content(current.content or "")
         ):
+            from agentcore.memory.always_quota import check_always_write
+
             decision = await check_always_write(
                 repo,
                 user.user_id,
@@ -492,5 +498,7 @@ async def delete_document(
     ok = await repo.soft_delete(document_id, user_id=user.user_id)
     if not ok:
         raise HTTPException(status_code=404, detail="document not found")
+    from agentcore.db.repositories import SkillStoreRepository
+
     await SkillStoreRepository(session).delete_orphan_installs(user.user_id)
     return DocumentWriteResult(ok=True, version=memory_version(""))

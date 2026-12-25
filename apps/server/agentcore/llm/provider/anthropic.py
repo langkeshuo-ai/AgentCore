@@ -12,6 +12,7 @@ from agentcore.core.errors import (
     LLMClientClosedError,
     LLMError,
     LLMInvalidResponseError,
+    LLMRateLimitError,
     LLMTimeoutError,
     LLMUpstreamError,
     is_llm_client_closed_error,
@@ -40,6 +41,7 @@ from agentcore.llm.http_pool import acquire_llm_http_client, peek_llm_http_clien
 from agentcore.llm.provider.anthropic_messages import (
     ANTHROPIC_VERSION,
     AnthropicSseAssembler,
+    _anthropic_error_message,
     build_messages_payload,
     parse_unary_message,
     usage_from_anthropic,
@@ -49,8 +51,11 @@ from agentcore.llm.provider.openai_compatible import (
     _INITIAL_BACKOFF,
     _IO_ATTEMPT_CEILING,
     _MAX_RETRIES,
+    _RATE_LIMIT_MAX_RETRIES,
     _leaf_http_headers,
     _outbound_call_headers,
+    _parse_retry_after,
+    _retry_wait,
 )
 from agentcore.llm.provider.protocol import (
     BACKOFF_MULTIPLIER,
@@ -77,7 +82,15 @@ class AnthropicMessagesProvider:
         extra_headers: dict[str, str] | None = None,
         display_name: str | None = None,
         vendor_id: str = "",
+        provider_id: str | None = None,
     ) -> None:
+        from agentcore.config.local import is_local_mode
+        from agentcore.llm.magpie import MagpieError, require_local_egress
+
+        if is_local_mode() and (name != "user" or not provider_id):
+            raise MagpieError("policy_blocked", "原生协议需要明确选择自建服务商。")
+        require_local_egress(name=name, base_url=base_url, api_key=api_key, provider_id=provider_id)
+        self._provider_id = provider_id
         self._name = name
         shown = (display_name or "").strip()
         if shown:
@@ -115,6 +128,7 @@ class AnthropicMessagesProvider:
             extra_headers=self._extra_headers,
             display_name=self._display_name,
             vendor_id=self._vendor_id,
+            provider_id=self._provider_id,
         )
 
     def _ensure_client_open(self) -> None:
@@ -159,6 +173,7 @@ class AnthropicMessagesProvider:
         scenario: str,
         payload: dict | None,
         retry_ceiling: float | None,
+        backoff: float = _INITIAL_BACKOFF,
     ) -> None:
         if status_code < 400:
             return
@@ -166,17 +181,13 @@ class AnthropicMessagesProvider:
             overlay = opencode_typed_rate_limit_message(
                 body, platform=self._name == "platform"
             )
-            retry_after = headers.get("retry-after") if headers is not None else None
-            seconds: float | None = None
-            if retry_after:
-                try:
-                    seconds = float(retry_after)
-                except ValueError:
-                    seconds = None
+            raw_retry_after = headers.get("retry-after") if headers is not None else None
+            cooldown = _parse_retry_after(raw_retry_after, backoff)
             err = upstream_rate_limit_error(
-                seconds,
+                cooldown.seconds,
                 credential_source="platform" if self._name == "platform" else "user",
                 retry_ceiling=retry_ceiling,
+                retry_after_source=cooldown.source,
             )
             if overlay:
                 err.message = overlay
@@ -300,6 +311,7 @@ class AnthropicMessagesProvider:
                         scenario=request.scenario,
                         payload=payload,
                         retry_ceiling=ceiling,
+                        backoff=backoff,
                     )
                     async for line in response.aiter_lines():
                         for chunk in assembler.feed_line(line):
@@ -327,8 +339,31 @@ class AnthropicMessagesProvider:
                 )
                 await asyncio.sleep(backoff)
                 backoff *= BACKOFF_MULTIPLIER
-            except LLMError:
-                raise
+            except LLMError as e:
+                last_error = e
+                if isinstance(e, LLMRateLimitError):
+                    max_attempts = _RATE_LIMIT_MAX_RETRIES
+                elif e.retryable:
+                    max_attempts = _MAX_RETRIES
+                else:
+                    raise
+                if yielded or not e.retryable or attempt + 1 >= max_attempts:
+                    raise
+                wait = (
+                    _retry_wait(e.retry_after, backoff, ceiling=ceiling)
+                    if isinstance(e, LLMRateLimitError)
+                    else backoff
+                )
+                logger.info(
+                    "llm.call_retried",
+                    provider=self._name,
+                    attempt=attempt + 1,
+                    wait_sec=wait,
+                    stream=True,
+                    reason=type(e).__name__,
+                )
+                await asyncio.sleep(wait)
+                backoff *= BACKOFF_MULTIPLIER
             except httpx.TimeoutException as e:
                 raise_if_task_cancelled(e)
                 last_error = LLMTimeoutError(f"连接 {self._display_name} 超时，请检查网络后重试")
@@ -381,6 +416,7 @@ class AnthropicMessagesProvider:
                     scenario=scenario,
                     payload=payload,
                     retry_ceiling=ceiling,
+                    backoff=backoff,
                 )
                 try:
                     data = response.json()
@@ -390,6 +426,8 @@ class AnthropicMessagesProvider:
                     ) from e
                 if not isinstance(data, dict):
                     raise LLMInvalidResponseError(f"{self._display_name} 响应格式无效")
+                if data.get("error") or data.get("type") == "error":
+                    raise LLMError(_anthropic_error_message(data))
                 return data
             except LLMUpstreamError as e:
                 last_error = e
@@ -397,8 +435,31 @@ class AnthropicMessagesProvider:
                     raise
                 await asyncio.sleep(backoff)
                 backoff *= BACKOFF_MULTIPLIER
-            except LLMError:
-                raise
+            except LLMError as e:
+                last_error = e
+                if isinstance(e, LLMRateLimitError):
+                    max_attempts = _RATE_LIMIT_MAX_RETRIES
+                elif e.retryable:
+                    max_attempts = _MAX_RETRIES
+                else:
+                    raise
+                if not e.retryable or attempt + 1 >= max_attempts:
+                    raise
+                wait = (
+                    _retry_wait(e.retry_after, backoff, ceiling=ceiling)
+                    if isinstance(e, LLMRateLimitError)
+                    else backoff
+                )
+                logger.info(
+                    "llm.call_retried",
+                    provider=self._name,
+                    attempt=attempt + 1,
+                    wait_sec=wait,
+                    stream=False,
+                    reason=type(e).__name__,
+                )
+                await asyncio.sleep(wait)
+                backoff *= BACKOFF_MULTIPLIER
             except httpx.TimeoutException as e:
                 raise_if_task_cancelled(e)
                 last_error = LLMTimeoutError(f"连接 {self._display_name} 超时，请检查网络后重试")

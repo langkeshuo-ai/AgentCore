@@ -212,6 +212,22 @@ class FolderRepository:
         )
         return result.scalar_one_or_none()
 
+    async def get_by_ids_unscoped(
+        self, folder_ids: Sequence[str]
+    ) -> dict[str, Folder]:
+        """Cross-owner batch fetch for trusted internal callers (shared desks).
+
+        Batch sibling of :meth:`get_by_id_unscoped` — same live-only filter,
+        keyed by id. Missing/deleted ids are absent from the map.
+        """
+        ids = list(dict.fromkeys(folder_ids))
+        if not ids:
+            return {}
+        result = await self._session.execute(
+            select(Folder).where(Folder.id.in_(ids), Folder.deleted_at.is_(None))
+        )
+        return {row.id: row for row in result.scalars().all()}
+
     async def list_by_user(self, user_id: str) -> Sequence[Folder]:
         """A user's live folders, in creation order (sidebar group order)."""
         result = await self._session.execute(

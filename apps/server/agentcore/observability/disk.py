@@ -27,6 +27,7 @@ logger = get_logger(__name__)
 
 HIGH_WATERMARK_PCT = 80.0
 ALERT_INTERVAL_S = 10.0
+HIGH_WATERMARK_INTERVAL_S = 300.0
 _MOUNTINFO_PATH = Path("/proc/self/mountinfo")
 
 # Filesystems whose ``statvfs`` is a container/kernel construct, not the host
@@ -263,12 +264,14 @@ def probe_disk(
     return _worse(primary, _sample_target(root_target))
 
 
-def _due(last_mono: float | None, now: float) -> bool:
-    return last_mono is None or (now - last_mono) >= ALERT_INTERVAL_S
+def _due(
+    last_mono: float | None, now: float, interval_s: float = ALERT_INTERVAL_S
+) -> bool:
+    return last_mono is None or (now - last_mono) >= interval_s
 
 
 def _maybe_alert(sample: DiskSample, *, now_mono: float | None = None) -> None:
-    """First crossing / failure always logs; repeats at most every 10s."""
+    """First crossing / failure always logs; repeats are rate-limited."""
     global _high_active, _high_last_mono, _high_suppressed
     global _fail_last_mono, _fail_suppressed
     now = mono_now() if now_mono is None else now_mono
@@ -297,7 +300,7 @@ def _maybe_alert(sample: DiskSample, *, now_mono: float | None = None) -> None:
         _high_last_mono = None
         _high_suppressed = 0
         return
-    if _high_active and not _due(_high_last_mono, now):
+    if _high_active and not _due(_high_last_mono, now, HIGH_WATERMARK_INTERVAL_S):
         _high_suppressed += 1
         return
     logger.warning(

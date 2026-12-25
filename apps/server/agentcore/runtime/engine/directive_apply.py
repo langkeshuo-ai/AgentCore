@@ -120,15 +120,18 @@ async def apply_loop_directive(
     """Dispatch Return / Finalize / Rework / Continue for one round."""
     match directive:
         case Return(finish_reason=fr, extra_content=extra):
+            # Worker LLM failures close through run_failed / coordination; a
+            # turn-level SSE error would fail the captain's whole turn.
             if outcome.llm_failed:
-                sink.emit(
-                    error_event(
-                        outcome.error_code or "",
-                        outcome.error_message or "",
-                        context=outcome.error_context,
+                if role != "worker":
+                    sink.emit(
+                        error_event(
+                            outcome.error_code or "",
+                            outcome.error_message or "",
+                            context=outcome.error_context,
+                        )
                     )
-                )
-            elif fr is FinishReason.DEGRADED:
+            elif fr is FinishReason.DEGRADED and role != "worker":
                 # Sole user-facing surface for empty-response degraded: SSE error
                 # with LLM_EMPTY_RESPONSE (not LLM_ERROR). Clients suppress the
                 # finish chip when this card is present — finish_reason stays

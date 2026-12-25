@@ -4,6 +4,7 @@ import {
   hasWindowControls,
 } from "@/lib/capabilities";
 import { setComposerChannelPreference } from "@/lib/composerChannelPreference";
+import { isLocalDeployment } from "@/lib/deployment";
 import {
   CURRENT_SCHEME_ID,
   getSchemeId,
@@ -113,6 +114,7 @@ export interface PaletteCommand {
  * theme stay accurate) plus the router's navigate. */
 export interface CommandContext {
   navigate: NavigateFunction;
+  local?: boolean;
   theme: "light" | "dark" | "system";
   sidebarCollapsed: boolean;
   /**
@@ -822,7 +824,9 @@ export function buildPaletteCommands(ctx: CommandContext): PaletteCommand[] {
 
   return commands.filter(
     (cmd) =>
-      !isNarrowHiddenPaletteId(cmd.id, { restrictNarrow, forceLightTheme }),
+      !isNarrowHiddenPaletteId(cmd.id, { restrictNarrow, forceLightTheme }) &&
+      (!(ctx.local ?? isLocalDeployment()) ||
+        !["nav-messages", "nav-settings-subscription"].includes(cmd.id)),
   );
 }
 

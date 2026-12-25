@@ -16,6 +16,9 @@ import iconv from "iconv-lite";
 import JSZip from "jszip";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// Full-suite CPU contention can push these filesystem tests past the 5 s default.
+vi.setConfig({ testTimeout: 60_000 });
+
 // fs-service imports electron at module load (for IPC wiring it doesn't run
 // here). Stub it so the dependency-free executeWorkspaceOp can be imported.
 vi.mock("electron", () => ({

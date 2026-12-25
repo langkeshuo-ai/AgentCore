@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends
 
-from agentcore.api.cost_view import cost_breakdown
 from agentcore.api.dependencies import (
     AdminUser,
     get_cost_event_repo,
@@ -21,13 +21,13 @@ from agentcore.api.schemas import (
     TurnMetricLine,
 )
 from agentcore.config import settings
-from agentcore.db.base import database_ready
-from agentcore.db.repositories import (
-    CostEventRepository,
-    TurnMetricsRepository,
-    UserRepository,
-)
-from agentcore.messaging.hub import default_chat_hub
+
+if TYPE_CHECKING:
+    from agentcore.db.repositories import (
+        CostEventRepository,
+        TurnMetricsRepository,
+        UserRepository,
+    )
 
 router = APIRouter(tags=["admin"])
 
@@ -52,6 +52,10 @@ async def overview(
     pages) plus one extra metric — distinct active users today. Each error row
     carries its ``conversation_id`` to drill into 会话复盘.
     """
+    from agentcore.api.cost_view import cost_breakdown
+    from agentcore.db.base import database_ready
+    from agentcore.messaging.hub import default_chat_hub
+
     now = datetime.now(UTC)
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     week_start = day_start - timedelta(days=_TREND_DAYS - 1)

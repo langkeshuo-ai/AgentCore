@@ -11,6 +11,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+from agentcore.core.errors import LLMError
 from agentcore.llm.provider.protocol import (
     LLMChunk,
     LLMContent,
@@ -30,6 +31,23 @@ from agentcore.llm.tool_arguments import coerce_openai_tool_arguments
 
 def _as_dict(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
+
+
+def _anthropic_error_message(data: dict[str, Any]) -> str:
+    error = data.get("error")
+    if isinstance(error, dict):
+        message = error.get("message")
+        if isinstance(message, str) and message.strip():
+            return message.strip()
+        kind = error.get("type")
+        if isinstance(kind, str) and kind.strip():
+            return kind.strip()
+    elif isinstance(error, str) and error.strip():
+        return error.strip()
+    message = data.get("message")
+    if isinstance(message, str) and message.strip():
+        return message.strip()
+    return "上游 Anthropic 调用失败"
 
 
 # Anthropic requires max_tokens. Chat profiles often leave it unset.
@@ -392,6 +410,8 @@ class AnthropicSseAssembler:
         return self._on_event(kind, data)
 
     def _on_event(self, kind: str, data: dict[str, Any]) -> list[LLMChunk]:
+        if kind == "error" or data.get("error"):
+            raise LLMError(_anthropic_error_message(data))
         if kind == "message_start":
             message = _as_dict(data.get("message"))
             self.model = str(message.get("model") or self.model)

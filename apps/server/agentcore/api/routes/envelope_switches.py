@@ -4,16 +4,22 @@ The account routes read and write the starred assembly. A conversation route
 writes the assembly that conversation points at.
 """
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from agentcore.api.dependencies import AuthUser, get_conversation_repo, get_user_repo
 from agentcore.core.errors import NotFoundError, ValidationError
-from agentcore.db.repositories import ConversationRepository, UserRepository
 from agentcore.runtime.context.envelope_switches import (
     PROJECTIONS,
     normalize_omitted_projections,
 )
+
+if TYPE_CHECKING:
+    from agentcore.db.repositories import ConversationRepository, UserRepository
 
 router = APIRouter(tags=["envelope-switches"])
 
@@ -53,6 +59,7 @@ def _view(raw: object) -> EnvelopeSwitchboardView:
 
 async def _starred_omissions(session: object, user_id: str) -> list:
     from agentcore.db.models import LlmModelProfile
+    from agentcore.db.repositories import UserRepository
 
     user = await UserRepository(session).get_by_id(user_id)  # type: ignore[arg-type]
     aid = getattr(user, "default_assembly_id", None) if user else None

@@ -89,7 +89,9 @@ async def test_find_prefers_origin_device_over_most_recent():
     """The turn's own device wins; recency only breaks ties without one."""
     hub = FulfillerHub()
     older = hub.register("u1", "d1", caps=["workspace"], roots=["r1"])
-    await asyncio.sleep(0.01)
+    # Windows monotonic ticks are ~15.6 ms; sleep past one tick so recency is
+    # decided by registered_at rather than a same-tick tiebreak.
+    await asyncio.sleep(0.05)
     newer = hub.register("u1", "d2", caps=["workspace"], roots=["r1"])
 
     assert hub.find("u1", root_id="r1", channel="workspace") is newer
@@ -105,7 +107,9 @@ async def test_find_falls_back_to_most_recent_when_origin_is_gone():
     """Preference only — an offline origin must not blank out find() without require_origin."""
     hub = FulfillerHub()
     hub.register("u1", "d1", caps=["host"], roots=[])
-    await asyncio.sleep(0.01)
+    # Windows monotonic ticks are ~15.6 ms; sleep past one tick so recency is
+    # decided by registered_at rather than a same-tick tiebreak.
+    await asyncio.sleep(0.05)
     newer = hub.register("u1", "d2", caps=["host"], roots=[])
 
     assert (

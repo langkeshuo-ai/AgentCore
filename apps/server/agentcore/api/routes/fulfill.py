@@ -22,18 +22,15 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Depends, Header, Query
-from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import StreamingResponse
 
 from agentcore.api.dependencies import AuthUser, get_db
 from agentcore.api.sse import release_request_db_before_sse
 from agentcore.core.errors import ValidationError
 from agentcore.core.logging import get_logger
-from agentcore.db.repositories import PausedTurnRepository
-from agentcore.db.repositories.external_grants import ExternalGrantRepository
 from agentcore.fulfill.hub import (
     FULFILL_CHANNELS,
     FulfillerHub,
@@ -44,13 +41,38 @@ from agentcore.fulfill.user_signal import (
     attention_snapshot_frame,
     turn_activity_snapshot_frame,
 )
-from agentcore.runtime.leases import list_fresh_conversation_ids_for_user
 from agentcore.runtime.turn.queue import turn_queue
 from agentcore.runtime.turn.runs import turn_runs
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/fulfill", tags=["fulfill"])
+
+
+class _LazyPausedTurnRepository:
+    def __call__(self, session: AsyncSession):
+        from agentcore.db.repositories import PausedTurnRepository
+
+        return PausedTurnRepository(session)
+
+
+PausedTurnRepository = _LazyPausedTurnRepository()
+
+
+async def list_fresh_conversation_ids_for_user(
+    user_id: str,
+    *,
+    session: AsyncSession | None = None,
+    after: datetime | None = None,
+) -> list[str]:
+    from agentcore.runtime.leases import list_fresh_conversation_ids_for_user as _impl
+
+    return await _impl(user_id, session=session, after=after)
 
 # Idle gap after which a heartbeat comment is sent (keep proxies / NAT warm).
 _HEARTBEAT_SECONDS = 25.0
@@ -79,6 +101,8 @@ async def _bound_grant_roots(
     a reconnect. Read before ``release_request_db_before_sse`` — the request's
     DB session is returned to the pool before the stream body starts.
     """
+    from agentcore.db.repositories.external_grants import ExternalGrantRepository
+
     roots = await ExternalGrantRepository(session).list_root_ids_for_device(
         user_id=user_id, device_id=device_id
     )

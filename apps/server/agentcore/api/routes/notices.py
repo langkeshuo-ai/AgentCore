@@ -4,11 +4,17 @@
 - ``POST /v1/notices/{id}/dismiss``    dismiss (once); never → 409; idempotent
 """
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends, HTTPException, Response
 
 from agentcore.api.dependencies import AuthUser, get_notice_repo
 from agentcore.api.schemas import ActiveNotice, ActiveNoticesResponse
-from agentcore.db.repositories.notices import ProductNoticeRepository
+
+if TYPE_CHECKING:
+    from agentcore.db.repositories.notices import ProductNoticeRepository
 
 router = APIRouter(prefix="/notices", tags=["notices"])
 

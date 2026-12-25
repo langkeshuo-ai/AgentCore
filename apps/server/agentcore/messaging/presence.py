@@ -6,8 +6,6 @@ with the subject — never a site-wide broadcast. Not persisted (消息IM.md P1)
 """
 
 from agentcore.core.logging import get_logger
-from agentcore.db.base import async_session_factory
-from agentcore.db.repositories import ChatRepository
 from agentcore.messaging.hub import ChatHub, default_chat_hub
 
 logger = get_logger(__name__)
@@ -20,6 +18,9 @@ def presence_event(*, user_id: str, online: bool) -> dict:
 
 async def list_presence_audience(user_id: str) -> list[str]:
     """User ids that share ≥1 chat with ``user_id`` (excludes the subject)."""
+    from agentcore.db.base import async_session_factory
+    from agentcore.db.repositories import ChatRepository
+
     async with async_session_factory() as session:
         return await ChatRepository(session).list_co_member_ids(user_id)
 

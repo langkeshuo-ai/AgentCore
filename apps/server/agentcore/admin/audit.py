@@ -1,10 +1,11 @@
 """Admin audit recording helper (操作审计 write path)."""
 
-from typing import Any
+from __future__ import annotations
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from typing import TYPE_CHECKING, Any
 
-from agentcore.db.repositories.admin_audit import AdminAuditRepository
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 
 async def record_admin_audit(
@@ -17,6 +18,8 @@ async def record_admin_audit(
     detail: dict[str, Any] | None = None,
 ) -> None:
     """Best-effort append of one privileged action. Call after the mutation succeeds."""
+    from agentcore.db.repositories.admin_audit import AdminAuditRepository
+
     await AdminAuditRepository(session).record(
         actor_id=actor_id,
         action=action,

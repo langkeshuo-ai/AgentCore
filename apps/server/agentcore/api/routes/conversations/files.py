@@ -1,10 +1,12 @@
 """Workspace files (bring files in / take results out: 文件进出·先上传)."""
 
+from __future__ import annotations
+
 import mimetypes
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse, Response
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import (
     AuthUser,
@@ -30,48 +32,54 @@ from agentcore.api.schemas import (
     WorkspaceWriteResult,
 )
 from agentcore.config import settings
-from agentcore.conversation.common import resolve_turn_file_workspace
 from agentcore.core.errors import NotFoundError, ValidationError
-from agentcore.db.models import Conversation
-from agentcore.db.repositories import ConversationRepository
-from agentcore.docs_export.workspace_export import (
-    ExportMarkdownError,
-    export_markdown_path,
-    export_markdown_to_pdf_path,
-)
-from agentcore.folders.desk import desk_workspace_user_id, resolve_folder_owner_user_id
-from agentcore.folders.placement import resolve_folder_placement
-from agentcore.storage._archive import ArchiveLimitError
-from agentcore.workspace.files import (
-    archive_filename,
-    copy_file,
-    create_dir,
-    delete_file,
-    list_files,
-    move_file,
-    raise_http_for_archive_limit,
-    raise_http_for_download_io,
-    read_file_for_edit,
-    resolve_download_file,
-    upload_file,
-    write_file_text,
-    zip_subtree_for_download,
-)
-from agentcore.workspace.git import CloneError, clone_repo
-from agentcore.workspace.locate import WorkspaceCoords, build_server_workspace
-from agentcore.workspace.protocol import (
-    AlreadyExists,
-    NotADirectory,
-    NotAFile,
-    NotUTF8,
-    OutsideWorkspace,
-    PathNotFound,
-    WorkspaceIOError,
-)
 
 from ._helpers import _get_owned_conversation, _require_conversation_write
 
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.models import Conversation
+    from agentcore.db.repositories import ConversationRepository
+    from agentcore.workspace.locate import WorkspaceCoords
+
 router = APIRouter(prefix="/conversations", tags=["conversations"])
+
+
+async def resolve_folder_placement(*args, **kwargs):
+    from agentcore.folders.placement import resolve_folder_placement as _impl
+
+    return await _impl(*args, **kwargs)
+
+
+async def resolve_folder_owner_user_id(*args, **kwargs):
+    from agentcore.folders.desk import resolve_folder_owner_user_id as _impl
+
+    return await _impl(*args, **kwargs)
+
+
+async def list_files(*args, **kwargs):
+    from agentcore.workspace.files import list_files as _impl
+
+    return await _impl(*args, **kwargs)
+
+
+async def upload_file(*args, **kwargs):
+    from agentcore.workspace.files import upload_file as _impl
+
+    return await _impl(*args, **kwargs)
+
+
+async def resolve_download_file(*args, **kwargs):
+    from agentcore.workspace.files import resolve_download_file as _impl
+
+    return await _impl(*args, **kwargs)
+
+
+async def zip_subtree_for_download(*args, **kwargs):
+    from agentcore.workspace.files import zip_subtree_for_download as _impl
+
+    return await _impl(*args, **kwargs)
 
 
 def _file_workspace_folder_id(conv: Conversation) -> str | None:
@@ -80,6 +88,8 @@ def _file_workspace_folder_id(conv: Conversation) -> str | None:
     Reuses :func:`resolve_turn_file_workspace` — never a second judgment. Does not
     change affiliation / sidebar / memory scope (``conv.folder_id`` stays birth).
     """
+    from agentcore.conversation.common import resolve_turn_file_workspace
+
     ws_folder_id, _ = resolve_turn_file_workspace(
         birth_folder_id=conv.folder_id,
         auto_desk_folder_id=getattr(conv, "auto_desk_folder_id", None),
@@ -96,6 +106,8 @@ async def _workspace_coords(
     service stays a pure function of ``(user, folder, placement, conversation)``,
     and the placement lookup rides this request's own session.
     """
+    from agentcore.folders.desk import desk_workspace_user_id
+
     folder_id = _file_workspace_folder_id(conv)
     placement = await resolve_folder_placement(folder_id, session=session)
     owner_id = await resolve_folder_owner_user_id(folder_id, session=session)
@@ -158,6 +170,8 @@ async def upload_workspace_file(
     if len(data) > max_bytes:
         raise ValidationError(f"文件超出 {max_bytes} 字节的上传上限")
 
+    from agentcore.workspace.protocol import OutsideWorkspace
+
     try:
         written = await upload_file(
             **await _workspace_coords(user.user_id, conv, session),
@@ -181,6 +195,12 @@ async def export_conversation_workspace_docx(
     session: AsyncSession = Depends(get_db),
 ):
     """Export a conversation-workspace Markdown file to a sibling ``.docx``."""
+    from agentcore.docs_export.workspace_export import (
+        ExportMarkdownError,
+        export_markdown_path,
+    )
+    from agentcore.workspace.locate import build_server_workspace
+
     conv = await _get_owned_conversation(conversation_id, user.user_id, conv_repo)
     await _require_conversation_write(conversation_id, user.user_id, session)
     try:
@@ -208,6 +228,12 @@ async def export_conversation_workspace_pdf(
     session: AsyncSession = Depends(get_db),
 ):
     """Export a conversation-workspace Markdown file to a sibling ``.pdf``."""
+    from agentcore.docs_export.workspace_export import (
+        ExportMarkdownError,
+        export_markdown_to_pdf_path,
+    )
+    from agentcore.workspace.locate import build_server_workspace
+
     conv = await _get_owned_conversation(conversation_id, user.user_id, conv_repo)
     await _require_conversation_write(conversation_id, user.user_id, session)
     try:
@@ -239,6 +265,9 @@ async def read_workspace_file_for_edit(
     Distinct from the raw-bytes download (preview, truncated): editing needs the whole
     file or a save would drop the tail.
     """
+    from agentcore.workspace.files import read_file_for_edit
+    from agentcore.workspace.protocol import NotAFile, NotUTF8, OutsideWorkspace, PathNotFound
+
     conv = await _get_owned_conversation(conversation_id, user.user_id, conv_repo)
     try:
         text, mtime_ms, eol = await read_file_for_edit(
@@ -278,6 +307,9 @@ async def write_workspace_file(
     if len(body.content.encode("utf-8")) > max_bytes:
         raise ValidationError(f"文件超出 {max_bytes} 字节的上传上限")
 
+    from agentcore.workspace.files import write_file_text
+    from agentcore.workspace.protocol import NotAFile, OutsideWorkspace
+
     try:
         ok, mtime_ms = await write_file_text(
             **await _workspace_coords(user.user_id, conv, session),
@@ -306,6 +338,14 @@ async def download_workspace_file(
     Panel download uses upload-aligned capacity + ``FileResponse`` — not the AI
     ``read_bytes`` 5 MiB gate.
     """
+    from agentcore.workspace.files import raise_http_for_download_io
+    from agentcore.workspace.protocol import (
+        NotAFile,
+        OutsideWorkspace,
+        PathNotFound,
+        WorkspaceIOError,
+    )
+
     conv = await _get_owned_conversation(conversation_id, user.user_id, conv_repo)
     try:
         file_path = await resolve_download_file(
@@ -342,6 +382,19 @@ async def download_workspace_archive(
     Independent of GET ``.../workspace/files/{path}`` (preview / single file).
     Capacity is the panel upload ceiling, not snapshot retention.
     """
+    from agentcore.storage._archive import ArchiveLimitError
+    from agentcore.workspace.files import (
+        archive_filename,
+        raise_http_for_archive_limit,
+        raise_http_for_download_io,
+    )
+    from agentcore.workspace.protocol import (
+        NotADirectory,
+        OutsideWorkspace,
+        PathNotFound,
+        WorkspaceIOError,
+    )
+
     conv = await _get_owned_conversation(conversation_id, user.user_id, conv_repo)
     try:
         data = await zip_subtree_for_download(
@@ -376,6 +429,9 @@ async def delete_workspace_file(
     session: AsyncSession = Depends(get_db),
 ):
     """Delete a file or directory from the conversation's scratch workspace."""
+    from agentcore.workspace.files import delete_file
+    from agentcore.workspace.protocol import OutsideWorkspace, PathNotFound
+
     conv = await _get_owned_conversation(conversation_id, user.user_id, conv_repo)
     await _require_conversation_write(conversation_id, user.user_id, session)
     try:
@@ -399,6 +455,9 @@ async def move_workspace_file(
     session: AsyncSession = Depends(get_db),
 ):
     """Move/rename a file or directory within the conversation's scratch workspace."""
+    from agentcore.workspace.files import move_file
+    from agentcore.workspace.protocol import AlreadyExists, OutsideWorkspace, PathNotFound
+
     conv = await _get_owned_conversation(conversation_id, user.user_id, conv_repo)
     await _require_conversation_write(conversation_id, user.user_id, session)
     try:
@@ -425,6 +484,14 @@ async def copy_workspace_file(
     session: AsyncSession = Depends(get_db),
 ):
     """Copy a file or directory within the conversation's scratch workspace."""
+    from agentcore.workspace.files import copy_file
+    from agentcore.workspace.protocol import (
+        AlreadyExists,
+        OutsideWorkspace,
+        PathNotFound,
+        WorkspaceIOError,
+    )
+
     conv = await _get_owned_conversation(conversation_id, user.user_id, conv_repo)
     await _require_conversation_write(conversation_id, user.user_id, session)
     try:
@@ -453,6 +520,9 @@ async def create_workspace_dir(
     session: AsyncSession = Depends(get_db),
 ):
     """Create a directory in the conversation's scratch workspace."""
+    from agentcore.workspace.files import create_dir
+    from agentcore.workspace.protocol import AlreadyExists, OutsideWorkspace
+
     conv = await _get_owned_conversation(conversation_id, user.user_id, conv_repo)
     await _require_conversation_write(conversation_id, user.user_id, session)
     try:
@@ -479,6 +549,7 @@ async def clone_repo_into_workspace(
     conv = await _get_owned_conversation(conversation_id, user.user_id, conv_repo)
     await _require_conversation_write(conversation_id, user.user_id, session)
     from agentcore.db.base import async_session_factory
+    from agentcore.workspace.git import CloneError, clone_repo
     from agentcore.workspace.git_credentials import load_git_auth
 
     auth = None

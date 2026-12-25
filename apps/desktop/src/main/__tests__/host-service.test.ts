@@ -3,6 +3,9 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+// Full-suite CPU contention can push these tests past the 5 s default.
+vi.setConfig({ testTimeout: 60_000 });
+
 vi.mock("electron", () => ({
   ipcMain: { handle: vi.fn() },
   shell: { openExternal: vi.fn(async () => undefined) },

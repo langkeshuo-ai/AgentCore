@@ -6,6 +6,7 @@ import {
   SurfaceRowButton,
 } from "@/components/ui";
 import { SimpleTooltip } from "@/components/ui/tooltip";
+import { useLocalDeployment } from "@/hooks/useLocalDeployment";
 import { hasLocalCliSessions, isWebClient } from "@/lib/capabilities";
 import { startNewConversation } from "@/lib/newConversation";
 import { RailHotkeySlotsProvider } from "@/lib/railHotkeys";
@@ -83,9 +84,11 @@ export function Sidebar({
   // 浏览器版没有桌面顶栏（AppShell 已隐藏），品牌 / 折叠按钮改由侧栏顶部承载。
   // 搜索假入口两端都在侧栏（桌面顶栏不再放）。桌面 & 离线预览仍用顶栏放品牌/折叠。
   const webClient = isWebClient();
+  const local = useLocalDeployment();
   const navItems = NAV_ITEMS.filter(
     (item) =>
       (!overlay || item.route !== "/toolbox") &&
+      (!local || item.route !== "/messages") &&
       (!item.route.startsWith("/local-cli") ||
         hasLocalCliSessions?.() === true),
   );

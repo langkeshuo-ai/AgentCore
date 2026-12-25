@@ -7,10 +7,10 @@ enter URL. The API never proxies guest HTTP; sandboxd owns that origin.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import AuthUser, get_conversation_repo, get_db
 from agentcore.api.routes.conversations._helpers import _get_owned_conversation
@@ -21,8 +21,6 @@ from agentcore.core.errors import (
     ConflictError,
     PreviewUnavailableError,
 )
-from agentcore.db.repositories import ConversationRepository
-from agentcore.security.tokens import create_preview_token
 from agentcore.tools.sandbox import desk_process as desk_process_mod
 from agentcore.tools.sandbox.desk_process import (
     PREVIEW_PORT_NOT_READY,
@@ -32,7 +30,18 @@ from agentcore.tools.sandbox.desk_process import (
 )
 from agentcore.workspace.locate import build_server_workspace
 
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.db.repositories import ConversationRepository
+
 router = APIRouter(prefix="/preview", tags=["preview"])
+
+
+def create_preview_token(*args, **kwargs):
+    from agentcore.security.tokens import create_preview_token as _impl
+
+    return _impl(*args, **kwargs)
 
 _NOT_READY = "该进程未在运行或没有可预览的 HTTP 端口"
 

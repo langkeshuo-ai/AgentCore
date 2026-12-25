@@ -5,19 +5,13 @@
  *
  * 写入串行化并经临时文件 + rename 原子落盘；id 只接受 UUID，拒绝路径穿越。
  */
-import {
-  appendFile,
-  mkdir,
-  readFile,
-  rename,
-  unlink,
-  writeFile,
-} from "node:fs/promises";
+import { appendFile, mkdir, readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type {
   LocalCliEventRecord,
   LocalCliSessionMeta,
 } from "@shared/local-cli-contract";
+import { writeFileAtomic } from "../atomic-file";
 
 const INDEX_VERSION = 1 as const;
 
@@ -40,23 +34,6 @@ export function isSafeCliSessionId(id: unknown): id is string {
     !id.includes("\0") &&
     sessionIdPattern.test(id)
   );
-}
-
-let tmpSeq = 0;
-function tmpPathFor(target: string): string {
-  tmpSeq += 1;
-  return `${target}.${process.pid}-${tmpSeq}.tmp`;
-}
-
-async function writeFileAtomic(target: string, data: string): Promise<void> {
-  const tmp = tmpPathFor(target);
-  try {
-    await writeFile(tmp, data, "utf-8");
-    await rename(tmp, target);
-  } catch (err) {
-    await unlink(tmp).catch(() => undefined);
-    throw err;
-  }
 }
 
 function copyMeta(meta: LocalCliSessionMeta): LocalCliSessionMeta {

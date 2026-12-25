@@ -8,6 +8,7 @@
  */
 import { RunDetailBody } from "@/components/chat/detail/RunDetailBody";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ChatPaneProvider } from "@/lib/chatPaneContext";
 import type { AgentState, Execution, RunNode } from "@/stores/execution";
 import { useRunStopPendingStore } from "@/stores/runStopPending";
 import {
@@ -205,6 +206,22 @@ describe("RunDetailBody member stop", () => {
     submitRunStop.mockReset();
     submitRunStop.mockResolvedValue(ACCEPTED);
     useRunStopPendingStore.getState().reset();
+  });
+
+  it("stops the task owner's member when another conversation has focus", async () => {
+    seed({ agentStatus: "working", runStatus: "running" });
+    wrap(
+      <ChatPaneProvider id="task-owner">
+        <RunDetailBody messageId="m1" runId="r1" />
+      </ChatPaneProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "停止这位队员" }));
+    await waitFor(() => {
+      expect(submitRunStop).toHaveBeenCalledWith("task-owner", {
+        executionId: "exec1",
+        runId: "r1",
+      });
+    });
   });
 
   it("shows stop for pending (queued) without live output banner", () => {

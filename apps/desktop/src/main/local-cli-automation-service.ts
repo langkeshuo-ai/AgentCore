@@ -15,9 +15,15 @@ import {
   type LocalCliScheduleReuseMode,
 } from "@shared/local-cli-automation-contract";
 import type { LocalCliAgent } from "@shared/local-cli-contract";
-import { BrowserWindow, app, ipcMain } from "electron";
+import { app, ipcMain } from "electron";
 import { LocalCliAutomationService } from "./cli-sessions/automation";
 import type { CliSessionManager } from "./cli-sessions/manager";
+import {
+  broadcastToWindows,
+  optionalString,
+  requireObject,
+  requireString,
+} from "./local-cli-ipc";
 
 let service: LocalCliAutomationService | null = null;
 let unsubscribeSchedules: (() => void) | null = null;
@@ -27,37 +33,6 @@ let registered = false;
 export interface RegisterLocalCliAutomationOptions {
   rootDir?: string;
   validateWorkspace?: (cwd: string) => Promise<void> | void;
-}
-
-function broadcastToWindows(channel: string, payload: unknown): void {
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (win.isDestroyed()) continue;
-    try {
-      win.webContents.send(channel, payload);
-    } catch (err) {
-      console.error("[local-cli] automation broadcast failed", err);
-    }
-  }
-}
-
-function requireObject(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("Invalid local CLI automation request");
-  }
-  return value as Record<string, unknown>;
-}
-
-function requireString(value: unknown, name: string): string {
-  if (typeof value !== "string" || !value) {
-    throw new Error(`Invalid ${name}`);
-  }
-  return value;
-}
-
-function optionalString(value: unknown, name: string): string | undefined {
-  if (value === undefined || value === null || value === "") return undefined;
-  if (typeof value !== "string") throw new Error(`Invalid ${name}`);
-  return value;
 }
 
 function optionalNullableString(
@@ -86,7 +61,7 @@ function optionalFallback(value: unknown): string[] | null | undefined {
 }
 
 function parseCreateInput(raw: unknown): LocalCliScheduleCreateInput {
-  const args = requireObject(raw);
+  const args = requireObject(raw, "local CLI automation");
   const kind = optionalString(args.kind, "kind");
   const agent = optionalString(args.agent, "agent");
   const reuseSession = optionalString(args.reuseSession, "reuseSession");
@@ -131,7 +106,7 @@ function parseCreateInput(raw: unknown): LocalCliScheduleCreateInput {
 }
 
 function parsePatch(raw: unknown): LocalCliSchedulePatch {
-  const args = requireObject(raw);
+  const args = requireObject(raw, "local CLI automation");
   const patch: LocalCliSchedulePatch = {};
   const name = optionalString(args.name, "name");
   if (name !== undefined) patch.name = name;
@@ -169,7 +144,7 @@ function parsePatch(raw: unknown): LocalCliSchedulePatch {
 }
 
 function parseDispatchInput(raw: unknown): LocalCliDispatchTaskInput {
-  const args = requireObject(raw);
+  const args = requireObject(raw, "local CLI automation");
   const deliverResult = optionalBoolean(args.deliverResult, "deliverResult");
   return {
     fromSessionId: requireString(args.fromSessionId, "fromSessionId"),
@@ -201,10 +176,15 @@ export function registerLocalCliAutomationIpc(
     broadcastToWindows(
       LOCAL_CLI_AUTOMATION_CHANNELS.scheduleChanged,
       schedules,
+      "[local-cli] automation broadcast failed",
     );
   });
   unsubscribeTasks = current.subscribeTasks((task) => {
-    broadcastToWindows(LOCAL_CLI_AUTOMATION_CHANNELS.taskChanged, task);
+    broadcastToWindows(
+      LOCAL_CLI_AUTOMATION_CHANNELS.taskChanged,
+      task,
+      "[local-cli] automation broadcast failed",
+    );
   });
 
   ipcMain.handle(LOCAL_CLI_AUTOMATION_CHANNELS.listSchedules, () =>
@@ -219,7 +199,7 @@ export function registerLocalCliAutomationIpc(
   ipcMain.handle(
     LOCAL_CLI_AUTOMATION_CHANNELS.updateSchedule,
     (_e, raw: unknown) => {
-      const args = requireObject(raw);
+      const args = requireObject(raw, "local CLI automation");
       return current.updateSchedule(
         requireString(args.id, "id"),
         parsePatch(args.patch),
@@ -230,7 +210,7 @@ export function registerLocalCliAutomationIpc(
   ipcMain.handle(
     LOCAL_CLI_AUTOMATION_CHANNELS.deleteSchedule,
     (_e, raw: unknown) => {
-      const args = requireObject(raw);
+      const args = requireObject(raw, "local CLI automation");
       return current.deleteSchedule(requireString(args.id, "id"));
     },
   );
@@ -238,8 +218,8 @@ export function registerLocalCliAutomationIpc(
   ipcMain.handle(
     LOCAL_CLI_AUTOMATION_CHANNELS.setScheduleState,
     (_e, raw: unknown) => {
-      const args = requireObject(raw);
-      const patch = requireObject(args.patch);
+      const args = requireObject(raw, "local CLI automation");
+      const patch = requireObject(args.patch, "local CLI automation");
       const enabled = optionalBoolean(patch.enabled, "enabled");
       const archived = optionalBoolean(patch.archived, "archived");
       return current.setScheduleState(requireString(args.id, "id"), {
@@ -252,7 +232,7 @@ export function registerLocalCliAutomationIpc(
   ipcMain.handle(
     LOCAL_CLI_AUTOMATION_CHANNELS.runScheduleNow,
     (_e, raw: unknown) => {
-      const args = requireObject(raw);
+      const args = requireObject(raw, "local CLI automation");
       const note = optionalString(args.note, "note");
       return current.runScheduleNow(requireString(args.id, "id"), note);
     },
@@ -267,7 +247,7 @@ export function registerLocalCliAutomationIpc(
     LOCAL_CLI_AUTOMATION_CHANNELS.listTasks,
     (_e, raw: unknown) => {
       if (raw === undefined || raw === null) return current.listTasks();
-      const args = requireObject(raw);
+      const args = requireObject(raw, "local CLI automation");
       const sessionId = optionalString(args.sessionId, "sessionId");
       return current.listTasks(sessionId);
     },

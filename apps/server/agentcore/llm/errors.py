@@ -54,6 +54,7 @@ class EmptyResponseDiagnosis(StrEnum):
     UPSTREAM_NON_API = "upstream_non_api"
     CONTENT_FILTERED = "content_filtered"
     MODEL_UNKNOWN = "model_unknown"
+    UPSTREAM_ERROR = "upstream_error"
     SILENT_EMPTY = "silent_empty"
     FORMAT_MISMATCH = "format_mismatch"
     # Upstream finish_reason=length with empty body + no tools (protocol-proven).
@@ -77,10 +78,29 @@ _DIAGNOSIS_LABELS: dict[EmptyResponseDiagnosis, str] = {
     ),
     EmptyResponseDiagnosis.CONTENT_FILTERED: "内容被过滤",
     EmptyResponseDiagnosis.MODEL_UNKNOWN: "模型名未被上游识别",
+    EmptyResponseDiagnosis.UPSTREAM_ERROR: "上游返回错误",
     EmptyResponseDiagnosis.SILENT_EMPTY: "模型返回空内容",
     EmptyResponseDiagnosis.FORMAT_MISMATCH: "上游响应格式异常",
     EmptyResponseDiagnosis.LENGTH_EMPTY: "输出长度截断 · 返回空内容",
 }
+
+
+def _sse_error_payload(text: str) -> dict[str, Any] | None:
+    """Return the first SSE ``data:`` JSON object carrying an ``error`` field."""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("data:"):
+            continue
+        payload = stripped[5:].strip()
+        if not payload or payload == "[DONE]":
+            continue
+        try:
+            data = json.loads(payload)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(data, dict) and data.get("error"):
+            return data
+    return None
 
 
 def diagnose_empty_response(
@@ -105,22 +125,23 @@ def diagnose_empty_response(
     if text:
         try:
             data = json.loads(text)
-            if isinstance(data, dict) and data.get("error"):
-                err = data["error"]
-                err_text = err if isinstance(err, str) else json.dumps(err, ensure_ascii=False)
-                if _NON_API_MARKERS.search(err_text):
-                    return EmptyResponseDiagnosis.UPSTREAM_NON_API
-                if _MODEL_UNKNOWN_MARKERS.search(err_text):
-                    return EmptyResponseDiagnosis.MODEL_UNKNOWN
         except json.JSONDecodeError:
-            if "<" in text and ">" in text:
+            data = _sse_error_payload(text)
+            if data is None and "<" in text and ">" in text:
                 return EmptyResponseDiagnosis.UPSTREAM_NON_API
             # A non-JSON ``text`` here is the streaming SSE tail (several ``data:``
             # lines), NOT a real format error — the genuine "couldn't parse any
             # chunk" case is signalled up front by the explicit ``format_mismatch``
-            # flag. Fall through to SILENT_EMPTY so a clean tool_calls/stop finish
-            # with empty deltas reads as "模型返回空内容" instead of the misleading
-            # "上游响应格式异常".
+            # flag. An SSE ``data: {"error": ...}`` line is an upstream error, not
+            # a silent empty completion.
+        if isinstance(data, dict) and data.get("error"):
+            err = data["error"]
+            err_text = err if isinstance(err, str) else json.dumps(err, ensure_ascii=False)
+            if _NON_API_MARKERS.search(err_text):
+                return EmptyResponseDiagnosis.UPSTREAM_NON_API
+            if _MODEL_UNKNOWN_MARKERS.search(err_text):
+                return EmptyResponseDiagnosis.MODEL_UNKNOWN
+            return EmptyResponseDiagnosis.UPSTREAM_ERROR
     return EmptyResponseDiagnosis.SILENT_EMPTY
 
 
@@ -218,6 +239,121 @@ def body_preview(raw: bytes | str | None) -> str | None:
     if len(text) > _BODY_PREVIEW_MAX:
         return text[:_BODY_PREVIEW_MAX] + "…"
     return text
+
+
+_HTTP_STATUS_IN_ERROR = re.compile(r"\bHTTP\s+(\d{3})\b", re.IGNORECASE)
+
+
+def _magpie_error_dict(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    nested = value.get("error")
+    if isinstance(nested, dict):
+        return nested
+    return value
+
+
+def _magpie_error_body(body: bytes | str | None) -> tuple[dict[str, Any], str | None]:
+    if body is None:
+        return {}, None
+    text = body.decode("utf-8", errors="replace") if isinstance(body, bytes) else str(body)
+    text = text.strip()
+    if not text:
+        return {}, None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return {}, text
+    if isinstance(data, dict):
+        err = data.get("error")
+        if isinstance(err, dict):
+            return err, text
+        if isinstance(err, str):
+            return {"message": err}, text
+        message = data.get("message")
+        if isinstance(message, str):
+            return {"message": message}, text
+    return {}, text
+
+
+def magpie_inference_error(
+    *,
+    status: int | None = None,
+    error: Any = None,
+    body: bytes | str | None = None,
+) -> LLMError:
+    """Surface the upstream reason Magpie relayed instead of a generic Magpie fault.
+
+    Magpie returns upstream provider errors as ``{"error": {...}}`` on both HTTP
+    and SSE responses. The old status-only mapping turned every 401/403 into
+    "Magpie 拒绝了连接" and every 5xx into "无法连接本机 Magpie"; SSE error events
+    were ignored and became "模型空响应". Keep the MagpieError state mapping for
+    callers/tests, but carry the upstream message, status, and body preview when
+    Magpie supplied them.
+    """
+    from agentcore.llm.magpie import MagpieError
+
+    parsed_error, raw_text = _magpie_error_body(body)
+    if isinstance(error, dict):
+        err = _magpie_error_dict(error)
+    elif isinstance(error, str):
+        err = {"message": error}
+    else:
+        err = parsed_error
+
+    message = err.get("message") if isinstance(err, dict) else None
+    if not isinstance(message, str) or not message.strip():
+        if isinstance(error, str) and error.strip():
+            message = error.strip()
+        elif raw_text:
+            message = raw_text
+    message = (message or "").strip()
+    if len(message) > 500:
+        message = message[:500] + "…"
+
+    code = err.get("code") if isinstance(err, dict) else None
+    kind = err.get("type") if isinstance(err, dict) else None
+    if not isinstance(status, int) or not 100 <= status <= 599:
+        status = None
+        if isinstance(err, dict):
+            for key in ("status", "status_code", "http_status"):
+                candidate = err.get(key)
+                if isinstance(candidate, int) and 100 <= candidate <= 599:
+                    status = candidate
+                    break
+        if status is None and message:
+            match = _HTTP_STATUS_IN_ERROR.search(message)
+            if match:
+                status = int(match.group(1))
+
+    if not message:
+        if status in (401, 403):
+            message = "Magpie 拒绝了连接，请在 Magpie 中检查访问权限。"
+        elif status in (408, 429) or (status is not None and status >= 500):
+            message = "暂时无法连接本机 Magpie，请确认 Magpie 已运行后重试。"
+        else:
+            message = "Magpie 拒绝了模型请求，请在 Magpie 中检查所选模型。"
+
+    if status in (401, 403):
+        state = "auth_required"
+    elif status in (408, 429) or (status is not None and status >= 500):
+        state = "unavailable"
+    else:
+        state = "incompatible"
+
+    details: dict[str, Any] = {}
+    if status is not None:
+        details["upstream_status"] = status
+    preview = body_preview(body)
+    if preview:
+        details["upstream_body_preview"] = preview
+    vendor_code = code if isinstance(code, str) and code.strip() else kind
+    if isinstance(vendor_code, str) and vendor_code.strip():
+        details["vendor_code"] = vendor_code.strip()
+    err_obj = MagpieError(state, message)
+    if details:
+        err_obj.details.update(details)
+    return err_obj
 
 
 def _extract_upstream_message(preview: str | None) -> str | None:
@@ -426,6 +562,20 @@ def inference_envelope_error(
     if envelope is None:
         return None
     context = envelope.context or {}
+    if envelope.code.startswith("MAGPIE_"):
+        from agentcore.llm.magpie import MagpieError
+
+        err = MagpieError(envelope.code.removeprefix("MAGPIE_").lower(), envelope.message)
+        upstream_status = context.get("upstream_status")
+        if isinstance(upstream_status, int):
+            err.details["upstream_status"] = upstream_status
+        preview = context.get("upstream_body_preview")
+        if isinstance(preview, str) and preview.strip():
+            err.details["upstream_body_preview"] = preview
+        vendor_code = context.get("vendor_code")
+        if isinstance(vendor_code, str) and vendor_code.strip():
+            err.details["vendor_code"] = vendor_code.strip()
+        return err
     # Prefer the vendor status / body the cloud leaf recorded: ours is only the
     # relay's number (same reason its ``message`` names the vendor's real status).
     upstream_status = context.get("upstream_status")
@@ -580,6 +730,7 @@ _AUTH_BODY_CODES = frozenset(
         "account_deactivated",
     }
 )
+_MODEL_ACCESS_CODES = frozenset({"model_access_denied"})
 _AUTH_BODY_MARKERS = re.compile(
     r"(api[\s_-]?key|access[\s_-]?token|unauthorized|authentication|"
     r"key[\s_-]?expired|expired|鉴权|无效.*key|key.*无效)",
@@ -960,6 +1111,8 @@ def is_auth_rejection(status_code: int, body: bytes | str | None) -> bool:
         return False
     preview = body_preview(body)
     code = (_extract_upstream_code(preview) or "").lower()
+    if code in _MODEL_ACCESS_CODES:
+        return False
     if code in _AUTH_BODY_CODES:
         return True
     # Explicit non-auth 403s (model allowlist, etc.) stay as generic client errors.

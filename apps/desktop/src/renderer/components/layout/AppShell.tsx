@@ -3,6 +3,7 @@ import {
   usePendingFolderInvites,
   useSharedWithMeFolders,
 } from "@/hooks/useFolderSharing";
+import { useLocalDeployment } from "@/hooks/useLocalDeployment";
 import { startAndroidUpdates } from "@/lib/androidUpdates";
 import { bindAppNavigate } from "@/lib/appNavigate";
 import { AssemblyMcpBridge } from "@/lib/assemblyMcp";
@@ -29,18 +30,17 @@ import {
   startTeamActivityNotifications,
 } from "@/services/teamActivityNotifications";
 import { stopAllConversationFollows } from "@/services/turns/conversationFollow";
+import { useFoldersStore } from "@/stores/folders";
+import { useMergeLandingReviewStore } from "@/stores/mergeLandingReview";
 import { useProductNoticesStore } from "@/stores/productNotices";
+import { useShareStore } from "@/stores/share";
 import { useSidePanelStore } from "@/stores/sidePanel";
+import { useUIStore } from "@/stores/ui";
 import { startUpdates } from "@/stores/updates";
 import { useUsageStore } from "@/stores/usage";
-import { useEffect, useRef } from "react";
+import { Suspense, lazy, useEffect, useRef } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
-import { ShareConversationDialog } from "../conversation/ShareConversationDialog";
-import { BorrowToCloudDialogHost } from "../files/BorrowToCloudDialog";
-import { ConnectGitDialogHost } from "../files/CloneRepoDialog";
 import { Sidebar } from "../sidebar/Sidebar";
-import { MergeLandingReviewHost } from "../workspace/MergeLandingReview";
-import { CommandPalette } from "./CommandPalette";
 import { DevSchemeGate } from "./DevSchemeGate";
 import { ForceUpdateGate } from "./ForceUpdateGate";
 import { NarrowTopBar } from "./NarrowTopBar";
@@ -52,6 +52,30 @@ import { TitleBar } from "./TitleBar";
 import { UpdateAvailableDialog } from "./UpdateAvailableDialog";
 import { WorkspaceChannelBanner } from "./WorkspaceChannelBanner";
 
+const CommandPalette = lazy(() =>
+  import("./CommandPalette").then((m) => ({ default: m.CommandPalette })),
+);
+const ShareConversationDialog = lazy(() =>
+  import("../conversation/ShareConversationDialog").then((m) => ({
+    default: m.ShareConversationDialog,
+  })),
+);
+const ConnectGitDialogHost = lazy(() =>
+  import("../files/CloneRepoDialog").then((m) => ({
+    default: m.ConnectGitDialogHost,
+  })),
+);
+const BorrowToCloudDialogHost = lazy(() =>
+  import("../files/BorrowToCloudDialog").then((m) => ({
+    default: m.BorrowToCloudDialogHost,
+  })),
+);
+const MergeLandingReviewHost = lazy(() =>
+  import("../workspace/MergeLandingReview").then((m) => ({
+    default: m.MergeLandingReviewHost,
+  })),
+);
+
 export function AppShell() {
   return (
     <NarrowLayoutProvider>
@@ -61,6 +85,7 @@ export function AppShell() {
 }
 
 function AppShellFrame() {
+  const local = useLocalDeployment();
   const { isNarrow, conversationDrawerOpen, setConversationDrawerOpen } =
     useNarrowLayoutState();
   // 窄屏 / Capacitor：不上 OS/应用内浮窗（产品页单树；勿从 capabilities 引 isNativeRuntime）。
@@ -114,14 +139,14 @@ function AppShellFrame() {
   // shell 卸载 = 退出登录 / 关窗，一并硬关，别把一条 SSE 留给下一个账号。
   useEffect(() => {
     primeDeviceId();
-    startRealtime();
+    if (!local) startRealtime();
     startFulfillStream();
     return () => {
-      stopRealtime();
+      if (!local) stopRealtime();
       stopFulfillStream();
       stopAllConversationFollows();
     };
-  }, []);
+  }, [local]);
 
   // Product notices (全局公告 banner + modal + inbox) — soft-poll; skip offline preview.
   useEffect(() => {
@@ -176,6 +201,11 @@ function AppShellFrame() {
   const { pathname } = useLocation();
   const hideSidebar =
     pathname === "/preview" || pathname.startsWith("/preview/");
+  const searchOpen = useUIStore((s) => s.searchOpen);
+  const shareConversationId = useShareStore((s) => s.conversationId);
+  const connectGitOpen = useFoldersStore((s) => s.connectGitOpen);
+  const borrowToCloudOpen = useFoldersStore((s) => s.borrowToCloudOpen);
+  const mergeSession = useMergeLandingReviewStore((s) => s.session);
 
   // 生产 web 客户端不画桌面窗口顶栏（浏览器自带窗口 chrome）——品牌/折叠改由侧栏顶部
   // 承载（见 Sidebar）。搜索假入口两端都在侧栏。桌面 Electron 外壳与离线预览 #/preview 仍保留顶栏。
@@ -236,11 +266,31 @@ function AppShellFrame() {
       <UpdateAvailableDialog />
       <ForceUpdateGate />
       <DevSchemeGate />
-      <CommandPalette />
-      <ShareConversationDialog />
-      <ConnectGitDialogHost />
-      <BorrowToCloudDialogHost />
-      <MergeLandingReviewHost />
+      {searchOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette />
+        </Suspense>
+      )}
+      {shareConversationId !== null && (
+        <Suspense fallback={null}>
+          <ShareConversationDialog />
+        </Suspense>
+      )}
+      {connectGitOpen && (
+        <Suspense fallback={null}>
+          <ConnectGitDialogHost />
+        </Suspense>
+      )}
+      {borrowToCloudOpen && (
+        <Suspense fallback={null}>
+          <BorrowToCloudDialogHost />
+        </Suspense>
+      )}
+      {mergeSession !== null && (
+        <Suspense fallback={null}>
+          <MergeLandingReviewHost />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -8,8 +8,11 @@ Project membership is birth-time only (``folder_id`` on create); there is no
 PATCH …/folder — sessions keep their birth project for life.
 """
 
+from __future__ import annotations
+
 import json
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends, Query, Response
 
@@ -41,37 +44,51 @@ from agentcore.api.schemas import (
     conversation_summary_from_orm,
 )
 from agentcore.config import settings
-from agentcore.conversation.common import (
-    default_permission_axes_for_user,
-    fallback_title,
-    mint_title_if_empty,
-)
-from agentcore.conversation.context_gap import visible_window_messages
-from agentcore.conversation.export import (
-    conversation_to_json,
-    conversation_to_markdown,
-)
 from agentcore.conversation.fork_title import next_fork_title
-from agentcore.conversation.store import MESSAGE_STATUS_RUNNING
 from agentcore.core.errors import AuthorizationError, ConflictError, NotFoundError
 from agentcore.core.logging import get_logger
-from agentcore.db.models import Conversation
-from agentcore.db.repositories import (
-    ConversationRepository,
-    ConversationShareRepository,
-    FolderRepository,
-    MessageRepository,
-    TurnJournalRepository,
-)
-from agentcore.folders.desk import resolve_desk_access
-from agentcore.folders.service import FolderDeskService
-from agentcore.workspace.retention import _purge_conversation_space, retention_cutoff
+from agentcore.core.message_merge import MESSAGE_STATUS_RUNNING
 
 from ._helpers import _get_owned_conversation, _require_conversation_write
+
+if TYPE_CHECKING:
+    from agentcore.db.models import Conversation
+    from agentcore.db.repositories import (
+        ConversationRepository,
+        ConversationShareRepository,
+        FolderRepository,
+        MessageRepository,
+        TurnJournalRepository,
+    )
+    from agentcore.folders.service import FolderDeskService
 
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
+
+
+def retention_cutoff():
+    from agentcore.workspace.retention import retention_cutoff as _impl
+
+    return _impl()
+
+
+async def _purge_conversation_space(*args, **kwargs):
+    from agentcore.workspace.retention import _purge_conversation_space as _impl
+
+    return await _impl(*args, **kwargs)
+
+
+async def default_permission_axes_for_user(*args, **kwargs):
+    from agentcore.conversation.common import default_permission_axes_for_user as _impl
+
+    return await _impl(*args, **kwargs)
+
+
+async def mint_title_if_empty(*args, **kwargs):
+    from agentcore.conversation.common import mint_title_if_empty as _impl
+
+    return await _impl(*args, **kwargs)
 
 # Recycle-bin page size, mirroring the project bin: a human-scale list with no paging
 # UI to spend a cursor on; this only bounds a pathological account.
@@ -148,6 +165,8 @@ async def _unfolded_counts(msg_repo: MessageRepository, counts: dict[str, int]) 
     off the overwhelmingly common sidebar — every chat short — and narrows it to the
     handful of long ones when it does run.
     """
+    from agentcore.conversation.context_gap import visible_window_messages
+
     floor = visible_window_messages(has_summary=False)
     candidates = [cid for cid, n in counts.items() if n > floor]
     if not candidates:
@@ -195,6 +214,8 @@ async def create_conversation(
             folder = await folder_repo.get_accessible(body.folder_id, user_id=user.user_id)
             if not folder:
                 raise NotFoundError("文件夹不存在")
+            from agentcore.folders.desk import resolve_desk_access
+
             access = await resolve_desk_access(
                 folder_repo._session, folder_id=body.folder_id, user_id=user.user_id
             )
@@ -300,6 +321,8 @@ async def duplicate_conversation(
         first_users = await msg_repo.first_user_contents_for_conversations([conversation_id])
         raw = first_users.get(conversation_id) or ""
         if raw:
+            from agentcore.conversation.common import fallback_title
+
             base = fallback_title(raw)
     title = next_fork_title(base, await conv_repo.list_live_titles(user.user_id))
     # 克隆：有源钉则拷贝；源为存量 null 则拍当时账号默认。
@@ -391,10 +414,18 @@ async def list_conversations_grouped(
         f.id: ("owner", "accepted", f.user_id) for f in folders
     }
     seen = set(desk_role)
-    for view in await desk.list_shared_with_me(user_id=user.user_id):
+    shared_views = [
+        view
+        for view in await desk.list_shared_with_me(user_id=user.user_id)
+        if view.id not in seen
+    ]
+    shared_folders = await folder_repo.get_by_ids_unscoped(
+        [view.id for view in shared_views]
+    )
+    for view in shared_views:
         if view.id in seen:
             continue
-        shared = await folder_repo.get_by_id_unscoped(view.id)
+        shared = shared_folders.get(view.id)
         if shared is not None:
             folders.append(shared)
             seen.add(shared.id)
@@ -638,9 +669,12 @@ async def auto_title_conversation(
     if existing:
         return AutoTitleResponse(title=existing)
 
+    user_id = user.user_id
+    # mint_title_if_empty 自带短生命周期 session；先释放请求级 session，避免 LLM 期间占连接。
+    await repo._session.close()
     title = await mint_title_if_empty(
         conversation_id=conversation_id,
-        user_id=user.user_id,
+        user_id=user_id,
         user_message=body.user_message,
         sink=None,
     )
@@ -846,6 +880,11 @@ async def export_conversation(
     messages = await msg_repo.list_all_for_conversation(conversation_id)
     stem = _safe_export_stem(conv.title, conversation_id)
     journal_map = await journal_repo.load_map([m.id for m in messages])
+    from agentcore.conversation.export import (
+        conversation_to_json,
+        conversation_to_markdown,
+    )
+
     if format == "json":
         payload = conversation_to_json(conv, messages, journal_map=journal_map)
         content = json.dumps(payload, ensure_ascii=False, indent=2)

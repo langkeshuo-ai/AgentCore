@@ -11,21 +11,19 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends
-from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import StreamingResponse
 
 from agentcore.api.dependencies import AuthUser, get_db
-from agentcore.api.sse import _HEARTBEAT_INTERVAL_S, _format_sse, release_request_db_before_sse
-from agentcore.db.repositories import ConversationRepository
-from agentcore.runtime.browser.live import (
-    BrowserLiveHub,
-    BrowserLiveViewer,
-    default_browser_live_hub,
-)
 
 from ._helpers import _require_owned_conversation
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.runtime.browser.live import BrowserLiveHub, BrowserLiveViewer
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
@@ -43,6 +41,8 @@ async def _live_generator(
     request is being cancelled — otherwise a dropped connection could leak a viewer and keep
     the screencast running with nobody watching.
     """
+    from agentcore.api.sse import _HEARTBEAT_INTERVAL_S, _format_sse
+
     try:
         while True:
             try:
@@ -69,6 +69,10 @@ async def stream_browser_live(
     Optional ``session_id`` pins the stream to one tab; omit to use the conversation's
     unique/active session (thin wrap over the multi-session registry).
     """
+    from agentcore.api.sse import release_request_db_before_sse
+    from agentcore.db.repositories import ConversationRepository
+    from agentcore.runtime.browser.live import default_browser_live_hub
+
     conv_repo = ConversationRepository(session)
     await _require_owned_conversation(conversation_id, user.user_id, conv_repo)
     # Release the request-scoped DB connection before the long-lived stream (mirrors chat SSE).

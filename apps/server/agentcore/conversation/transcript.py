@@ -172,15 +172,6 @@ def _apply_window_compact(
     return [llm_message_to_history_row(message) for message in projected]
 
 
-def _tool_result_tokens(rows: list[dict[str, Any]]) -> int:
-    total = 0
-    for row in rows:
-        if row.get("role") != "tool":
-            continue
-        total += estimate_text_tokens(str(row.get("content") or ""))
-    return total
-
-
 def _clear_stale_tool_results(
     rows: list[dict[str, Any]],
     *,
@@ -195,7 +186,15 @@ def _clear_stale_tool_results(
     """
     if not rows or token_budget < 0:
         return rows
-    if _tool_result_tokens(rows) <= token_budget:
+    tool_tokens: dict[int, int] = {}
+    total = 0
+    for index, row in enumerate(rows):
+        if row.get("role") != "tool":
+            continue
+        tokens = estimate_text_tokens(str(row.get("content") or ""))
+        tool_tokens[index] = tokens
+        total += tokens
+    if total <= token_budget:
         return rows
     from agentcore.runtime.engine.window_compact import assistant_round_spans
     from agentcore.runtime.resolve.prompt.envelope import history_row_to_llm_message
@@ -205,14 +204,16 @@ def _clear_stale_tool_results(
     if len(spans) <= 1:
         return rows
     out = [dict(row) for row in rows]
+    cleared_tokens = estimate_text_tokens(CLEARED_TOOL_RESULT)
     for lo, hi in spans[:-1]:
-        if _tool_result_tokens(out) <= token_budget:
+        if total <= token_budget:
             break
         for index in range(lo, hi):
             if out[index].get("role") != "tool":
                 continue
             if out[index].get("content") == CLEARED_TOOL_RESULT:
                 continue
+            total += cleared_tokens - tool_tokens.get(index, 0)
             out[index] = {**out[index], "content": CLEARED_TOOL_RESULT}
     return out
 

@@ -103,6 +103,15 @@ async def _backfill_seq(event: SSEEvent, barrier: asyncio.Future[int | None]) ->
 # queue is already all settle frames. Sized like the IM firehose
 # (``messaging/hub.py``) — a stuck client loses smoothness; close facts ride live.
 _SUBSCRIBER_QUEUE_MAXSIZE = 1000
+_HISTORY_FLUSH_CHUNKS = 256
+_TEXT_DELTA_EVENT_TYPES = frozenset(
+    {
+        EventType.CONTENT_DELTA,
+        EventType.REASONING_DELTA,
+        EventType.RUN_OUTPUT_DELTA,
+        EventType.RUN_REASONING_DELTA,
+    }
+)
 
 
 def _bounded_put[T](
@@ -122,24 +131,26 @@ def _bounded_put[T](
         return True
     except asyncio.QueueFull:
         pass
-    drained: list[T] = []
+    held: list[T] = []
     while True:
         try:
-            drained.append(queue.get_nowait())
+            existing = queue.get_nowait()
         except asyncio.QueueEmpty:
             break
-    if not drained:
+        if not keep(existing):
+            queue.put_nowait(item)
+            for kept in reversed(held):
+                queue._queue.appendleft(kept)  # type: ignore[attr-defined]
+            return False
+        held.append(existing)
+    if not held:
         queue.put_nowait(item)
         return True
-    victim = next((i for i, existing in enumerate(drained) if not keep(existing)), None)
-    if victim is not None:
-        drained.pop(victim)
-        drained.append(item)
-    elif keep(item):
-        drained.pop(0)
-        drained.append(item)
-    for existing in drained:
-        queue.put_nowait(existing)
+    for kept in reversed(held):
+        queue._queue.appendleft(kept)  # type: ignore[attr-defined]
+    if keep(item):
+        queue.get_nowait()
+        queue.put_nowait(item)
     return False
 
 
@@ -281,8 +292,11 @@ class EventSink(SinkJournalMixin, SinkProcessMixin, SinkTerminalMixin):
         self._barrier_tasks: set[asyncio.Task[None]] = set()
         self._seq_tasks: set[asyncio.Task[None]] = set()
         self._history: list[SSEEvent] = []
+        self._history_pending: list[str] = []
+        self._history_pending_target: SSEEvent | None = None
         self._journal: list[dict[str, Any]] = []
         self._process: list[dict[str, Any]] = []
+        self._pending_text: dict[int, tuple[dict[str, Any], list[str]]] = {}
         # Resume-seeded captain / worker timelines (G1/G7). Deep-copied on seed; never
         # mixed into live ``_process`` / ``_run_processes``. Persist projection merges
         # seeded⊕live; streamed_* and content_reset read/mutate live only.
@@ -615,6 +629,8 @@ class EventSink(SinkJournalMixin, SinkProcessMixin, SinkTerminalMixin):
                 event.payload["team_batch"] = team_batch_from_entries(self._journal)
         if event.type is EventType.ERROR:
             self._last_error = dict(event.payload)
+        if event.type not in _TEXT_DELTA_EVENT_TYPES:
+            self._flush_pending_text()
         # Accumulate FIRST: closed process_* / run_process_* schedule before the
         # DURABLE fact that closed them (journal interleave == live timeline).
         process_futures = self._accumulate_process(event)
@@ -638,9 +654,26 @@ class EventSink(SinkJournalMixin, SinkProcessMixin, SinkTerminalMixin):
             self._emit_display_only(content_delta(self._content_reset_reinjection))
         return live
 
+    def _flush_history_pending(self) -> None:
+        target = self._history_pending_target
+        chunks = self._history_pending
+        self._history_pending_target = None
+        self._history_pending = []
+        if target is not None and chunks:
+            target.payload["delta"] = (target.payload.get("delta") or "") + "".join(chunks)
+
+    def _append_history_delta(self, target: SSEEvent, delta: str) -> None:
+        if self._history_pending_target is not target:
+            self._flush_history_pending()
+            self._history_pending_target = target
+        self._history_pending.append(delta)
+        if len(self._history_pending) >= _HISTORY_FLUSH_CHUNKS:
+            self._flush_history_pending()
+
     def _record_history(self, event: SSEEvent) -> None:
         t = event.type
         if t in _HISTORY_SKIP_TYPES:
+            self._flush_history_pending()
             return
         if t in _HISTORY_COALESCE_TURN:
             delta = event.payload.get("delta") or ""
@@ -648,11 +681,14 @@ class EventSink(SinkJournalMixin, SinkProcessMixin, SinkTerminalMixin):
                 return
             last = self._history[-1] if self._history else None
             if last is not None and last.type == t:
-                last.payload["delta"] = (last.payload.get("delta") or "") + delta
+                self._append_history_delta(last, delta)
             else:
-                self._history.append(
-                    SSEEvent(type=t, payload={"delta": delta}, timestamp=event.timestamp)
+                self._flush_history_pending()
+                new_event = SSEEvent(
+                    type=t, payload={"delta": delta}, timestamp=event.timestamp
                 )
+                self._history.append(new_event)
+                self._history_pending_target = new_event
             return
         if t in _HISTORY_COALESCE_RUN:
             delta = event.payload.get("delta") or ""
@@ -661,12 +697,16 @@ class EventSink(SinkJournalMixin, SinkProcessMixin, SinkTerminalMixin):
             run_id = event.payload.get("run_id")
             last = self._history[-1] if self._history else None
             if last is not None and last.type == t and last.payload.get("run_id") == run_id:
-                last.payload["delta"] = (last.payload.get("delta") or "") + delta
+                self._append_history_delta(last, delta)
             else:
-                self._history.append(
-                    SSEEvent(type=t, payload=dict(event.payload), timestamp=event.timestamp)
+                self._flush_history_pending()
+                new_event = SSEEvent(
+                    type=t, payload=dict(event.payload), timestamp=event.timestamp
                 )
+                self._history.append(new_event)
+                self._history_pending_target = new_event
             return
+        self._flush_history_pending()
         if t == EventType.TOOL_USE_END:
             payload = dict(event.payload)
             payload["result"] = cap_process_result(payload.get("result"))
@@ -686,6 +726,7 @@ class EventSink(SinkJournalMixin, SinkProcessMixin, SinkTerminalMixin):
         close the client finalizes only via reconnect-banner salvage (bubble stuck
         streaming).
         """
+        self._flush_history_pending()
         snapshot = list(self._history)
         if self._stream_finish_reason is not None:
             from agentcore.runtime.journal.team_batch import team_batch_from_entries
@@ -729,6 +770,8 @@ class EventSink(SinkJournalMixin, SinkProcessMixin, SinkTerminalMixin):
         """
         if not self._closed:
             was_detached = self._consumer_dropped and not self._subscribers
+            self._flush_history_pending()
+            self._flush_pending_text()
             self._closed = True
             for task in list(self._barrier_tasks):
                 task.cancel()

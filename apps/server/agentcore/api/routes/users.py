@@ -9,6 +9,10 @@ The served URL (with a content-hash cache-buster) is derived in
 ``UserResponse.avatar_url``.
 """
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends, Request, Response
 
 from agentcore.api.dependencies import AuthUser, get_asset_storage, get_user_repo
@@ -16,8 +20,10 @@ from agentcore.api.schemas import UserResponse
 from agentcore.avatars import avatar_key, process_avatar
 from agentcore.config import settings
 from agentcore.core.errors import NotFoundError, ValidationError
-from agentcore.db.repositories import UserRepository
 from agentcore.storage.assets import AssetStorage
+
+if TYPE_CHECKING:
+    from agentcore.db.repositories import UserRepository
 
 router = APIRouter(prefix="/users", tags=["users"])
 

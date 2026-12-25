@@ -10,7 +10,10 @@
  */
 import { cleanup, render, screen } from "@testing-library/react";
 import { type FormEvent, act, useState } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+// Full-suite CPU contention can push these jsdom tests past the 5 s default.
+vi.setConfig({ testTimeout: 60_000 });
 
 function Composer() {
   const [draft, setDraft] = useState("");

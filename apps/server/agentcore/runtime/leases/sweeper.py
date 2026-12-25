@@ -23,7 +23,6 @@ from agentcore.core.logging import get_logger
 from agentcore.db.base import async_session_factory
 from agentcore.db.errors import is_schema_error
 from agentcore.db.repositories import PausedTurnRepository, TurnJournalRepository
-from agentcore.runtime.journal.entries import KIND_TURN_END
 from agentcore.runtime.leases.repo import TurnLeaseRepository
 from agentcore.runtime.leases.service import (
     is_local_turn_lease,
@@ -31,8 +30,6 @@ from agentcore.runtime.leases.service import (
     orphan_turn_lease,
     release_turn_lease,
 )
-from agentcore.runtime.turn.interrupt import TurnInterruptReason, close_turn_interrupted
-from agentcore.runtime.turn.state import TurnState
 
 logger = get_logger(__name__)
 
@@ -44,6 +41,8 @@ _recovering_message_ids: set[str] = set()
 
 
 def _journal_has_turn_end(entries: list[dict]) -> bool:
+    from agentcore.runtime.journal.entries import KIND_TURN_END
+
     return any((e.get("kind") or "") == KIND_TURN_END for e in entries)
 
 
@@ -60,7 +59,7 @@ async def salvage_interrupted_turn(
     message_id: str,
     conversation_id: str,
     trace_id: str | None = None,
-    reason: str = TurnInterruptReason.LEASE_EXPIRED.value,
+    reason: str | None = None,
 ) -> bool:
     """Mark a crashed turn incomplete + append ``turn_end`` interrupted.
 
@@ -74,6 +73,10 @@ async def salvage_interrupted_turn(
 
     Returns ``True`` when the close write succeeded (or was already terminal).
     """
+    from agentcore.runtime.turn.interrupt import TurnInterruptReason, close_turn_interrupted
+
+    if reason is None:
+        reason = TurnInterruptReason.LEASE_EXPIRED.value
     ok = await close_turn_interrupted(
         message_id=message_id,
         conversation_id=conversation_id,
@@ -102,7 +105,6 @@ async def salvage_no_dag_turn(
         message_id=message_id,
         conversation_id=conversation_id,
         trace_id=trace_id,
-        reason=TurnInterruptReason.LEASE_EXPIRED.value,
     )
 
 
@@ -168,6 +170,8 @@ async def run_turn_lease_sweep() -> int:
             )
             _hand_queue_slot(claimed.conversation_id)
             continue
+
+        from agentcore.runtime.turn.state import TurnState
 
         state = TurnState.from_journal(entries or [])
         if state.plan is not None and state.unfinished_run_ids:

@@ -92,6 +92,28 @@ beforeEach(() => {
   detachLocalBrowserHost.mockClear();
 });
 
+describe("run detail conversation scope", () => {
+  it("keeps the explicit task owner after focus changes", () => {
+    panel().showRunDetail(MID, "run-1", "worker", "conv-owner");
+    useConversationStore.setState({ currentConversationId: "conv-other" });
+    expect(panel().tabs[0]).toMatchObject({
+      kind: "run",
+      messageId: MID,
+      runId: "run-1",
+      conversationId: "conv-owner",
+    });
+  });
+
+  it("resolves a loaded message owner instead of the focused conversation", () => {
+    const owner = "conv-owner";
+    const messageId = useConversationStore
+      .getState()
+      .createAssistantMessage(owner);
+    panel().showRunDetail(messageId, "run-1", "worker");
+    expect(panel().tabs[0]).toMatchObject({ conversationId: owner });
+  });
+});
+
 describe("showTurnTrace", () => {
   it("opens a dock tab that cannot float", () => {
     panel().showTurnTrace("conv-test", "msg-1");

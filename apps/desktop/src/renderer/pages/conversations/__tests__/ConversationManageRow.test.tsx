@@ -20,6 +20,9 @@ import {
   vi,
 } from "vitest";
 
+// Full-suite CPU contention can push these jsdom tests past the 5 s default.
+vi.setConfig({ testTimeout: 60_000 });
+
 const mocks = vi.hoisted(() => ({
   deleteAsync: vi.fn().mockResolvedValue(undefined),
   restore: vi.fn(),

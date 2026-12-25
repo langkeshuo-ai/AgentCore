@@ -9,7 +9,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-from .messages import StoredAttachment
+from .attachment import StoredAttachment
 
 
 class MessageMentionUser(BaseModel):

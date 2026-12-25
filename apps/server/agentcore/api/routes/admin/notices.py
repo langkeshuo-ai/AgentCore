@@ -7,6 +7,10 @@
 - ``POST   /v1/admin/notices/{id}/archive`` archive
 """
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends, HTTPException
 
 from agentcore.api.dependencies import AdminUser, get_messaging_service, get_notice_repo
@@ -16,8 +20,10 @@ from agentcore.api.schemas import (
     NoticeSummary,
     UpdateNoticeRequest,
 )
-from agentcore.db.repositories.notices import ProductNoticeRepository
-from agentcore.messaging import MessagingService
+
+if TYPE_CHECKING:
+    from agentcore.db.repositories.notices import ProductNoticeRepository
+    from agentcore.messaging import MessagingService
 
 router = APIRouter()
 

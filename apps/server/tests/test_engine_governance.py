@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from agentcore.config import settings
+from agentcore.core.error_codes import ErrorCode
 from agentcore.core.types import ToolEffect, ToolFace
 from agentcore.llm.provider.protocol import LLMChunk, LLMMessage, TokenUsage, ToolCallDelta
 from agentcore.runtime.engine import ReactLoopOut, react_loop, resolve_tool_timeout
@@ -1119,7 +1120,13 @@ def _errors(sink: _RecordingSink) -> list[SSEEvent]:
 
 
 async def _run_with_sink(  # noqa: ANN001
-    provider, profile, sink, *, turn_model: str = "primary"
+    provider,
+    profile,
+    sink,
+    *,
+    turn_model: str = "primary",
+    role: str = "",
+    run_id: str = "",
 ):
     finish_override: list[FinishReason] = []
     content, _r, _u, rounds = await react_loop(
@@ -1131,6 +1138,8 @@ async def _run_with_sink(  # noqa: ANN001
         profile=profile,
         turn_model=turn_model,
         out=ReactLoopOut(finish_override=finish_override),
+        role=role,
+        run_id=run_id,
         approval_gate=None,
     )
     return content, rounds, finish_override
@@ -1220,6 +1229,79 @@ async def test_llm_failure_errors_immediately():
     assert provider.models == ["primary"]  # no escalation attempted
     assert finish_override == [FinishReason.ERROR]
     assert len(_errors(sink)) == 1
+
+
+async def test_worker_llm_failure_emits_no_turn_error_but_keeps_error_finish():
+    # Worker LLM failures close via run_failed / coordination, not a turn-level error.
+    provider = _FailingProvider([], fail_on={0})
+    profile = make_profile_params(max_rounds=20)
+    sink = _RecordingSink()
+    content, rounds, finish_override = await _run_with_sink(
+        provider, profile, sink, role="worker", run_id="w-fail"
+    )
+
+    assert content == ""
+    assert rounds == 1
+    assert finish_override == [FinishReason.ERROR]
+    assert _errors(sink) == []
+
+
+async def test_worker_degraded_emits_no_turn_error_but_keeps_degraded_finish():
+    # Empty-response DEGRADED on a worker must not fail the captain's turn.
+    provider = _ModelRecordingProvider([[]])
+    profile = make_profile_params(max_rounds=20)
+    sink = _RecordingSink()
+    content, rounds, finish_override = await _run_with_sink(
+        provider, profile, sink, role="worker", run_id="w-degraded"
+    )
+
+    assert content == ""
+    assert rounds == 1
+    assert finish_override == [FinishReason.DEGRADED]
+    assert _errors(sink) == []
+
+
+async def test_worker_aborted_partial_degrades_without_turn_error():
+    provider = _AbortAfterContentProvider("半成品正文")
+    profile = make_profile_params(max_rounds=20)
+    sink = _RecordingSink()
+    content, _rounds, finish_override = await _run_with_sink(
+        provider, profile, sink, role="worker", run_id="w-aborted"
+    )
+
+    assert content == "半成品正文"
+    assert finish_override == [FinishReason.DEGRADED]
+    assert _errors(sink) == []
+
+
+async def test_captain_llm_failure_still_emits_turn_error():
+    provider = _FailingProvider([], fail_on={0})
+    profile = make_profile_params(max_rounds=20)
+    sink = _RecordingSink()
+    content, _rounds, finish_override = await _run_with_sink(
+        provider, profile, sink, role="captain", run_id="cap-fail"
+    )
+
+    assert content == ""
+    assert finish_override == [FinishReason.ERROR]
+    errs = _errors(sink)
+    assert len(errs) == 1
+    assert errs[0].payload["code"] == ErrorCode.LLM_ERROR
+
+
+async def test_captain_degraded_still_emits_turn_error():
+    provider = _ModelRecordingProvider([[]])
+    profile = make_profile_params(max_rounds=20)
+    sink = _RecordingSink()
+    content, _rounds, finish_override = await _run_with_sink(
+        provider, profile, sink, role="captain", run_id="cap-degraded"
+    )
+
+    assert content == ""
+    assert finish_override == [FinishReason.DEGRADED]
+    errs = _errors(sink)
+    assert len(errs) == 1
+    assert errs[0].payload["code"] == ErrorCode.LLM_EMPTY_RESPONSE
 
 
 # --- B2: tool failure circuit breaker + no-output early stop --------------------

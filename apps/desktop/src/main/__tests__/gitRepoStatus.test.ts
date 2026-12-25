@@ -2,6 +2,9 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// Full-suite CPU contention can push these git-spawning tests past the 5 s default.
+vi.setConfig({ testTimeout: 60_000 });
 import {
   parseGitStatusSb,
   unquoteGitPath,

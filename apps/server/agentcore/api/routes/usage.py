@@ -11,7 +11,10 @@ empty rather than leaking existence. The ledger (``cost_calls`` +
 ``Message.usage`` is only a display snapshot.
 """
 
+from __future__ import annotations
+
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends, Query
 
@@ -41,14 +44,16 @@ from agentcore.billing.seat_service import ensure_current
 from agentcore.config import settings
 from agentcore.conversation.quota import QuotaLimits
 from agentcore.core.errors import NotFoundError
-from agentcore.db.models import CostEvent
-from agentcore.db.repositories import (
-    ConversationRepository,
-    CostEventRepository,
-    UserRepository,
-)
 from agentcore.llm.pricing import CURRENCY_CNY
 from agentcore.tools.builtin.web.search_quota import search_quota_snapshot
+
+if TYPE_CHECKING:
+    from agentcore.db.models import CostEvent
+    from agentcore.db.repositories import (
+        ConversationRepository,
+        CostEventRepository,
+        UserRepository,
+    )
 
 router = APIRouter(tags=["usage"])
 

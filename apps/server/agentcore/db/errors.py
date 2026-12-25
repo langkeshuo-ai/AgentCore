@@ -23,9 +23,6 @@ from __future__ import annotations
 
 import errno
 
-from sqlalchemy.exc import InterfaceError, OperationalError, ProgrammingError
-from sqlalchemy.exc import TimeoutError as SATimeoutError
-
 from agentcore.core.errors import DatabaseUnavailableError
 
 # Stable user-facing copy for tools / sidecar / HTTP 503 — prefer this over raw
@@ -60,10 +57,14 @@ def is_schema_error(exc: BaseException) -> bool:
     """True if ``exc`` is a DB schema / programming fault (undefined table/column,
     bad SQL) — a persistent misconfiguration to surface at ``error``, vs a transient
     operational failure to log at ``warning``."""
+    from sqlalchemy.exc import ProgrammingError
+
     return isinstance(exc, ProgrammingError)
 
 
 def _is_connectivity_leaf(exc: BaseException) -> bool:
+    from sqlalchemy.exc import InterfaceError, OperationalError
+
     if isinstance(exc, (ConnectionRefusedError, ConnectionError, TimeoutError)):
         return True
     if isinstance(exc, (OperationalError, InterfaceError)):
@@ -92,6 +93,8 @@ def is_db_connectivity_error(exc: BaseException) -> bool:
     Deliberately excludes :class:`sqlalchemy.exc.TimeoutError` (pool checkout
     timeout): that means the primary pool is saturated, not that Postgres is down.
     """
+    from sqlalchemy.exc import TimeoutError as SATimeoutError
+
     seen: set[int] = set()
     cur: BaseException | None = exc
     while cur is not None and id(cur) not in seen:
@@ -112,6 +115,8 @@ def is_db_connectivity_error(exc: BaseException) -> bool:
 
 def is_pool_timeout_error(exc: BaseException) -> bool:
     """True when ``exc`` (or its cause chain) is a primary-pool checkout timeout."""
+    from sqlalchemy.exc import TimeoutError as SATimeoutError
+
     seen: set[int] = set()
     cur: BaseException | None = exc
     while cur is not None and id(cur) not in seen:

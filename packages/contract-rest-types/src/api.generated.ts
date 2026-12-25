@@ -5424,6 +5424,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/users/me/magpie": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Magpie Status
+         * @description Gateway faults are dependency state, not expired product authentication.
+         */
+        get: operations["get_magpie_status_v1_users_me_magpie_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/users/me/mcp-servers": {
         parameters: {
             query?: never;
@@ -10376,6 +10396,30 @@ export interface components {
             pending_token?: string | null;
             user?: components["schemas"]["UserResponse"] | null;
         };
+        /** MagpieStatusResponse */
+        MagpieStatusResponse: {
+            /**
+             * Backend
+             * @enum {string}
+             */
+            backend: "magpie" | "configured";
+            /** Message */
+            message: string;
+            /** Model Count */
+            model_count: number;
+            /**
+             * Network Policy
+             * @enum {string}
+             */
+            network_policy: "magpie_managed" | "strict_local";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ready" | "unavailable" | "incompatible" | "auth_required" | "empty_catalog" | "policy_blocked" | "disabled";
+            /** Version */
+            version: string | null;
+        };
         /**
          * MarkReadRequest
          * @description Advance this user's read cursor (drives unread counts + read receipts).
@@ -10740,7 +10784,7 @@ export interface components {
              * @description Credential origin for the account default model.
              * @enum {string}
              */
-            origin: "byok" | "platform";
+            origin: "byok" | "platform" | "magpie";
             /**
              * Provider Id
              * @description The BYOK provider the default runs on (null for platform / keyless).
@@ -10797,7 +10841,7 @@ export interface components {
              * @description Credential origin when this model is selected (row attribute).
              * @enum {string}
              */
-            origin: "byok" | "platform";
+            origin: "byok" | "platform" | "magpie";
             price?: components["schemas"]["ModelPriceCard"] | null;
             /**
              * Provider Id
@@ -10940,10 +10984,10 @@ export interface components {
             model: string;
             /**
              * Origin
-             * @description Credential origin: byok (user key) or platform (operator catalog)
+             * @description Credential origin: byok, platform, or local Magpie gateway
              * @enum {string}
              */
-            origin: "byok" | "platform";
+            origin: "byok" | "platform" | "magpie";
             /**
              * Provider Id
              * @description BYOK provider id when origin=byok; must be null for platform
@@ -24176,6 +24220,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LlmProviderView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_magpie_status_v1_users_me_magpie_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MagpieStatusResponse"];
                 };
             };
             /** @description Validation Error */

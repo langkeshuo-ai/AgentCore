@@ -1,5 +1,5 @@
 import { usePersistentDisclosure } from "@/stores/disclosure";
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 /** 用户气泡 / 插话的折叠阈值（px）：约 6–8 行（偏 ChatGPT 紧）。 */
 export const USER_BUBBLE_COLLAPSED_MAX_H = 144;
@@ -49,7 +49,7 @@ export function CollapsibleSpeech({
   // 展开态的气泡一旦重挂载（切对话回来 / 编辑取消 / 重启），「收起」按钮就再也
   // 长不出来，长文永久全展。判定与展开态解耦后，两态下测得同一个结论。
   // biome-ignore lint/correctness/useExhaustiveDependencies: contentKey is an intentional re-run key — re-measure overflow when the speech content changes.
-  useLayoutEffect(() => {
+  useEffect(() => {
     const el = ref.current;
     if (!el) return;
     const measure = () =>

@@ -19,7 +19,6 @@ import {
   setMergeLanding,
 } from "@/lib/mergeLandingPreference";
 import { notifyActionError, notifyInfo, notifySuccess } from "@/lib/toast";
-import { prepareMergeLandingDiff } from "@/services/mergeLandingDiff";
 import { useMergeLandingReviewStore } from "@/stores/mergeLandingReview";
 import type { FsRoot } from "@shared/ipc-contract";
 
@@ -138,6 +137,9 @@ export async function mergeBackToLanding(
 
   const label = landing.rootName;
   try {
+    const { prepareMergeLandingDiff } = await import(
+      "@/services/mergeLandingDiff"
+    );
     const prepared = await prepareMergeLandingDiff(
       conversationId,
       landing.rootId,

@@ -6,21 +6,20 @@ session. 409 only when there is no live session or injection fails.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from fastapi import APIRouter, Depends
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentcore.api.dependencies import AuthUser, get_db
 from agentcore.api.schemas import BrowserInputRequest, BrowserInputResponse
 from agentcore.config import settings
 from agentcore.core.errors import ConflictError, ValidationError
-from agentcore.db.repositories import ConversationRepository
-from agentcore.runtime.browser import default_browser_session_registry
-from agentcore.tools.sandbox.browser.protocol import (
-    BrowserCommand,
-    BrowserDriverCrashedError,
-)
 
 from ._helpers import _require_owned_conversation
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
@@ -33,6 +32,13 @@ async def submit_browser_input(
     session: AsyncSession = Depends(get_db),
 ) -> BrowserInputResponse:
     """Inject a batch of input events (owner-only; 409 if no live session / inject fails)."""
+    from agentcore.db.repositories import ConversationRepository
+    from agentcore.runtime.browser import default_browser_session_registry
+    from agentcore.tools.sandbox.browser.protocol import (
+        BrowserCommand,
+        BrowserDriverCrashedError,
+    )
+
     await _require_owned_conversation(
         conversation_id, user.user_id, ConversationRepository(session)
     )

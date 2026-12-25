@@ -3,15 +3,10 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from agentcore.admin import AdminService
-from agentcore.admin.audit import record_admin_audit
-from agentcore.api.account_cleanup import cleanup_account_resources
-from agentcore.api.cost_view import cost_breakdown, estimated_cost_breakdown, usage_breakdown
 from agentcore.api.dependencies import (
     AdminUser,
     get_admin_service,
@@ -47,19 +42,24 @@ from agentcore.api.schemas import (
     TurnMetricLine,
     UsageWindow,
 )
-from agentcore.auth import AuthService
 from agentcore.config import settings
 from agentcore.core.errors import NotFoundError
-from agentcore.db.repositories import (
-    ConversationRepository,
-    ConversationShareRepository,
-    CostEventRepository,
-    MessageRepository,
-    TurnMetricsRepository,
-    UserLlmProviderRepository,
-    UserRepository,
-)
-from agentcore.storage.assets import AssetStorage
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from agentcore.admin import AdminService
+    from agentcore.auth import AuthService
+    from agentcore.db.repositories import (
+        ConversationRepository,
+        ConversationShareRepository,
+        CostEventRepository,
+        MessageRepository,
+        TurnMetricsRepository,
+        UserLlmProviderRepository,
+        UserRepository,
+    )
+    from agentcore.storage.assets import AssetStorage
 
 router = APIRouter(tags=["admin"])
 
@@ -162,6 +162,8 @@ async def update_user(
     if quota:
         audit_detail["quota"] = quota
     if audit_detail:
+        from agentcore.admin.audit import record_admin_audit
+
         await record_admin_audit(
             db,
             actor_id=admin.user_id,
@@ -186,6 +188,8 @@ async def reset_user_password(
     in ``AuthService`` (password/session domain); this route is the admin-gated entry.
     """
     temp_password = await auth_service.admin_reset_password(user_id=user_id)
+    from agentcore.admin.audit import record_admin_audit
+
     await record_admin_audit(
         db,
         actor_id=admin.user_id,
@@ -216,6 +220,8 @@ async def set_user_password(
         new_password=body.new_password,
         force_change=body.force_change,
     )
+    from agentcore.admin.audit import record_admin_audit
+
     await record_admin_audit(
         db,
         actor_id=admin.user_id,
@@ -254,6 +260,9 @@ async def delete_user(
     updated, avatar_key = await auth_service.admin_delete_account(
         actor_id=admin.user_id, user_id=user_id
     )
+    from agentcore.admin.audit import record_admin_audit
+    from agentcore.api.account_cleanup import cleanup_account_resources
+
     await cleanup_account_resources(
         user_id,
         avatar_key=avatar_key,
@@ -299,6 +308,12 @@ async def user_detail(
     days). Sessions reuse the owner ``AuthService.list_sessions`` shape (read-only).
     Admin cross-user; 404 for an unknown id.
     """
+    from agentcore.api.cost_view import (
+        cost_breakdown,
+        estimated_cost_breakdown,
+        usage_breakdown,
+    )
+
     user = await users.get_by_id(user_id)
     if user is None:
         raise NotFoundError("用户不存在")
