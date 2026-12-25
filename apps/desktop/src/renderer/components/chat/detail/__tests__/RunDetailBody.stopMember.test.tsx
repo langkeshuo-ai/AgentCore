@@ -26,6 +26,8 @@ const submitRunStop = vi.fn();
 
 const convPhase = vi.hoisted(() => ({
   turnPhase: "streaming" as string,
+  ownerStreaming: true,
+  stopGeneration: vi.fn(),
 }));
 
 vi.mock("@/services/runStop", () => ({
@@ -52,11 +54,20 @@ vi.mock("@/stores/conversation", () => {
   const useConversationStore = (sel: (s: Record<string, unknown>) => unknown) =>
     sel({
       currentConversationId: "c1",
-      messages: [{ id: "m1", isStreaming: true, collab: null, traceId: null }],
-      stopGeneration: vi.fn(),
+      byId: {
+        c1: { messages: [{ id: "m1", isStreaming: true }] },
+        "task-owner": {
+          messages: [{ id: "m1", isStreaming: convPhase.ownerStreaming }],
+        },
+      },
+      stopGeneration: convPhase.stopGeneration,
     });
   (useConversationStore as unknown as { getState: () => object }).getState =
-    () => ({ currentConversationId: "c1", byId: {} });
+    () => ({
+      currentConversationId: "c1",
+      byId: {},
+      stopGeneration: convPhase.stopGeneration,
+    });
   return {
     useConversationStore,
     activeRuntime: (s: { messages: unknown[] }) => s,
@@ -203,6 +214,8 @@ function wrap(ui: ReactElement) {
 describe("RunDetailBody member stop", () => {
   beforeEach(() => {
     convPhase.turnPhase = "streaming";
+    convPhase.ownerStreaming = true;
+    convPhase.stopGeneration.mockReset();
     submitRunStop.mockReset();
     submitRunStop.mockResolvedValue(ACCEPTED);
     useRunStopPendingStore.getState().reset();
@@ -387,6 +400,41 @@ describe("RunDetailBody member stop", () => {
     expect(screen.queryByText("停止整轮")).toBeNull();
     expect(screen.queryByText("执行中")).toBeNull();
     expect(screen.queryByRole("button", { name: /记下改法/ })).toBeNull();
+  });
+
+  it("stops the selected captain's owner, not the globally focused conversation", () => {
+    seed({ agentStatus: "working", runStatus: "running", runKind: "captain" });
+    wrap(
+      <ChatPaneProvider id="task-owner">
+        <RunDetailBody messageId="m1" runId="r1" />
+      </ChatPaneProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "停止整轮" }));
+    expect(convPhase.stopGeneration).toHaveBeenCalledWith("task-owner");
+    expect(submitRunStop).not.toHaveBeenCalled();
+  });
+
+  it("does not stop a newer turn from a historical captain with stale working status", () => {
+    convPhase.ownerStreaming = false;
+    seed({ agentStatus: "working", runStatus: "running", runKind: "captain" });
+    wrap(
+      <ChatPaneProvider id="task-owner">
+        <RunDetailBody messageId="m1" runId="r1" />
+      </ChatPaneProvider>,
+    );
+    expect(screen.queryByRole("button", { name: "停止整轮" })).toBeNull();
+  });
+
+  it("exposes no stop action when the task owner is unknown", () => {
+    seed({ agentStatus: "working", runStatus: "running", runKind: "captain" });
+    wrap(
+      <ChatPaneProvider id={null}>
+        <RunDetailBody messageId="m1" runId="r1" />
+      </ChatPaneProvider>,
+    );
+    expect(screen.queryByRole("button", { name: "停止整轮" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "停止这位队员" })).toBeNull();
+    expect(convPhase.stopGeneration).not.toHaveBeenCalled();
   });
 
   it("hides 停止这位队员 while the whole turn is stopping", () => {

@@ -21,6 +21,7 @@ from . import (
     context_cut,
     crud,
     debate_steer,
+    deliveries,
     external_grants,
     files,
     handoff,
@@ -68,3 +69,4 @@ router.include_router(browser_sessions.router)
 router.include_router(context_cut.router)
 # 桌面开发者模式：主人可读的折叠脊（追加在末尾）。
 router.include_router(trace_view.router)
+router.include_router(deliveries.router)

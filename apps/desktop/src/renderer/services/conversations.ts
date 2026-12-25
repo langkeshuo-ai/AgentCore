@@ -50,6 +50,9 @@ function toConversation(c: BackendConversation): Conversation {
     messageCount: c.message_count ?? 0,
     lastMessagePreview: c.last_message_preview?.trim() || null,
     folderId: c.folder_id ?? null,
+    parentConversationId: c.parent_conversation_id ?? null,
+    sideChatOwnerId: c.side_chat_owner_id ?? null,
+    sideChatSaved: c.side_chat_saved ?? false,
     localContainerRootId: c.local_container_root_id ?? null,
     pinned: c.pinned ?? false,
     archived: c.archived ?? false,
@@ -69,6 +72,38 @@ function toConversation(c: BackendConversation): Conversation {
         }
       : {}),
   };
+}
+
+/** Persist an independent empty row. No message, turn or history is created. */
+export async function createEmptyConversation(
+  options: {
+    title: string;
+    clientRequestId: string;
+  } & (
+    | { parentConversationId: string; sideChatOwnerId?: never }
+    | { sideChatOwnerId: string; parentConversationId?: never }
+  ),
+): Promise<Conversation> {
+  const body = {
+    title: options.title,
+    ...(options.sideChatOwnerId !== undefined
+      ? { side_chat_owner_id: options.sideChatOwnerId }
+      : { parent_conversation_id: options.parentConversationId }),
+    client_request_id: options.clientRequestId,
+    delegate_mode: false,
+  } satisfies Schemas["CreateConversationRequest"];
+  return toConversation(
+    await api.post<BackendConversation>("/v1/conversations", body),
+  );
+}
+
+/** Expose the same durable side chat; the server enforces strict ownership. */
+export async function saveSideChatToSidebar(id: string): Promise<Conversation> {
+  return toConversation(
+    await api.post<BackendConversation>(
+      `/v1/conversations/${id}/save-to-sidebar`,
+    ),
+  );
 }
 
 /** Load the user's conversations, pinned-first then most-recent (server-ordered).

@@ -58,7 +58,7 @@ export function ComposerChangesChip({
       data-testid="composer-changes-chip"
       onClick={() => {
         closePlus?.();
-        showChanges();
+        showChanges(null, conversationId);
       }}
     >
       <Diff size={12} className="shrink-0" aria-hidden />

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { SidePanel } from "@/components/layout/SidePanel";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { useChatPaneId } from "@/lib/chatPane";
 import { MID, plan, started } from "@/stores/__tests__/execution/fixtures";
 import { useConversationStore } from "@/stores/conversation";
 import { useExecutionStore } from "@/stores/execution";
@@ -25,10 +26,14 @@ vi.mock("@/lib/narrowLayout", () => ({
 }));
 
 vi.mock("@/components/workspace/WorkspacePanel", () => ({
-  WorkspaceMode: () => null,
+  WorkspaceMode: () => (
+    <div data-testid="workspace-owner">{useChatPaneId() ?? "empty"}</div>
+  ),
 }));
 vi.mock("@/components/workspace/ConversationChangesPanel", () => ({
-  ConversationChangesPanel: () => null,
+  ConversationChangesPanel: () => (
+    <div data-testid="changes-owner">{useChatPaneId() ?? "empty"}</div>
+  ),
 }));
 vi.mock("@/components/workspace/BrowserPanel", () => ({
   BrowserPanel: () => null,
@@ -45,11 +50,14 @@ vi.mock("@/components/layout/FileTabSurface", () => ({
 }));
 vi.mock("@/components/chat/detail/RunDetailScroll", () => ({
   RunDetailScroll: ({ runId }: { runId: string }) => (
-    <div data-testid={`run-body-${runId}`} />
+    <div
+      data-testid={`run-body-${runId}`}
+      data-owner={useChatPaneId() ?? "empty"}
+    />
   ),
 }));
 vi.mock("@/components/chat/Markdown", () => ({
-  Markdown: () => null,
+  Markdown: ({ content }: { content: string }) => <div>{content}</div>,
 }));
 vi.mock("@/components/layout/DesktopFloatWindowBridge", () => ({
   closeOsFloatWindowsForTabs: () => undefined,
@@ -82,6 +90,8 @@ beforeEach(() => {
     focusSurface: { type: "dock" },
     changesOpen: false,
     changesFocusMessageId: null,
+    workspaceConversationId: undefined,
+    changesConversationId: undefined,
     dismissedContexts: new Set(),
     pendingBadge: 0,
   });
@@ -93,6 +103,63 @@ afterEach(() => {
 });
 
 describe("SidePanel docked run mount", () => {
+  it("renders the docked run under the captured owner, not page focus", () => {
+    renderPanel();
+    act(() =>
+      useSidePanelStore
+        .getState()
+        .showRunDetail(MID, "run-1", "Worker", "task-owner"),
+    );
+    expect(
+      screen.getByTestId("run-body-run-1").getAttribute("data-owner"),
+    ).toBe("task-owner");
+  });
+
+  it("renders fixed workspace and changes bodies under their captured owners", () => {
+    renderPanel();
+    act(() => useSidePanelStore.getState().showWorkspace("task-owner"));
+    expect(screen.getByTestId("workspace-owner").textContent).toBe(
+      "task-owner",
+    );
+    act(() => useSidePanelStore.getState().showChanges(null, "task-owner"));
+    expect(screen.getByTestId("changes-owner").textContent).toBe("task-owner");
+  });
+
+  it("releases fixed workspace ownership when the page conversation changes", () => {
+    renderPanel();
+    act(() => useSidePanelStore.getState().showWorkspace("task-owner"));
+    act(() => useConversationStore.setState({ currentConversationId: "c2" }));
+    expect(screen.getByTestId("workspace-owner").textContent).toBe("c2");
+    expect(
+      useSidePanelStore.getState().workspaceConversationId,
+    ).toBeUndefined();
+  });
+
+  it("reads a docked simple turn from its owner even while another chat is focused", () => {
+    const id = useConversationStore
+      .getState()
+      .createAssistantMessage("task-owner");
+    useConversationStore.setState((s) => ({
+      byId: {
+        ...s.byId,
+        "task-owner": {
+          ...s.byId["task-owner"],
+          messages: s.byId["task-owner"].messages.map((m) => ({
+            ...m,
+            content: "owner answer",
+          })),
+        },
+      },
+    }));
+    renderPanel();
+    act(() =>
+      useSidePanelStore
+        .getState()
+        .showSimpleTurnDetail(id, "unloaded-prompt", id, "Turn", "task-owner"),
+    );
+    expect(screen.getByText("owner answer")).toBeTruthy();
+  });
+
   it("mounts only the active run tab body", () => {
     renderPanel();
     act(() => {

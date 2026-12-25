@@ -1,8 +1,8 @@
 import { FileDetail, type FileDirtyState } from "@/components/files/FileDetail";
 import { EmptyHint } from "@/components/files/parts";
 import { useFileTabSourceState } from "@/hooks/useConversationFileSource";
+import { useChatPaneId } from "@/lib/chatPane";
 import { createDocumentSource } from "@/services/sources/documentSource";
-import { useConversationStore } from "@/stores/conversation";
 import { type FileTabChannel, useSidePanelStore } from "@/stores/sidePanel";
 import { FileText } from "lucide-react";
 import { useCallback, useMemo } from "react";
@@ -27,9 +27,7 @@ export function FileTabSurface({
   channel?: FileTabChannel;
   onClose: () => void;
 }) {
-  const currentConversationId = useConversationStore(
-    (s) => s.currentConversationId,
-  );
+  const conversationId = useChatPaneId();
   const setFileTabChrome = useSidePanelStore((s) => s.setFileTabChrome);
   const onDirtyChange = useCallback(
     (state: FileDirtyState) => {
@@ -40,7 +38,7 @@ export function FileTabSurface({
   // Entry tabs don't need the conversation desk; skip so opening 设定 doesn't
   // wait on / 404 a workspace path that isn't theirs.
   const disk = useFileTabSourceState(
-    channel ? null : currentConversationId,
+    channel ? null : conversationId,
     channel ? undefined : workspaceId,
   );
   const documentSource = useMemo(() => createDocumentSource(), []);
@@ -69,12 +67,17 @@ export function FileTabSurface({
   }
   return (
     <FileDetail
-      key={`${channel ?? ""}:${workspaceId ?? ""}:${path}`}
+      key={`${conversationId ?? ""}:${source.id}:${channel ?? ""}:${workspaceId ?? ""}:${path}`}
       source={source}
       path={path}
       name={name}
       onClose={onClose}
       onDirtyChange={onDirtyChange}
+      onOpenFile={(entryPath, entryName) =>
+        useSidePanelStore
+          .getState()
+          .showFile(entryPath, entryName, workspaceId, conversationId)
+      }
     />
   );
 }

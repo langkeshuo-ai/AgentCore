@@ -6,8 +6,8 @@ N=1 and N=5 items and asserts the count does not grow linearly with N.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Iterator
 
 from sqlalchemy import event
 

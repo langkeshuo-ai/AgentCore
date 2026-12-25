@@ -76,6 +76,8 @@ type FollowSlot = {
 };
 
 const slots = new Map<string, FollowSlot>();
+let mainViewConversationId: string | null = null;
+const viewHolders = new Map<string, Set<symbol>>();
 
 /** 本端自有连接一开就静音订阅，不断 SSE。
  * 帧的丢弃由 ``slot.suspended`` / ``ignoreUntilFullReplay`` 兜住（已解码进微任务
@@ -452,7 +454,8 @@ function startSlot(conversationId: string): void {
 /**
  * 把对话级订阅移到 ``conversationId``（``null`` = 全关）。幂等：同一会话重复调用不重开流。
  *
- * 同时只留一条订阅——每访问一个会话就多挂一条空闲 SSE 会吃光连接池。切走立刻停。
+ * 主视图只留一条订阅；仅被额外已挂载聊天 Pane 持有的订阅可并存。
+ * 历史访问不持有租约，避免每访问一个会话就多挂一条空闲 SSE。
  *
  * ``closeReason`` 写入 ``follow_closed.reason``。默认 ``switched_away`` = 订阅跟到
  * 另一个会话（含切草稿）。调用方卸订须显式传入 ``local_sidecar`` / ``unsynced``，
@@ -467,8 +470,12 @@ export function syncConversationFollow(
   closeReason = "switched_away",
 ): void {
   if (typeof window !== "undefined" && window.__WEB_PREVIEW__) return;
+  mainViewConversationId = conversationId;
   for (const slot of [...slots.values()]) {
-    if (slot.conversationId !== conversationId) {
+    if (
+      slot.conversationId !== conversationId &&
+      !viewHolders.has(slot.conversationId)
+    ) {
       stopSlot(slot, closeReason);
     }
   }
@@ -477,8 +484,31 @@ export function syncConversationFollow(
   startSlot(conversationId);
 }
 
-/** 硬关全部订阅（登出 / 测试隔离）。 */
+/** Mounted normal chat views share one observer per ID, never the execution stream.
+ * Native float projections must not acquire a lease. The caller releases on unmount. */
+export function retainConversationFollow(conversationId: string): () => void {
+  if (typeof window !== "undefined" && window.__WEB_PREVIEW__) return () => {};
+  const holders = viewHolders.get(conversationId) ?? new Set<symbol>();
+  const token = Symbol(conversationId);
+  holders.add(token);
+  viewHolders.set(conversationId, holders);
+  if (!slots.has(conversationId)) startSlot(conversationId);
+  return () => {
+    if (viewHolders.get(conversationId) !== holders || !holders.delete(token))
+      return;
+    if (holders.size) return;
+    viewHolders.delete(conversationId);
+    if (mainViewConversationId !== conversationId) {
+      const slot = slots.get(conversationId);
+      if (slot) stopSlot(slot, "view_closed");
+    }
+  };
+}
+
+/** 硬关全部订阅（登出 / 测试隔离）。旧视图 cleanup 不得影响之后的新租约。 */
 export function stopAllConversationFollows(): void {
+  mainViewConversationId = null;
+  viewHolders.clear();
   for (const slot of [...slots.values()]) stopSlot(slot, "stop_all");
   slots.clear();
 }

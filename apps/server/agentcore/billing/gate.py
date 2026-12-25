@@ -231,6 +231,7 @@ async def preflight_llm_credentials(
             if credentials is None:
                 raise BYOKKeyMissingError(byok_missing_message)
             from dataclasses import replace
+
             from agentcore.llm.magpie import require_local_egress
 
             require_local_egress(name=credentials.source, base_url=credentials.base_url,

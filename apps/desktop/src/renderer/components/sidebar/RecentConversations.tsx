@@ -7,6 +7,7 @@ import {
 import {
   BARE_LIMIT_SOLO,
   BARE_LIMIT_WITH_GROUPS,
+  isSidebarConversation,
   pickBareVisible,
 } from "@/lib/sidebarRailVisibility";
 import { useRequiredConversationIds } from "@/stores/aiAttention";
@@ -14,7 +15,7 @@ import { type Conversation, useConversationStore } from "@/stores/conversation";
 import { ChevronRight, MessageSquare } from "lucide-react";
 import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
-import { ConversationItem } from "./ConversationItem";
+import { ConversationTree } from "./ConversationTree";
 
 function byRecency(a: Conversation, b: Conversation): number {
   return (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0);
@@ -35,7 +36,11 @@ export function RecentConversations({
 }: {
   onActivate?: () => void;
 } = {}) {
-  const conversations = useConversations();
+  const allConversations = useConversations();
+  const conversations = useMemo(
+    () => allConversations.filter(isSidebarConversation),
+    [allConversations],
+  );
   const ownedGroups = useWorkspaceGroups();
   const sharedGroups = useSharedWithMeWorkspaceGroups();
   const hasGroups = ownedGroups.length > 0 || sharedGroups.length > 0;
@@ -75,13 +80,7 @@ export function RecentConversations({
       <div
         className={`space-y-0.5 px-2 py-1 ${hasGroups || hasPinned ? "pt-2" : ""}`}
       >
-        {recent.map((conv) => (
-          <ConversationItem
-            key={conv.id}
-            conversation={conv}
-            onActivate={onActivate}
-          />
-        ))}
+        <ConversationTree conversations={recent} onActivate={onActivate} />
       </div>
     </>
   );
@@ -98,7 +97,7 @@ export function ViewAllConversations({
 }: {
   onActivate?: () => void;
 } = {}) {
-  const count = useConversations().length;
+  const count = useConversations().filter(isSidebarConversation).length;
   const navigate = useNavigate();
   if (count === 0) return null;
   return (

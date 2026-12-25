@@ -207,17 +207,26 @@ async def create_conversation(
         created = conv is None
 
     if conv is None:
-        # A non-null target folder must be one of the user's own live folders (else
-        # 404), mirroring the move endpoint so a chat can never be born in someone
-        # else's or a deleted folder.
-        if body.folder_id is not None:
-            folder = await folder_repo.get_accessible(body.folder_id, user_id=user.user_id)
+        parent_id = str(body.parent_conversation_id) if body.parent_conversation_id else None
+        side_owner_id = str(body.side_chat_owner_id) if body.side_chat_owner_id else None
+        folder_id = body.folder_id
+        if parent_id is not None or side_owner_id is not None:
+            folder_id = await repo.relationship_folder(
+                user_id=user.user_id,
+                folder_id=folder_id,
+                parent_conversation_id=parent_id,
+                side_chat_owner_id=side_owner_id,
+                inherit_folder="folder_id" not in body.model_fields_set,
+            )
+        # Resolve the inherited birth project before its normal write-access gate.
+        if folder_id is not None:
+            folder = await folder_repo.get_accessible(folder_id, user_id=user.user_id)
             if not folder:
                 raise NotFoundError("文件夹不存在")
             from agentcore.folders.desk import resolve_desk_access
 
             access = await resolve_desk_access(
-                folder_repo._session, folder_id=body.folder_id, user_id=user.user_id
+                folder_repo._session, folder_id=folder_id, user_id=user.user_id
             )
             if access is None or not access.can_write:
                 raise AuthorizationError("只读成员不能在此文件夹新建对话")
@@ -247,12 +256,18 @@ async def create_conversation(
             )
         # Project chats inherit the project's workspace — never write session-level
         # local_* / container columns. 裸聊 keeps desktop local-first intent.
-        container_root = body.local_container_root_id if body.folder_id is None else None
+        container_root = body.local_container_root_id if folder_id is None else None
+        if container_root:
+            from agentcore.workspace.root_device import register_root_device
+
+            await register_root_device(repo._session, user.user_id, container_root)
         if client_request_id is None:
             conv = await repo.create(
                 user_id=user.user_id,
                 title=body.title,
-                folder_id=body.folder_id,
+                folder_id=folder_id,
+                parent_conversation_id=parent_id,
+                side_chat_owner_id=side_owner_id,
                 local_container_root_id=container_root,
                 permission_axes=axes,
                 assembly_id=pin,
@@ -264,7 +279,9 @@ async def create_conversation(
                 user_id=user.user_id,
                 client_request_id=client_request_id,
                 title=body.title,
-                folder_id=body.folder_id,
+                folder_id=folder_id,
+                parent_conversation_id=parent_id,
+                side_chat_owner_id=side_owner_id,
                 local_container_root_id=container_root,
                 permission_axes=axes,
                 assembly_id=pin,
@@ -646,6 +663,16 @@ async def get_conversation(
     return await _orm_summary(repo, user.user_id, conv, first_user_message=first_user)
 
 
+@router.post("/{conversation_id}/save-to-sidebar", response_model=ConversationSummary)
+async def save_side_chat_to_sidebar(
+    conversation_id: str,
+    user: AuthUser,
+    repo: ConversationRepository = Depends(get_conversation_repo),
+):
+    conv = await repo.save_side_chat(conversation_id, user_id=user.user_id)
+    return await _orm_summary(repo, user.user_id, conv)
+
+
 @router.post("/{conversation_id}/auto-title", response_model=AutoTitleResponse)
 async def auto_title_conversation(
     conversation_id: str,
@@ -748,6 +775,15 @@ async def update_conversation(
     }
     if shared_write:
         await _require_conversation_write(conversation_id, user.user_id, repo._session)
+    if "parent_conversation_id" in fields:
+        # Validate before any title/config setter can commit. The graph lock and
+        # edge write share this transaction; a parent-only PATCH commits below.
+        conv = await repo.set_parent(
+            conversation_id,
+            str(body.parent_conversation_id) if body.parent_conversation_id else None,
+            user_id=user.user_id,
+            commit=False,
+        )
     if "title" in fields and body.title is not None:
         conv = await repo.update_title(conversation_id, body.title, user_id=user.user_id)
     # Sidebar housekeeping toggles (对话基础功能补齐): pin floats the row to the top,
@@ -803,6 +839,9 @@ async def update_conversation(
         )
         if updated:
             conv = updated
+    if "parent_conversation_id" in fields:
+        await repo._session.commit()
+        await repo._session.refresh(conv)
     return await _orm_summary(repo, user.user_id, conv)
 
 

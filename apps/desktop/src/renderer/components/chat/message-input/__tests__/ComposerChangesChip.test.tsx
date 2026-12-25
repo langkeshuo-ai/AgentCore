@@ -87,6 +87,18 @@ describe("ComposerChangesChip", () => {
     expect(screen.queryByTestId("composer-changes-chip")).toBeNull();
   });
 
+  it("opens changes for the supplied owner rather than the globally focused chat", () => {
+    setConversation([assistantWithWrite()]);
+    useConversationStore.setState({ currentConversationId: "other" });
+    render(
+      <TooltipProvider>
+        <ComposerChangesChip conversationId="c1" />
+      </TooltipProvider>,
+    );
+    fireEvent.click(screen.getByTestId("composer-changes-chip"));
+    expect(useSidePanelStore.getState().changesConversationId).toBe("c1");
+  });
+
   it("opens 改动 when clicked", () => {
     setConversation([assistantWithWrite()]);
     render(

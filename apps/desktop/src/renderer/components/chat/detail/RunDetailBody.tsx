@@ -133,7 +133,7 @@ export function RunDetailBody({
   const isCaptainRun = run.kind === "captain";
   const working = agent.status === "working";
   const stopTurnAction =
-    working && isCaptainRun ? (
+    conversationId != null && working && isCaptainRun && turnInteractive ? (
       <SimpleTooltip label="结束整轮（所有队员一起停）">
         <IconButton
           className="text-destructive hover:bg-destructive/10 hover:text-destructive"

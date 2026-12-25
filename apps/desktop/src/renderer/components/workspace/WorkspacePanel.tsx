@@ -5,8 +5,8 @@ import { getConversations } from "@/hooks/useConversations";
 import { useExternalGrants } from "@/hooks/useExternalGrants";
 import { useConversationWorkspace } from "@/hooks/useWorkspaces";
 import { hasLocalFiles } from "@/lib/capabilities";
+import { useChatPaneId } from "@/lib/chatPane";
 import { createLocalRootSource } from "@/services/sources/localRootSource";
-import { useConversationStore } from "@/stores/conversation";
 import { useFoldersStore } from "@/stores/folders";
 import { FolderOpen, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -34,7 +34,7 @@ import { WorkspaceModeBar } from "./WorkspaceModeBar";
  * hint until the first turn persists it. 规矩在工具箱的账号库，不挂在这棵文件树上。
  */
 export function WorkspaceMode() {
-  const conversationId = useConversationStore((s) => s.currentConversationId);
+  const conversationId = useChatPaneId();
   const draftKind = useFoldersStore((s) => s.draftWorkspaceIntent.kind);
   const [trashOpen, setTrashOpen] = useState(false);
 

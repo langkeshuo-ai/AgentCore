@@ -22,6 +22,7 @@ import {
   stopAllConversationFollows,
   syncConversationFollow,
 } from "../turns/conversationFollow";
+import * as followViews from "../turns/conversationFollow";
 import { runHydrateAttachSettle } from "../turns/hydrateAttachSettle";
 import * as sidecarAttach from "../turns/sidecarAttach";
 import {
@@ -138,6 +139,97 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   useConversationStore.setState({ currentConversationId: null, byId: {} });
+});
+
+describe("mounted conversation view leases", () => {
+  const SIDE = "side-chat";
+  let bodies: ReturnType<typeof sseStream>[];
+  let requests: Array<{ url: string; signal: AbortSignal }>;
+
+  beforeEach(() => {
+    bodies = [];
+    requests = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init: RequestInit) => {
+        const body = sseStream();
+        bodies.push(body);
+        requests.push({ url, signal: init.signal as AbortSignal });
+        return Promise.resolve(body.response);
+      }),
+    );
+  });
+
+  afterEach(() => {
+    for (const body of bodies) body.close();
+  });
+
+  function retain(id: string) {
+    expect(followViews.retainConversationFollow).toBeTypeOf("function");
+    return followViews.retainConversationFollow(id);
+  }
+
+  it("keeps a side view subscribed when the main page changes conversation", async () => {
+    syncConversationFollow(CID);
+    const release = retain(SIDE);
+    await tick();
+    syncConversationFollow("another-main");
+    await tick();
+
+    expect(followedConversationIds().sort()).toEqual(
+      ["another-main", SIDE].sort(),
+    );
+    expect(
+      requests.find((r) => r.url.includes(`/${CID}/`))?.signal.aborted,
+    ).toBe(true);
+    expect(
+      requests.find((r) => r.url.includes(`/${SIDE}/`))?.signal.aborted,
+    ).toBe(false);
+    release();
+    expect(followedConversationIds()).toEqual(["another-main"]);
+  });
+
+  it("shares one observer across main and repeated views until the last view closes", async () => {
+    syncConversationFollow(SIDE);
+    const releaseFirst = retain(SIDE);
+    const releaseSecond = retain(SIDE);
+    await tick();
+    expect(requests).toHaveLength(1);
+    releaseFirst();
+    releaseFirst();
+    syncConversationFollow(null);
+    expect(followedConversationIds()).toEqual([SIDE]);
+    expect(requests[0]?.signal.aborted).toBe(false);
+    releaseSecond();
+    expect(followedConversationIds()).toEqual([]);
+    expect(requests[0]?.signal.aborted).toBe(true);
+  });
+
+  it("closing a side observer never releases the local execution stream", async () => {
+    const releaseLocal = beginLocalConversationStream(SIDE);
+    const releaseView = retain(SIDE);
+    await tick();
+    expect(requests).toHaveLength(0);
+    releaseView();
+    expect(followedConversationIds()).toEqual([]);
+    expect(hasLocalConversationStream(SIDE)).toBe(true);
+    releaseLocal();
+    expect(hasLocalConversationStream(SIDE)).toBe(false);
+  });
+
+  it("an old cleanup after stop-all cannot release a newly mounted view of the same ID", async () => {
+    const oldRelease = retain(SIDE);
+    await tick();
+    stopAllConversationFollows();
+    const newRelease = retain(SIDE);
+    await tick();
+    oldRelease();
+    expect(followedConversationIds()).toEqual([SIDE]);
+    expect(requests).toHaveLength(2);
+    expect(requests[1]?.signal.aborted).toBe(false);
+    newRelease();
+    expect(followedConversationIds()).toEqual([]);
+  });
 });
 
 describe("syncConversationFollow (对话级订阅)", () => {

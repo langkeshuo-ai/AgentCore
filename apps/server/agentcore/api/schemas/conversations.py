@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -53,6 +54,8 @@ class ContextGapModel(BaseModel):
 
 class CreateConversationRequest(BaseModel):
     title: str | None = None
+    parent_conversation_id: UUID | None = None
+    side_chat_owner_id: UUID | None = None
     # File the new chat into a project at creation. Born into that project's
     # shared workspace (no session-level local_* columns written). None = 裸聊.
     folder_id: str | None = None
@@ -76,6 +79,9 @@ class CreateConversationRequest(BaseModel):
 
 class ConversationSummary(BaseModel):
     id: str
+    parent_conversation_id: str | None = None
+    side_chat_owner_id: str | None = None
+    side_chat_saved: bool = False
     title: str | None = Field(
         description=(
             "会话标题。可能是服务端从首条用户消息算出的兜底展示值，不代表已铸出真标题。"
@@ -257,6 +263,8 @@ class ConversationListResponse(BaseModel):
 
 class UpdateConversationRequest(BaseModel):
     title: str | None = None
+    # Omitted leaves the tree untouched; explicit null detaches without moving projects.
+    parent_conversation_id: UUID | None = None
     pinned: bool | None = None
     archived: bool | None = None
     # 深度研究自治：省略 = 不变；显式 true/false 切换会话旗标（设置页 UI 另批）。

@@ -5,14 +5,18 @@ import {
   useWorkspaceGroups,
 } from "@/hooks/useWorkspaceGroups";
 import { deriveGroupWorkspaceIsLocal } from "@/lib/conversationWorkspaceMode";
-import { isGroupExpanded, pickGroupVisible } from "@/lib/sidebarRailVisibility";
+import {
+  isGroupExpanded,
+  isSidebarConversation,
+  pickGroupVisible,
+} from "@/lib/sidebarRailVisibility";
 import { useRequiredConversationIds } from "@/stores/aiAttention";
 import { useConversationStore } from "@/stores/conversation";
 import { useSidebarStore } from "@/stores/sidebar";
 import { MoreHorizontal } from "lucide-react";
 import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
-import { ConversationItem } from "./ConversationItem";
+import { ConversationTree } from "./ConversationTree";
 import { WorkspaceGroupHeader } from "./WorkspaceGroupHeader";
 import {
   FolderGroupDragGhost,
@@ -50,7 +54,9 @@ export function WorkspaceGroups({
   const groups = useWorkspaceGroups();
   const sharedGroups = useSharedWithMeWorkspaceGroups();
   const conversations = useConversations();
-  const hasPinned = conversations.some((c) => c.pinned);
+  const hasPinned = conversations.some(
+    (c) => isSidebarConversation(c) && c.pinned,
+  );
   const currentId = useConversationStore((s) => s.currentConversationId);
   const expandedSections = useSidebarStore((s) => s.expandedSections);
   const setSection = useSidebarStore((s) => s.setSection);
@@ -83,7 +89,9 @@ export function WorkspaceGroups({
       <div className="space-y-0.5 px-2 pb-1 pt-2">
         {groups.map(({ folder, convs }) => {
           const stored = expandedSections[folder.id];
-          const visible = convs.filter((c) => !c.pinned);
+          const visible = convs.filter(
+            (c) => isSidebarConversation(c) && !c.pinned,
+          );
           const hasRequired = visible.some((c) => requiredIds.has(c.id));
           const expanded = isGroupExpanded({
             stored,
@@ -112,18 +120,14 @@ export function WorkspaceGroups({
                 />
               </div>
               {expanded && (
-                // Same icon column as group header / 裸聊 / top nav — no nested
-                // indent (status dots & cloud icons must share that axis).
+                // Folder groups remain flat; only organization children indent.
                 <div className="space-y-0.5">
-                  {shown.map((c) => (
-                    <ConversationItem
-                      key={c.id}
-                      conversation={c}
-                      groupIsLocal={groupIsLocal}
-                      className="px-2"
-                      onActivate={onActivate}
-                    />
-                  ))}
+                  <ConversationTree
+                    conversations={shown}
+                    groupIsLocal={groupIsLocal}
+                    className="px-2"
+                    onActivate={onActivate}
+                  />
                   {overflow > 0 && (
                     <SurfaceRowButton
                       onClick={() => {
@@ -150,7 +154,9 @@ export function WorkspaceGroups({
             </div>
             {sharedGroups.map(({ folder, convs }) => {
               const stored = expandedSections[folder.id];
-              const visible = convs.filter((c) => !c.pinned);
+              const visible = convs.filter(
+                (c) => isSidebarConversation(c) && !c.pinned,
+              );
               const hasRequired = visible.some((c) => requiredIds.has(c.id));
               const expanded = isGroupExpanded({
                 stored,
@@ -170,15 +176,12 @@ export function WorkspaceGroups({
                   />
                   {expanded && (
                     <div className="space-y-0.5">
-                      {shown.map((c) => (
-                        <ConversationItem
-                          key={c.id}
-                          conversation={c}
-                          groupIsLocal={groupIsLocal}
-                          className="px-2"
-                          onActivate={onActivate}
-                        />
-                      ))}
+                      <ConversationTree
+                        conversations={shown}
+                        groupIsLocal={groupIsLocal}
+                        className="px-2"
+                        onActivate={onActivate}
+                      />
                       {overflow > 0 && (
                         <SurfaceRowButton
                           onClick={() => {

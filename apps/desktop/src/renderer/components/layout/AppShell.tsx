@@ -7,7 +7,7 @@ import { useLocalDeployment } from "@/hooks/useLocalDeployment";
 import { startAndroidUpdates } from "@/lib/androidUpdates";
 import { bindAppNavigate } from "@/lib/appNavigate";
 import { AssemblyMcpBridge } from "@/lib/assemblyMcp";
-import { isWebClient } from "@/lib/capabilities";
+import { hasLocalEngine, isWebClient } from "@/lib/capabilities";
 import { NarrowLayoutProvider, useNarrowLayoutState } from "@/lib/narrowLayout";
 import { startShellPresence } from "@/lib/nativeNotification";
 import { isRailHotkeyHintModifier } from "@/lib/railHotkeys";
@@ -23,6 +23,7 @@ import {
   startFulfillStream,
   stopFulfillStream,
 } from "@/services/fulfillStream";
+import { startLocalDeliveryConsumer } from "@/services/localDeliveryConsumer";
 import { startRealtime, stopRealtime } from "@/services/realtime";
 import { startServerHealthMonitor } from "@/services/serverHealth";
 import {
@@ -30,6 +31,7 @@ import {
   startTeamActivityNotifications,
 } from "@/services/teamActivityNotifications";
 import { stopAllConversationFollows } from "@/services/turns/conversationFollow";
+import { useAuthStore } from "@/stores/auth";
 import { useFoldersStore } from "@/stores/folders";
 import { useMergeLandingReviewStore } from "@/stores/mergeLandingReview";
 import { useProductNoticesStore } from "@/stores/productNotices";
@@ -86,6 +88,15 @@ export function AppShell() {
 
 function AppShellFrame() {
   const local = useLocalDeployment();
+  const deliveryAccountId = useAuthStore((state) =>
+    state.status === "authenticated" && state.sessionVerified
+      ? state.user?.id
+      : undefined,
+  );
+  useEffect(() => {
+    if (deliveryAccountId && hasLocalEngine())
+      return startLocalDeliveryConsumer(deliveryAccountId);
+  }, [deliveryAccountId]);
   const { isNarrow, conversationDrawerOpen, setConversationDrawerOpen } =
     useNarrowLayoutState();
   // 窄屏 / Capacitor：不上 OS/应用内浮窗（产品页单树；勿从 capabilities 引 isNativeRuntime）。

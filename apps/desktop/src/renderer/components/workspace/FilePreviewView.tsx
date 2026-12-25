@@ -64,10 +64,12 @@ export function FilePreviewView({
   path,
   name,
   onDirtyChange,
+  onOpenFile,
 }: {
   source: FileSource;
   path: string;
   name: string;
+  onOpenFile?: (path: string, name: string) => void;
   onDirtyChange?: (state: {
     dirty: boolean;
     confirmDiscard: boolean;
@@ -491,7 +493,11 @@ export function FilePreviewView({
               canOpenExternal ? () => void onOpenExternal() : undefined
             }
             onDownload={source.download ? () => void onDownload() : undefined}
-            onOpenEntry={(entry) => showFile(entry.path, entry.name)}
+            onOpenEntry={(entry) =>
+              onOpenFile
+                ? onOpenFile(entry.path, entry.name)
+                : showFile(entry.path, entry.name)
+            }
           />
         )}
       </div>

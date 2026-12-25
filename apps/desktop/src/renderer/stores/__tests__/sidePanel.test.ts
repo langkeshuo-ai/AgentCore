@@ -114,6 +114,33 @@ describe("run detail conversation scope", () => {
   });
 });
 
+describe("captured surface owners", () => {
+  it("captures the file owner even when the caller uses the normal focused-chat entry", () => {
+    panel().showFile("notes.md", "notes.md");
+    useConversationStore.setState({ currentConversationId: "conv-other" });
+    expect(panel().tabs[0]).toMatchObject({ conversationId: "conv-test" });
+  });
+
+  it("keeps explicit task files separate when two owners use the same path", () => {
+    panel().showFile("notes.md", "notes.md", undefined, "owner-a");
+    panel().showFile("notes.md", "notes.md", undefined, "owner-b");
+    const files = panel().tabs.filter((t) => t.kind === "file");
+    expect(files).toHaveLength(2);
+    expect(files.map((t) => t.conversationId)).toEqual(["owner-a", "owner-b"]);
+  });
+
+  it("captures the owner of loaded endpoint and simple-turn messages", () => {
+    const messageId = useConversationStore
+      .getState()
+      .createAssistantMessage("owner");
+    panel().showContentDetail(messageId, messageId, "answer", "answer");
+    panel().showSimpleTurnDetail(messageId, "prompt", messageId);
+    expect(
+      panel().tabs.map((t) => "conversationId" in t && t.conversationId),
+    ).toEqual(["owner", "owner"]);
+  });
+});
+
 describe("showTurnTrace", () => {
   it("opens a dock tab that cannot float", () => {
     panel().showTurnTrace("conv-test", "msg-1");

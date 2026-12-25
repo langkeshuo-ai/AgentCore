@@ -641,6 +641,35 @@ async def test_deliver_queued_item_to_captain_posts_and_keeps_siblings(monkeypat
         turn_queue.clear(cid)
 
 
+async def test_accepted_delivery_cannot_be_changed_into_a_captain_interjection(monkeypatch):
+    from agentcore.core.errors import ConflictError
+    from agentcore.runtime.turn.delivery import deliver_queued_item_to_captain
+
+    cid = "accepted-captain-target"
+    coord = MagicMock(active=True)
+    monkeypatch.setattr(
+        "agentcore.runtime.coordination.session.active_coordination_for_conversation",
+        lambda _cid: coord,
+    )
+    # No database or captain effect is allowed before the explicit refusal.
+    monkeypatch.setattr("agentcore.runtime.turn.durable.delete_durable_item", AsyncMock(return_value=True))
+    item = new_queued_turn(content="confirmed separate user turn", user_id="fixture")
+    item.queue_id = "delivery:11111111-1111-4111-8111-111111111111"
+    turn_queue.enqueue(cid, item)
+    try:
+        try:
+            await deliver_queued_item_to_captain(cid, item.queue_id)
+        except ConflictError:
+            refused = True
+        else:
+            refused = False
+        assert refused, "Accepted separate turns must not become steer/interjection"
+        assert turn_queue.find_pending(cid, item.queue_id) is item
+        assert coord.stash_interjection.call_count == 0
+    finally:
+        turn_queue.clear(cid)
+
+
 async def test_deliver_queued_item_to_captain_keeps_queue_without_team(monkeypatch):
     cid = "c-to-captain-idle"
     turn_queue.clear(cid)

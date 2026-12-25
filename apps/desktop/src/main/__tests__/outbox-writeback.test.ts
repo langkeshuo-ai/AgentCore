@@ -39,6 +39,7 @@ vi.mock("../log-service", () => ({
   logDesktop: vi.fn(),
 }));
 
+import { logDesktop } from "../log-service";
 import {
   EMPTY_USER_MESSAGE_PLACEHOLDER,
   LOCAL_TURN_LEASE_HEARTBEAT_MS,
@@ -58,7 +59,6 @@ import {
   toRecordTurnBody,
   toolFailuresFromJournal,
 } from "../outbox-writeback";
-import { logDesktop } from "../log-service";
 import { isLocalTurnOccupied } from "../outbox/projection";
 
 const dir = () => outboxDir();

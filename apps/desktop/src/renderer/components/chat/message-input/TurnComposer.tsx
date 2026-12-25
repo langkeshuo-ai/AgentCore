@@ -322,7 +322,7 @@ export function TurnComposer({
         action: composerError.action,
         onDismiss: () => {
           clearComposerSendError(draftKey);
-          useConversationStore.getState().clearError();
+          useConversationStore.getState().clearError(paneKey);
         },
       }
     : showComposerHint && turnBannerMessage && turnMessageId
@@ -336,7 +336,7 @@ export function TurnComposer({
             message: sessionError,
             action: sessionAction,
             onDismiss: () => {
-              useConversationStore.getState().clearError();
+              useConversationStore.getState().clearError(paneKey);
             },
           }
         : null;

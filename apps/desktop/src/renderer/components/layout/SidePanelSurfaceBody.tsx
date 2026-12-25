@@ -1,13 +1,12 @@
 import { FileTabSurface } from "@/components/layout/FileTabSurface";
+import { useChatPaneId } from "@/lib/chatPane";
 import { ChatPaneProvider } from "@/lib/chatPaneContext";
-import {
-  useActiveMessageContent,
-  useConversationStore,
-} from "@/stores/conversation";
+import { useActiveMessageContent } from "@/stores/conversation";
 import { usePendingApprovals } from "@/stores/interactions";
 import {
   CHANGES_TAB_ID,
   WORKSPACE_TAB_ID,
+  sidePanelConversationId,
   useSidePanelStore,
 } from "@/stores/sidePanel";
 import { type ReactNode, Suspense, lazy } from "react";
@@ -50,20 +49,29 @@ export function SidePanelSurfaceBody({
   tabId: string;
   showApprovals?: boolean;
 }) {
+  const fallback = useChatPaneId();
+  const conversationId = useSidePanelStore((s) =>
+    sidePanelConversationId(s, tabId, fallback),
+  );
+  return (
+    <ChatPaneProvider id={conversationId}>
+      <ScopedSurfaceBody tabId={tabId} showApprovals={showApprovals} />
+    </ChatPaneProvider>
+  );
+}
+
+function ScopedSurfaceBody({
+  tabId,
+  showApprovals,
+}: { tabId: string; showApprovals: boolean }) {
   const tabs = useSidePanelStore((s) => s.tabs);
   const closeTab = useSidePanelStore((s) => s.closeTab);
-  const currentConversationId = useConversationStore(
-    (s) => s.currentConversationId,
-  );
+  const paneConversationId = useChatPaneId();
 
   const tab =
     tabId === WORKSPACE_TAB_ID || tabId === CHANGES_TAB_ID
       ? null
       : (tabs.find((t) => t.id === tabId) ?? null);
-  const paneConversationId =
-    tab?.kind === "run"
-      ? (tab.conversationId ?? currentConversationId)
-      : currentConversationId;
 
   const contentMessageId =
     tab?.kind === "content" ? tab.contentMessageId : null;
@@ -91,15 +99,13 @@ export function SidePanelSurfaceBody({
     );
   } else if (tab?.kind === "run") {
     body = (
-      <ChatPaneProvider id={tab.conversationId ?? null}>
-        <Suspense fallback={null}>
-          <RunDetailScroll
-            key={`${tab.id}:${tab.runId}`}
-            messageId={tab.messageId}
-            runId={tab.runId}
-          />
-        </Suspense>
-      </ChatPaneProvider>
+      <Suspense fallback={null}>
+        <RunDetailScroll
+          key={`${tab.id}:${tab.conversationId ?? ""}:${tab.runId}`}
+          messageId={tab.messageId}
+          runId={tab.runId}
+        />
+      </Suspense>
     );
   } else if (tab?.kind === "file") {
     body = (
@@ -145,12 +151,10 @@ export function SidePanelSurfaceBody({
   if (!showApprovals) return body;
 
   return (
-    <ChatPaneProvider id={paneConversationId}>
-      <div className="relative flex h-full min-h-0 flex-col">
-        <div className="relative min-h-0 flex-1 overflow-hidden">{body}</div>
-        <FloatApprovalStrip conversationId={paneConversationId} />
-      </div>
-    </ChatPaneProvider>
+    <div className="relative flex h-full min-h-0 flex-col">
+      <div className="relative min-h-0 flex-1 overflow-hidden">{body}</div>
+      <FloatApprovalStrip conversationId={paneConversationId} />
+    </div>
   );
 }
 

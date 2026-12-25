@@ -1,3 +1,4 @@
+import { persistSideChatViews } from "@/lib/sideChatViews";
 import { create } from "zustand";
 import { createAutoSurfaceActions } from "./autoSurface";
 import { createChromeActions, loadOpen, loadWidth } from "./chrome";
@@ -27,6 +28,11 @@ export const useSidePanelStore = create<SidePanelState>((set, get) => ({
   ...createFacadeActions(set, get),
   ...createChromeActions(set, get),
 }));
+
+useSidePanelStore.subscribe((state, previous) => {
+  if (state.tabs !== previous.tabs)
+    persistSideChatViews(previous.tabs, state.tabs);
+});
 
 /**
  * Esc / Ctrl+J when a float owns focus: 钉回 that float (关浮窗钉回).

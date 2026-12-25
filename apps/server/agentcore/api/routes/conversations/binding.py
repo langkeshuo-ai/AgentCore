@@ -93,11 +93,11 @@ async def bind_workspace(
     send the next message immediately, and the presence gate refuses a local turn
     whose bound root no online device claims (``fulfill/declare.py``).
     """
-    from agentcore.fulfill.declare import declare_receipt_root
+    from agentcore.workspace.root_device import register_root_device
 
     conv = await _get_owned_conversation(conversation_id, user.user_id, conv_repo)
     _reject_project_rebind(conv)
-    declare_receipt_root(user.user_id, body.root_id)
+    await register_root_device(conv_repo._session, user.user_id, body.root_id)
     await conv_repo.set_local_binding(conversation_id, root_id=body.root_id, subpath=None)
     conv = await conv_repo.get_by_id(conversation_id, user_id=user.user_id)
     if not conv:

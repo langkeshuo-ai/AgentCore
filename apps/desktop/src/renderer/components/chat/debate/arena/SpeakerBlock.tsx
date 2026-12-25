@@ -1,9 +1,9 @@
 import { Markdown } from "@/components/chat/Markdown";
 import { Button } from "@/components/ui";
 import { statusAccentText } from "@/components/ui/tone-presets";
+import { useRunDetailOpener } from "@/hooks/useRunDetailOpener";
 import { usePersistentDisclosure } from "@/stores/disclosure";
 import type { Execution } from "@/stores/execution";
-import { useSidePanelStore } from "@/stores/sidePanel";
 import { ChevronDown, ChevronRight, CornerDownRight } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
 import { CollapsibleSpeech } from "../CollapsibleSpeech";
@@ -43,7 +43,7 @@ export function SpeakerBlock({
   onClashClick?: (clash: DebateClashView) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const showRunDetail = useSidePanelStore((s) => s.showRunDetail);
+  const showRunDetail = useRunDetailOpener();
   const run = side.run;
   const agent = run
     ? execution.agents.find((a) => a.id === run.agentId)

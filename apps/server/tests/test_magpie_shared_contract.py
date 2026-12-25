@@ -28,7 +28,7 @@ def local_mode(monkeypatch):
 
 
 def test_messages_match_shared_fixture():
-    assert magpie._MESSAGES == FIXTURE["messages"]
+    assert FIXTURE["messages"] == magpie._MESSAGES
 
 
 @pytest.mark.parametrize("case", FIXTURE["chat_model"], ids=lambda c: str(c["row"]))

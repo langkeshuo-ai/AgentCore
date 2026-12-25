@@ -62,7 +62,7 @@ export function ComposerGitStatusChip({
       data-testid="composer-git-status-chip"
       onClick={() => {
         closePlus?.();
-        showChanges();
+        showChanges(null, conversationId);
       }}
     >
       <GitBranch size={12} className="shrink-0" aria-hidden />

@@ -7,6 +7,7 @@ import {
   journalHydrateIdentityEqual,
 } from "@/components/graph/journalHydrate";
 import { executionGraphCapabilities } from "@/components/graph/planCapabilities";
+import { useRunDetailOpener } from "@/hooks/useRunDetailOpener";
 import { useChatPaneId } from "@/lib/chatPane";
 import { ensureFullMessageRuns } from "@/services/messages";
 import { useStreamAwareDisclosure } from "@/stores/disclosure";
@@ -19,7 +20,6 @@ import {
   useMessageExecution,
 } from "@/stores/execution";
 import { useGraphStore } from "@/stores/graph";
-import { useSidePanelStore } from "@/stores/sidePanel";
 import { turnDetailPath } from "@/stores/ui";
 import {
   EMBED_DEFAULT_COL_WIDTH,
@@ -193,7 +193,7 @@ function GraphArea({
   messageId: string;
   onMeasure: (m: { height: number; overflowing: boolean }) => void;
 }) {
-  const showRunDetail = useSidePanelStore((s) => s.showRunDetail);
+  const showRunDetail = useRunDetailOpener();
   // Stable callback so memo(GraphView) skips while StatusStrip eats live execution.
   const onNodeSelect = useCallback(
     (runId: string) => {

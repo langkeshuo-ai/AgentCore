@@ -74,3 +74,15 @@ async def test_fresh_turn_still_mints_row_and_starts_clean(monkeypatch):
     assert minted and minted != "orig-turn-1"
     assert captured["pipeline"]["message_id"] == minted
     assert captured["pipeline"]["inherited_journal_entries"] is None
+
+
+async def test_accepted_new_turn_uses_fixed_identity_but_creates_a_fresh_placeholder(monkeypatch):
+    import inspect
+
+    assert "pinned_message_id" in inspect.signature(turn_runner.run_and_persist).parameters
+    captured = await _run(monkeypatch, pinned_message_id="accepted-assistant-1")
+    assert len(captured["placeholders"]) == 1, "Delivery is a new input, not continuation"
+    assert captured["placeholders"][0]["message_id"] == "accepted-assistant-1"
+    assert captured["pipeline"]["message_id"] == "accepted-assistant-1"
+    assert captured["pipeline"]["inherited_journal_entries"] is None
+    assert captured["result"]["message_id"] == "accepted-assistant-1"

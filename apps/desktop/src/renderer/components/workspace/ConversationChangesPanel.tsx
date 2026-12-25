@@ -6,6 +6,7 @@ import { useGitRepoStatus } from "@/hooks/useGitRepoStatus";
 import { useLocalTurnBaselineIds } from "@/hooks/useLocalTurnBaselineIds";
 import { useConversationWorkspace } from "@/hooks/useWorkspaces";
 import { hasLocalFiles } from "@/lib/capabilities";
+import { useChatPaneId } from "@/lib/chatPane";
 import { shouldIncludeChangesTurn } from "@/lib/conversationFileChanges";
 import {
   type FileArtifact,
@@ -56,7 +57,7 @@ function AutoBackupFailedNotice({
 }
 
 export function ConversationChangesPanel() {
-  const conversationId = useConversationStore((s) => s.currentConversationId);
+  const conversationId = useChatPaneId();
   const messages = useConversationStore(
     (s) => runtimeOf(s, conversationId).messages,
   );

@@ -38,7 +38,7 @@ export function pipeRuntimeLog(
   secrets: readonly string[],
   write: (line: string) => void,
 ) {
-  const lines = createInterface({ input, crlfDelay: Infinity });
+  const lines = createInterface({ input, crlfDelay: Number.POSITIVE_INFINITY });
   lines.on("line", (line) => {
     let redacted = line;
     for (const secret of secrets) {
@@ -158,9 +158,7 @@ export class RuntimeLogWriter {
     const chunk = this.buffer.join("");
     this.buffer = [];
     this.bufferedBytes = 0;
-    this.chain = this.chain
-      .then(() => this.appendChunk(chunk))
-      .catch(() => {});
+    this.chain = this.chain.then(() => this.appendChunk(chunk)).catch(() => {});
     return this.chain;
   }
 

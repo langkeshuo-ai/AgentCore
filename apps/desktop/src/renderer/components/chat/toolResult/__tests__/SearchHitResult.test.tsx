@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ChatPaneProvider } from "@/lib/chatPaneContext";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type ToolResultData, ToolResultView } from "../ToolResultView";
@@ -64,6 +65,23 @@ describe("ToolResultView · grep / code_search clickable paths", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "lib/util.py:12-40" }));
     expect(showFile).toHaveBeenCalledWith("lib/util.py", "util.py");
+  });
+
+  it("opens a task's search hit using that pane's owner", () => {
+    render(
+      <ChatPaneProvider id="task-owner">
+        <ToolResultView
+          data={data({ toolName: "grep", result: "src/task.ts:7: match" })}
+        />
+      </ChatPaneProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "src/task.ts:7" }));
+    expect(showFile).toHaveBeenCalledWith(
+      "src/task.ts",
+      "task.ts",
+      undefined,
+      "task-owner",
+    );
   });
 
   it("empty「可执行下一步」stays plain text (no path buttons)", () => {

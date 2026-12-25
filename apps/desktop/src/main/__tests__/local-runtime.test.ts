@@ -38,6 +38,12 @@ import {
   saveProfile,
 } from "../local-runtime/profile";
 
+// Fake timers control globalThis.setTimeout, not node:timers/promises.
+vi.mock("node:timers/promises", () => ({
+  setTimeout: (ms: number) =>
+    new Promise<void>((resolve) => globalThis.setTimeout(resolve, ms)),
+}));
+
 // Unit-test codec only; production requires Electron's OS-backed safeStorage.
 const storage: SecretStorage = {
   isEncryptionAvailable: () => true,

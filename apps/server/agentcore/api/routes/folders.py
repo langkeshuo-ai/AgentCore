@@ -201,16 +201,17 @@ async def create_folder(
     is old but *this* install may be new to the folder.
     """
     if body.mode == "local":
-        from agentcore.fulfill.declare import declare_receipt_root
+        from agentcore.workspace.root_device import register_root_device
 
         assert body.local_root_id is not None  # validated by CreateFolderRequest
-        declare_receipt_root(user.user_id, body.local_root_id)
+        await register_root_device(repo._session, user.user_id, body.local_root_id)
         existing = await repo.find_active_by_local_binding(
             user_id=user.user_id,
             local_root_id=body.local_root_id,
             local_subpath=body.local_subpath,
         )
         if existing is not None:
+            await repo._session.commit()
             response.status_code = 200
             return FolderSummary.from_folder(existing)
 

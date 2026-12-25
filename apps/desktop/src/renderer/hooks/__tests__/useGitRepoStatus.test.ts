@@ -71,15 +71,64 @@ describe("useGitRepoStatus", () => {
     );
 
     await act(async () => {
-      resolveA(present("branch-a"));
-    });
-    expect(result.current.status).toBeNull();
-
-    await act(async () => {
       resolveB(present("branch-b"));
     });
     await waitFor(() => expect(result.current.status?.branch).toBe("branch-b"));
+
+    // The obsolete response must not erase an already resolved new repository.
+    await act(async () => {
+      resolveA(present("branch-a"));
+    });
+    expect(result.current.status?.branch).toBe("branch-b");
   });
+
+  it("retains the newest refresh when an older request for the same repository finishes last", async () => {
+    let resolveOlder!: (v: PresentGitRepoStatus | null) => void;
+    fetchGitRepoStatus.mockImplementationOnce(
+      () =>
+        new Promise<PresentGitRepoStatus | null>((resolve) => {
+          resolveOlder = resolve;
+        }),
+    );
+    fetchGitRepoStatus.mockResolvedValueOnce(present("newest-branch"));
+    const { result } = renderHook(() =>
+      useGitRepoStatus("root-a", true, "desk-a"),
+    );
+    await waitFor(() => expect(fetchGitRepoStatus).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      result.current.refresh();
+    });
+    await waitFor(() =>
+      expect(result.current.status?.branch).toBe("newest-branch"),
+    );
+    await act(async () => {
+      resolveOlder(present("obsolete-branch"));
+    });
+    expect(result.current.status?.branch).toBe("newest-branch");
+  });
+
+  it.each([
+    { rootId: "root-b", cwd: "desk-a" },
+    { rootId: "root-a", cwd: "desk-b" },
+  ])(
+    "never exposes the previous repository while $rootId/$cwd is loading",
+    async (next) => {
+      fetchGitRepoStatus.mockResolvedValueOnce(present("private-branch-a"));
+      fetchGitRepoStatus.mockImplementation(() => new Promise(() => {}));
+      const { result, rerender } = renderHook(
+        ({ rootId, cwd }) => useGitRepoStatus(rootId, true, cwd),
+        { initialProps: { rootId: "root-a", cwd: "desk-a" } },
+      );
+      await waitFor(() =>
+        expect(result.current.status?.branch).toBe("private-branch-a"),
+      );
+
+      rerender(next);
+
+      expect(result.current.status).toBeNull();
+    },
+  );
 
   it("does not subscribe to workspace file events; still polls on focus", async () => {
     const watch = vi.fn().mockResolvedValue(undefined);

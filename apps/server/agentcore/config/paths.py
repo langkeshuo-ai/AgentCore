@@ -30,7 +30,9 @@ def resolve_env_file(
     if name == "local":
         configured = os.environ.get("AGENTCORE_LOCAL_ENV_FILE", "").strip()
         if not configured:
-            raise RuntimeError("Local mode requires AGENTCORE_LOCAL_ENV_FILE; dotenv fallback is forbidden")
+            raise RuntimeError(
+                "Local mode requires AGENTCORE_LOCAL_ENV_FILE; dotenv fallback is forbidden"
+            )
         local_file = Path(configured)
         if not local_file.is_absolute() or not local_file.is_file():
             raise RuntimeError("AGENTCORE_LOCAL_ENV_FILE must name an existing absolute file")

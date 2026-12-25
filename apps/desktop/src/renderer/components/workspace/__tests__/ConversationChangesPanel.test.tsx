@@ -1,4 +1,5 @@
 import { ConversationChangesPanel } from "@/components/workspace/ConversationChangesPanel";
+import { ChatPaneProvider } from "@/lib/chatPaneContext";
 import { queryClient } from "@/lib/queryClient";
 import { workspaceKeys } from "@/lib/queryKeys";
 import type { WorkspaceInfo } from "@/services/workspaces";
@@ -171,6 +172,20 @@ describe("ConversationChangesPanel auto-backup failure notice", () => {
 
   const NOTICE =
     "最近一次自动备份失败。回合已正常完成，下次改文件的回合会再试。";
+
+  it("shows the task owner's backup notice instead of the globally focused chat", () => {
+    useAutoSnapshotStore.getState().markFailed("task-owner");
+
+    render(
+      <ChatPaneProvider id="task-owner">
+        <ConversationChangesPanel />
+      </ChatPaneProvider>,
+    );
+
+    expect(screen.getByText(NOTICE)).toBeTruthy();
+    expect(useConversationWorkspace).toHaveBeenCalledWith("task-owner");
+    expect(screen.queryByTestId("review-a-turn-1")).toBeNull();
+  });
 
   it("stays quiet while auto-backup is healthy", async () => {
     render(<ConversationChangesPanel />);
