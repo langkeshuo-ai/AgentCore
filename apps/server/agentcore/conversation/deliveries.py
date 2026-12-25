@@ -184,9 +184,19 @@ async def accept_delivery(
     )
     if preview.engine == "cloud":
         await _helpers._preflight_owned_chat_turn(preview.target_conversation_id, user, session)
+    return await _persist_accepted_preview(
+        session, user.user_id, preview, request_id, intent_hash, device_id
+    )
+
+
+async def _persist_accepted_preview(
+    session, user_id, preview, request_id, intent_hash, device_id, *, automatic_event=None
+):
+    """Sole receipt/FIFO write; callers must perform their own admission checks."""
     row = ConversationDelivery(
+        automatic_event=automatic_event,
         request_id=request_id,
-        user_id=user.user_id,
+        user_id=user_id,
         intent_hash=intent_hash,
         **preview.model_dump(),
         status=(
@@ -218,7 +228,7 @@ async def accept_delivery(
         await TurnQueueRepository(session).upsert(
             queue_id=QUEUE_PREFIX + row.request_id,
             conversation_id=row.target_conversation_id,
-            user_id=user.user_id,
+            user_id=user_id,
             position=position,
             content=row.content,
             attachments=[],
@@ -254,6 +264,12 @@ async def claim_cloud_delivery(session: AsyncSession, item) -> bool:
         )
     ).scalar_one_or_none()
     if row is None or row.engine != "cloud" or row.status != "queued":
+        return False
+    if row.automatic_event is not None:
+        from agentcore.conversation.auto_delivery import consume_passive_delivery
+
+        await consume_passive_delivery(session, row)
+        # Consumed material is NOT authorization for the queue's turn starter.
         return False
     record = await session.get(TurnQueueItem, item.queue_id)
     if record is None:

@@ -28,7 +28,7 @@ from agentcore.config.platform import parse_platform_model_credentials
 from agentcore.core.logging import get_logger
 from agentcore.llm.byok_provider_presets import (
     canonicalize_byok_api_root,
-    seed_model_for_vendor,
+    seed_model_for_provider,
 )
 from agentcore.llm.credentials import LLMCredentials, derive_platform_credential_id
 
@@ -193,7 +193,7 @@ def _credentials_from_provider(row: UserLlmProvider, api_key: str) -> LLMCredent
         base_url=canonicalize_byok_api_root(
             row.base_url or settings.platform_base_url
         ),
-        default_model=seed_model_for_vendor(vendor_id),
+        default_model=seed_model_for_provider(vendor_id, row.base_url or ""),
         source="user",
         provider_id=row.id,
         label=label,

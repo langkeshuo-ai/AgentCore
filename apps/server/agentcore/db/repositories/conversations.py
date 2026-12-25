@@ -1033,6 +1033,54 @@ class ConversationRepository:
             await self._upsert_preference(conversation_id, user_id, archived=archived)
         return conv
 
+    async def set_folder(
+        self,
+        conversation_id: str,
+        folder_id: str | None,
+        *,
+        user_id: str,
+        commit: bool = True,
+    ) -> Conversation:
+        """Move an existing chat into a folder, or back to quick chat (``None``).
+
+        Membership-only move: messages, title, preferences and workspace files stay
+        where they are. The target folder's existence and write access are checked
+        by the route (same gate as create-in-folder). Here: the caller must be the
+        chat's creator (a desk role never confers moving someone else's thread),
+        the row must be a plain live chat, and any parent/child/side-chat edge
+        blocks the move because those relations require one shared birth folder.
+        """
+        from agentcore.core.errors import AuthorizationError, ConflictError, NotFoundError
+
+        conv = await self.get_by_id(conversation_id, user_id=user_id)
+        if conv is None:
+            raise NotFoundError("对话不存在")
+        if conv.user_id != user_id:
+            raise AuthorizationError("只有对话创建者可以移动对话")
+        if conv.folder_id == folder_id:
+            return conv
+        if conv.mode != "chat" or conv.archived_by_folder_delete:
+            raise ConflictError("该对话不能移到其他文件夹")
+        if conv.parent_conversation_id is not None or conv.side_chat_owner_id is not None:
+            raise ConflictError("有关联的对话不能单独移动，请先解除关联，或新开一条对话")
+        linked = await self._session.scalar(
+            select(func.count())
+            .select_from(Conversation)
+            .where(
+                or_(
+                    Conversation.parent_conversation_id == conversation_id,
+                    Conversation.side_chat_owner_id == conversation_id,
+                )
+            )
+        )
+        if linked:
+            raise ConflictError("有子会话或旁聊的对话不能单独移动，请先解除关联，或新开一条对话")
+        conv.folder_id = folder_id
+        await commit_or_flush(self._session, commit=commit)
+        if commit:
+            await self._session.refresh(conv)
+        return conv
+
     async def save_side_chat(self, conversation_id: str, *, user_id: str) -> Conversation:
         """Expose the existing side chat. Desk visibility does not confer ownership."""
         from agentcore.core.errors import ConflictError

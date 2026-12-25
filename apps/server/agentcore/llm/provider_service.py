@@ -30,7 +30,7 @@ from agentcore.llm.byok_provider_presets import (
     canonicalize_byok_api_root,
     parse_vendor_id,
     preset_for_vendor,
-    seed_model_for_vendor,
+    seed_model_for_provider,
 )
 from agentcore.llm.model_profiles import ProfileSlot
 from agentcore.llm.model_reachability import (
@@ -277,7 +277,7 @@ class LlmProviderService:
         if not resolved_base_url:
             raise ValidationError("Base URL 不能为空")
         resolved_base_url = canonicalize_byok_api_root(resolved_base_url)
-        seed = seed_model_for_vendor(parsed_vendor)
+        seed = seed_model_for_provider(parsed_vendor, resolved_base_url)
 
         was_empty = (await self._repo.count_for_user(user_id)) == 0
         row = await self._repo.create(
@@ -339,14 +339,17 @@ class LlmProviderService:
             if parsed_vendor is None:
                 raise ValidationError("未知的厂商预设")
             kwargs["vendor_id"] = parsed_vendor
-            kwargs["default_model"] = seed_model_for_vendor(parsed_vendor)
+            next_base = str(
+                kwargs.get("base_url") or getattr(existing, "base_url", "") or ""
+            )
+            kwargs["default_model"] = seed_model_for_provider(parsed_vendor, next_base)
         if "base_url" in fields_set:
             resolved = (base_url or ("" if is_local_mode() else settings.platform_base_url)).strip()
             if not resolved:
                 raise ValidationError("Base URL 不能为空")
             kwargs["base_url"] = canonicalize_byok_api_root(resolved)
             next_vendor = kwargs.get("vendor_id") or existing.vendor_id
-            kwargs.setdefault("default_model", seed_model_for_vendor(str(next_vendor)))
+            kwargs["default_model"] = seed_model_for_provider(str(next_vendor), resolved)
 
         row = await self._repo.update(provider_id, user_id=user_id, **kwargs)  # type: ignore[arg-type]
         assert row is not None
@@ -368,7 +371,7 @@ class LlmProviderService:
             return
         fallback = await self._repo.first_for_user(user_id)
         if fallback is not None:
-            seed = seed_model_for_vendor(fallback.vendor_id)
+            seed = seed_model_for_provider(fallback.vendor_id, fallback.base_url or "")
             await self._profiles.retarget_main_provider(
                 user_id,
                 from_provider_id=provider_id,

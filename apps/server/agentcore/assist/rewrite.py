@@ -128,6 +128,7 @@ async def _resolve_assist_credentials(
         ),
         model_origin=selection.origin,
         provider_id=selection.provider_id,
+        model=selection.model,
     )
     if selection.origin == "platform":
         credentials = platform_llm_credentials(model=selection.model)

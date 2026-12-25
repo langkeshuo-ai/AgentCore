@@ -268,6 +268,35 @@ async def test_catalog_custom_base_url_has_no_presets(monkeypatch):
     assert byok_ids == []
 
 
+async def test_catalog_tokenrouter_deepseek_vendor_uses_discovery_only(monkeypatch):
+    reset_discovery_cache_for_tests()
+    row = _prov(
+        "prov-tokenrouter",
+        default_model="deepseek-flash",
+        label="DeepSeek relay",
+        base_url="https://api.tokenrouter.com/v1",
+        vendor_id="deepseek",
+    )
+    monkeypatch.setattr(catalog.settings, "platform_api_key", "")
+    monkeypatch.setattr(catalog.settings, "billing_mode", "byok")
+    _mock_catalog(
+        monkeypatch,
+        providers=[row],
+        selection=ModelSelection(
+            model="deepseek-flash",
+            origin="byok",
+            provider_id="prov-tokenrouter",
+        ),
+        discovered={"prov-tokenrouter": ["DeepSeek V4.1 Flash 1214 (free)"]},
+    )
+    cat = await resolve_model_catalog(None, "u1")
+    byok_ids = {
+        m.id for m in cat.models if m.origin == "byok" and m.provider_id == "prov-tokenrouter"
+    }
+    assert byok_ids == {"DeepSeek V4.1 Flash 1214 (free)"}
+    assert cat.current.id == "DeepSeek V4.1 Flash 1214 (free)"
+
+
 async def test_catalog_synthesizes_enabled_refs_missing_from_discovery(monkeypatch):
     """Hand-filled BYOK ids the upstream list omitted become custom catalog rows."""
     reset_discovery_cache_for_tests()

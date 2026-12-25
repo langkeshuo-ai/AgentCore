@@ -20,6 +20,8 @@ async def reconcile_delivery(
     session: AsyncSession, row: ConversationDelivery
 ) -> ConversationDelivery:
     """Read facts only; never infer permission to replay an uncertain execution."""
+    if row.automatic_event is not None:
+        return row
     if row.status in {"completed", "failed"}:
         return row
     message = await session.get(Message, row.message_id)

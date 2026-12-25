@@ -131,6 +131,50 @@ async def test_catalog_direct_survives_magpie_outage(local, monkeypatch):
     assert not await catalog.validate_model_choice(None, "u1", DIRECT, "platform")
 
 
+async def test_stale_official_deepseek_seed_uses_relay_catalog_without_persisting(
+    local, monkeypatch
+):
+    row = _provider()
+    row.base_url = "https://api.tokenrouter.com/v1"
+
+    monkeypatch.setattr(
+        catalog,
+        "_discover_provider_models",
+        AsyncMock(return_value=["DeepSeek V4.1 Flash 1214 (free)"]),
+    )
+    result = await model_profiles._repair_stale_deepseek_seed(
+        None, row, "deepseek-flash", _credentials(row, "u1")
+    )
+    assert result == "DeepSeek V4.1 Flash 1214 (free)"
+    catalog._discover_provider_models.assert_awaited_once_with(row, _credentials(row, "u1"))
+
+
+async def test_stale_deepseek_seed_on_official_endpoint_is_unchanged(monkeypatch):
+    row = _provider()
+    row.base_url = "https://api.deepseek.com/v1"
+    discovery = AsyncMock(side_effect=AssertionError("official endpoint must not be discovered"))
+    monkeypatch.setattr(catalog, "_discover_provider_models", discovery)
+    result = await model_profiles._repair_stale_deepseek_seed(
+        None, row, "deepseek-flash", _credentials(row, "u1")
+    )
+    assert result == "deepseek-flash"
+    discovery.assert_not_awaited()
+
+
+async def test_stale_seed_keeps_explicit_model_when_relay_lists_it(local, monkeypatch):
+    row = _provider()
+    row.base_url = "https://api.tokenrouter.com/v1"
+    monkeypatch.setattr(
+        catalog,
+        "_discover_provider_models",
+        AsyncMock(return_value=["deepseek-flash", "relay-chat"]),
+    )
+    result = await model_profiles._repair_stale_deepseek_seed(
+        None, row, "deepseek-flash", _credentials(row, "u1")
+    )
+    assert result == "deepseek-flash"
+
+
 async def test_catalog_stale_selection_is_empty_not_replaced(local, monkeypatch):
     monkeypatch.setattr(catalog, "resolve_account_default_model", AsyncMock(
         side_effect=ValidationError("selected provider missing")

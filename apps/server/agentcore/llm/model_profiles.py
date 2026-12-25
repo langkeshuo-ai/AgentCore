@@ -25,8 +25,12 @@ from agentcore.config import settings
 from agentcore.config.local import is_local_mode
 from agentcore.core.errors import NotFoundError, ValidationError
 from agentcore.db.repositories._sentinel import _UNSET
-from agentcore.llm.byok_provider_presets import seed_model_for_vendor
+from agentcore.llm.byok_provider_presets import (
+    seed_model_for_provider,
+    seed_model_for_vendor,
+)
 from agentcore.llm.context_budget import normalize_context_budget, snap_context_budget
+from agentcore.llm.credentials import LLMCredentials
 from agentcore.llm.profiles import PLATFORM_MODEL_FLASH
 from agentcore.llm.resolve import ModelOrigin, ModelSelection
 
@@ -280,6 +284,31 @@ def _is_empty_local_magpie_main(row: object) -> bool:
     )
 
 
+async def _repair_stale_deepseek_seed(
+    session: AsyncSession, row: object, model: str, creds: LLMCredentials
+) -> str:
+    """Use the relay's advertised first model when an old official seed was pinned."""
+    from agentcore.llm.byok_provider_presets import (
+        seed_model_for_provider,
+        seed_model_for_vendor,
+    )
+
+    if (
+        getattr(row, "vendor_id", "") != "deepseek"
+        or model != seed_model_for_vendor("deepseek")
+        or seed_model_for_provider("deepseek", getattr(row, "base_url", "") or "")
+    ):
+        return model
+    from agentcore.llm.catalog import _discover_provider_models
+
+    model_ids = await _discover_provider_models(row, creds)
+    if model_ids:
+        if model in model_ids:
+            return model
+        return model_ids[0]
+    return model
+
+
 async def _provider_first_fallback(
     session: AsyncSession,
     user_id: str,
@@ -310,7 +339,22 @@ async def _provider_first_fallback(
         return ModelSelection(model=await magpie_connection.require_model(None), origin="magpie")
     row = await _default_chat_provider_row(session, user_id)
     if row is not None:
-        model = seed_model_for_vendor(row.vendor_id or "") or PLATFORM_MODEL_FLASH
+        from agentcore.llm.resolve import _decrypt_provider
+
+        creds = _decrypt_provider(row, user_id)
+        if creds is None:
+            raise ValidationError("所选服务商 Key 不可解密，请重新配置；不会替换来源")
+        model = (creds.default_model or "").strip()
+        if (
+            not model
+            and row.vendor_id == "deepseek"
+            and not seed_model_for_provider("deepseek", row.base_url or "")
+        ):
+            model = await _repair_stale_deepseek_seed(
+                session, row, seed_model_for_vendor("deepseek"), creds
+            )
+        if not model:
+            raise ValidationError("当前 API 地址没有默认模型，请从该服务商模型目录选择")
         return ModelSelection(model=model, origin="byok", provider_id=row.id)
     platform_model = (settings.platform_model or "").strip() or PLATFORM_MODEL_FLASH
     origin: ModelOrigin = "platform" if platform_catalog_visible() else "byok"
@@ -345,7 +389,10 @@ async def _live_selection(
                 api_key=creds.api_key,
                 provider_id=creds.provider_id,
             )
-            return ModelSelection(model=slot.model, origin="byok", provider_id=row.id)
+            resolved_model = await _repair_stale_deepseek_seed(
+                session, row, slot.model, creds
+            )
+            return ModelSelection(model=resolved_model, origin="byok", provider_id=row.id)
         if slot.origin != "magpie" or slot.provider_id is not None:
             raise ValidationError("本地模式请选择明确的直连服务商或 Magpie 模型")
         from agentcore.llm.magpie import magpie_connection
@@ -363,7 +410,15 @@ async def _live_selection(
     if slot.provider_id:
         row = await _load_provider(session, user_id, slot.provider_id)
         if row is not None:
-            return ModelSelection(model=slot.model, origin="byok", provider_id=row.id)
+            from agentcore.llm.resolve import _decrypt_provider
+
+            creds = _decrypt_provider(row, user_id)
+            if creds is None:
+                raise ValidationError("所选服务商 Key 不可解密，请重新配置；不会替换来源")
+            resolved_model = await _repair_stale_deepseek_seed(
+                session, row, slot.model, creds
+            )
+            return ModelSelection(model=resolved_model, origin="byok", provider_id=row.id)
         return await _provider_first_fallback(session, user_id)
 
     row = await _default_chat_provider_row(session, user_id)

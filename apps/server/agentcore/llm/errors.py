@@ -1247,6 +1247,10 @@ def client_error_message(
     provider_name: str, status_code: int, body: bytes | str | None
 ) -> str:
     extracted = _extract_upstream_message(body_preview(body))
+    preview = body_preview(body)
+    code = (_extract_upstream_code(preview) or "").lower()
+    if status_code == 403 and code in _MODEL_ACCESS_CODES:
+        return f"{provider_name} 当前模型无权限，请更换模型后重试"
     if status_code == 404:
         if is_model_not_found_404(body):
             if extracted:

@@ -249,6 +249,14 @@ def test_balance_detection_does_not_swallow_real_auth_failures():
     assert is_auth_rejection(401, None) is True
 
 
+def test_model_access_denied_is_not_reported_as_key_auth_failure():
+    from agentcore.llm.errors import client_error_message, is_auth_rejection
+
+    body = b'{"error":{"code":"model_access_denied","message":"This API key does not have access to the requested model"}}'
+    assert is_auth_rejection(403, body) is False
+    assert client_error_message("DeepSeek", 403, body) == "DeepSeek 当前模型无权限，请更换模型后重试"
+
+
 def test_openai_compat_quota_codes_are_balance_not_auth():
     from agentcore.llm.errors import is_auth_rejection, is_balance_exhausted
 

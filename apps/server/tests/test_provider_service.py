@@ -237,6 +237,50 @@ async def test_create_openai_vendor_keeps_identity_with_custom_url(service):
     assert view.vendor_id == "openai"
 
 
+async def test_create_deepseek_vendor_on_relay_does_not_seed_official_model(service):
+    service._repo.count_for_user = AsyncMock(return_value=1)
+    service._repo.create = AsyncMock(
+        return_value=_row(
+            vendor_id="deepseek",
+            base_url="https://api.tokenrouter.com/v1",
+            default_model="",
+            label="DeepSeek relay",
+        )
+    )
+    with patch.object(service, "_encryptor", return_value=_enc()):
+        await service.create_provider(
+            "u1",
+            label="DeepSeek relay",
+            api_key="sk-x",
+            vendor_id="deepseek",
+            base_url="https://api.tokenrouter.com/v1",
+        )
+    kwargs = service._repo.create.await_args.kwargs
+    assert kwargs["vendor_id"] == "deepseek"
+    assert kwargs["default_model"] == ""
+
+
+async def test_update_deepseek_provider_relay_clears_official_seed(service):
+    service._repo.get = AsyncMock(
+        return_value=_row(base_url="https://api.deepseek.com", default_model="deepseek-flash")
+    )
+    service._repo.update = AsyncMock(
+        return_value=_row(
+            base_url="https://api.tokenrouter.com/v1", default_model="", vendor_id="deepseek"
+        )
+    )
+    with patch.object(service, "_encryptor", return_value=_enc()):
+        await service.update_provider(
+            "u1",
+            "prov-1",
+            base_url="https://api.tokenrouter.com/v1",
+            fields_set={"base_url"},
+        )
+    kwargs = service._repo.update.await_args.kwargs
+    assert kwargs["base_url"] == "https://api.tokenrouter.com/v1"
+    assert kwargs["default_model"] == ""
+
+
 async def test_list_providers_reports_profile_id_and_platform(service, monkeypatch):
     from agentcore.llm.model_profiles import platform_preset_id
 

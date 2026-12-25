@@ -72,6 +72,12 @@ class Conversation(Base):
         Boolean, server_default=text("false")
     )
     mode: Mapped[str] = mapped_column(String(20), default="chat", server_default=text("'chat'"))
+    # Trusted linked-chat material delivery. Null policy = enabled, both directions.
+    side_chat_auto_delivery: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    side_chat_auto_delivery_started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    side_chat_auto_delivery_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Conversation boundary (会话级权限 · 安全权限与治理):
     # {"boundary": "read"|"folder"|"computer"|"full"}. Runtime gates read THIS column.
     # users.autonomy_policy is last-picked (seeds new conversations only).

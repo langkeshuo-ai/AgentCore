@@ -445,6 +445,12 @@ async def begin_local_turn(
             user_id=user_id,
             trace_id=trace_id,
         )
+        from agentcore.conversation.auto_delivery import relay_safely
+
+        await relay_safely(
+            conversation_id, user_message_id, "task",
+            session_factory=async_session_factory, user_id=user_id,
+        )
         logger.info(
             "chat.local_turn_begin",
             conversation_id=conversation_id,

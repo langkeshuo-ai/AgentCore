@@ -21,9 +21,64 @@ from agentcore.conversation.deliveries import (
     get_delivery,
     preview_delivery,
 )
+from agentcore.db.models import Conversation
 from agentcore.db.models.conversation_deliveries import ConversationDelivery
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
+
+
+@router.get("/{source_id}/automatic-material-revision")
+async def automatic_material_revision(
+    source_id: UUID, user: AuthUser, session: AsyncSession = Depends(get_db),
+):
+    """A bounded visible-pane refresh hint, never conversation content/history."""
+    from agentcore.core.errors import NotFoundError
+
+    conversation = await session.get(Conversation, str(source_id))
+    if (conversation is None or conversation.user_id != user.user_id
+            or conversation.deleted_at is not None):
+        raise NotFoundError("对话不存在")
+    row = (await session.execute(
+        select(ConversationDelivery).where(
+            ConversationDelivery.user_id == user.user_id,
+            ConversationDelivery.target_conversation_id == str(source_id),
+            ConversationDelivery.automatic_event.is_not(None),
+            ConversationDelivery.status == "completed",
+        ).order_by(ConversationDelivery.updated_at.desc(), ConversationDelivery.request_id.desc())
+        .limit(1)
+    )).scalar_one_or_none()
+    return {"revision": row.request_id if row else None,
+            "user_message_id": row.user_message_id if row else None}
+
+
+@router.get("/{source_id}/automatic-delivery")
+async def automatic_delivery_state(
+    source_id: UUID, user: AuthUser, session: AsyncSession = Depends(get_db),
+):
+    from agentcore.core.errors import NotFoundError
+
+    side = await session.get(Conversation, str(source_id))
+    if (side is None or side.user_id != user.user_id or side.deleted_at is not None
+            or not side.side_chat_owner_id):
+        raise NotFoundError("已关联旁聊不存在")
+    owner = await session.get(Conversation, side.side_chat_owner_id)
+    if owner is None or owner.user_id != user.user_id or owner.deleted_at is not None:
+        raise NotFoundError("主会话不存在")
+    policy = side.side_chat_auto_delivery or {"enabled": True, "direction": "both"}
+    latest = (await session.execute(
+        select(ConversationDelivery).where(
+            ConversationDelivery.user_id == user.user_id,
+            ConversationDelivery.automatic_event.is_not(None),
+            ConversationDelivery.source_conversation_id.in_([side.id, owner.id]),
+            ConversationDelivery.target_conversation_id.in_([side.id, owner.id]),
+        ).order_by(ConversationDelivery.created_at.desc()).limit(1)
+    )).scalar_one_or_none()
+    return {
+        **policy, "started_at": side.side_chat_auto_delivery_started_at,
+        "error": side.side_chat_auto_delivery_error or owner.side_chat_auto_delivery_error,
+        "latest_status": latest.status if latest else None,
+        "latest_detail": latest.detail if latest else None,
+    }
 
 
 @router.get("/deliveries/pending", response_model=list[DeliveryReceipt])

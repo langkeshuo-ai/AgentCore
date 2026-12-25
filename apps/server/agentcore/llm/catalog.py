@@ -76,11 +76,12 @@ from agentcore.core.errors import ValidationError
 from agentcore.core.logging import get_logger
 from agentcore.llm.byok_provider_presets import (
     OffProtocolKind,
-    hide_from_picker_ids_for_vendor,
+    hide_from_picker_ids_for_provider,
     is_openai_chat_model_id,
     off_protocol_kind,
     preset_for_vendor,
-    preset_models_for_vendor,
+    preset_models_for_provider,
+    seed_model_for_provider,
     seed_model_for_vendor,
 )
 from agentcore.llm.credentials import LLMCredentials
@@ -304,13 +305,13 @@ async def _discover_provider_models(row, creds: LLMCredentials) -> list[str] | N
 def _provider_entries(
     row, creds: LLMCredentials, discovered: list[str] | None
 ) -> list[ModelCatalogEntry]:
-    """One provider's byok rows: seed ∪ discovery (discovery only if unmatched)."""
-    presets = preset_models_for_vendor(creds.vendor_id)
+    """One endpoint's rows: matching preset seed ∪ its own discovered ids."""
+    presets = preset_models_for_provider(creds.vendor_id, creds.base_url)
     discovered_ids = discovered if discovered is not None else []
     preset = preset_for_vendor(creds.vendor_id)
     if preset is not None:
         ids = _dedupe([*presets, *discovered_ids])
-        hidden = hide_from_picker_ids_for_vendor(creds.vendor_id)
+        hidden = hide_from_picker_ids_for_provider(creds.vendor_id, creds.base_url)
         if hidden:
             ids = [mid for mid in ids if mid not in hidden]
         if preset.id == "openai":
@@ -590,12 +591,13 @@ async def resolve_model_catalog(
             seen.add(key)
 
     readable_providers = []
+    discovered_by_provider: dict[str, list[str] | None] = {}
     for row in providers:
         creds = _decrypt_provider(row, user_id)
         if creds is None:
             # Undecryptable provider (rotated master key / corrupt cipher): still
             # surface a preset seed row so settings shows the 服务商, greyed out.
-            seed = seed_model_for_vendor(row.vendor_id)
+            seed = seed_model_for_provider(row.vendor_id, row.base_url or "")
             if not seed:
                 continue
             label = (row.label or "").strip() or None
@@ -612,8 +614,25 @@ async def resolve_model_catalog(
             continue
         readable_providers.append(row)
         discovered = await _discover_provider_models(row, creds)
+        discovered_by_provider[row.id] = discovered
         for entry in _provider_entries(row, creds, discovered):
             _add(entry)
+
+    if current.origin == "byok" and current.provider_id:
+        current_provider = next(
+            (row for row in providers if row.id == current.provider_id), None
+        )
+        if (
+            current_provider is not None
+            and current_provider.vendor_id == "deepseek"
+            and current.id == seed_model_for_vendor("deepseek")
+            and not seed_model_for_provider("deepseek", current_provider.base_url or "")
+        ):
+            discovered = discovered_by_provider.get(current_provider.id) or []
+            if discovered:
+                current = ModelCatalogCurrent(
+                    id=discovered[0], origin="byok", provider_id=current_provider.id
+                )
 
     _add_enabled_custom_models(
         providers=readable_providers if local else providers,
