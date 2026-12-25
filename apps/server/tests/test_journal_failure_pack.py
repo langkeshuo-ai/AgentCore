@@ -9,6 +9,10 @@ from pathlib import Path
 
 from agentcore.runtime.journal.failure_pack import (
     FAILURE_PACK_SCHEMA,
+    HEAD_ROWS,
+    MAX_PACK_ROWS,
+    TAIL_ROWS,
+    locate_failure_pack,
     write_journal_failure_pack,
 )
 from agentcore.runtime.journal.persist import persist_turn_journal
@@ -305,3 +309,206 @@ def test_default_packs_root_follows_log_file(tmp_path, monkeypatch) -> None:
 
     monkeypatch.setattr(settings, "log_file", "")
     assert _default_packs_root() == PROJECT_ROOT / "logs" / "packs"
+
+
+def _read_rows(out_dir: Path) -> list[dict]:
+    return [
+        json.loads(line)
+        for line in (out_dir / "journal.redacted.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+
+
+def _error_entries(total: int) -> list[dict]:
+    entries = [
+        {"kind": "llm_call", "payload": {"run_id": f"r{i}"}, "ts": None}
+        for i in range(total - 1)
+    ]
+    entries.append({"kind": "turn_end", "payload": {"finish_reason": "error"}, "ts": None})
+    return entries
+
+
+def test_rows_over_cap_keeps_head_and_tail(tmp_path: Path) -> None:
+    root = tmp_path / "packs"
+    tid = "1" * 32
+    total = MAX_PACK_ROWS + 300
+    write_journal_failure_pack(
+        _error_entries(total),
+        message_id="m1",
+        conversation_id="c1",
+        trace_id=tid,
+        packs_root=root,
+    )
+
+    out_dir = root / tid
+    meta = json.loads((out_dir / "meta.json").read_text(encoding="utf-8"))
+    rows = _read_rows(out_dir)
+    assert len(rows) == MAX_PACK_ROWS == HEAD_ROWS + TAIL_ROWS
+    assert meta["rows_total"] == total
+    assert meta["rows_kept"] == MAX_PACK_ROWS
+    assert meta["truncated"] is True
+    assert meta["truncation"] == {
+        "head_rows": HEAD_ROWS,
+        "tail_rows": TAIL_ROWS,
+        "rows_dropped": total - MAX_PACK_ROWS,
+    }
+    assert meta["journal"]["rows"] == MAX_PACK_ROWS
+
+    assert [row["seq"] for row in rows[:HEAD_ROWS]] == list(range(HEAD_ROWS))
+    assert [row["seq"] for row in rows[HEAD_ROWS:]] == list(range(total - TAIL_ROWS, total))
+    assert rows[0]["payload"]["run_id"] == "r0"
+    assert rows[-1]["kind"] == "turn_end"
+    kept_seqs = {row["seq"] for row in rows}
+    assert HEAD_ROWS not in kept_seqs
+    assert total - TAIL_ROWS - 1 not in kept_seqs
+
+
+def test_rows_at_cap_not_truncated_and_one_over_truncates(tmp_path: Path) -> None:
+    root = tmp_path / "packs"
+    for offset, expected_truncated in ((0, False), (1, True)):
+        tid = f"{offset + 2}" * 32
+        total = MAX_PACK_ROWS + offset
+        write_journal_failure_pack(
+            _error_entries(total),
+            message_id="m1",
+            conversation_id="c1",
+            trace_id=tid,
+            packs_root=root,
+        )
+        out_dir = root / tid
+        meta = json.loads((out_dir / "meta.json").read_text(encoding="utf-8"))
+        rows = _read_rows(out_dir)
+        assert meta["rows_total"] == total
+        assert meta["rows_kept"] == min(total, MAX_PACK_ROWS)
+        assert meta["truncated"] is expected_truncated
+        assert len(rows) == meta["rows_kept"]
+        if expected_truncated:
+            assert meta["truncation"]["rows_dropped"] == 1
+            assert [row["seq"] for row in rows[:HEAD_ROWS]] == list(range(HEAD_ROWS))
+            assert [row["seq"] for row in rows[HEAD_ROWS:]] == list(range(HEAD_ROWS + 1, total))
+        else:
+            assert "truncation" not in meta
+            assert [row["seq"] for row in rows] == list(range(total))
+
+
+def test_small_pack_meta_records_rows_total_and_kept(tmp_path: Path) -> None:
+    root = tmp_path / "packs"
+    tid = "4" * 32
+    write_journal_failure_pack(
+        _ERROR_ENTRIES,
+        message_id="m1",
+        conversation_id="c1",
+        trace_id=tid,
+        packs_root=root,
+    )
+    meta = json.loads((root / tid / "meta.json").read_text(encoding="utf-8"))
+    assert meta["rows_total"] == meta["rows_kept"] == meta["journal"]["rows"] == 3
+    assert meta["truncated"] is False
+    assert "truncation" not in meta
+
+
+def test_meta_write_failure_leaves_no_orphan_pack_dir(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "packs"
+    tid = "5" * 32
+
+    def _boom(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("agentcore.runtime.journal.failure_pack._write_json", _boom)
+    write_journal_failure_pack(
+        _ERROR_ENTRIES,
+        message_id="m1",
+        conversation_id="c1",
+        trace_id=tid,
+        packs_root=root,
+    )
+    assert not (root / tid).exists()
+    assert not root.exists() or not any(root.iterdir())
+    assert locate_failure_pack(tid, packs_root=root) is None
+
+
+def test_jsonl_write_failure_leaves_no_partial_or_orphan(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "packs"
+    tid = "6" * 32
+
+    def _boom(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("agentcore.runtime.journal.failure_pack.os.fsync", _boom)
+    write_journal_failure_pack(
+        _ERROR_ENTRIES,
+        message_id="m1",
+        conversation_id="c1",
+        trace_id=tid,
+        packs_root=root,
+    )
+    assert not (root / tid).exists()
+    assert not root.exists() or not any(root.iterdir())
+    assert locate_failure_pack(tid, packs_root=root) is None
+
+
+def test_commit_replace_failure_cleans_staging(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "packs"
+    tid = "7" * 32
+    real_replace = os.replace
+
+    def _replace(src, dst):
+        if Path(dst) == root / tid:
+            raise OSError("replace failed")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr("agentcore.runtime.journal.failure_pack.os.replace", _replace)
+    write_journal_failure_pack(
+        _ERROR_ENTRIES,
+        message_id="m1",
+        conversation_id="c1",
+        trace_id=tid,
+        packs_root=root,
+    )
+    assert not (root / tid).exists()
+    assert not root.exists() or not any(root.iterdir())
+    assert locate_failure_pack(tid, packs_root=root) is None
+
+
+def test_successful_write_leaves_only_pack_files(tmp_path: Path) -> None:
+    root = tmp_path / "packs"
+    tid = "8" * 32
+    write_journal_failure_pack(
+        _ERROR_ENTRIES,
+        message_id="m1",
+        conversation_id="c1",
+        trace_id=tid,
+        packs_root=root,
+    )
+    assert {p.name for p in root.iterdir()} == {tid}
+    assert {p.name for p in (root / tid).iterdir()} == {"meta.json", "journal.redacted.jsonl"}
+
+
+def test_failed_rewrite_keeps_existing_pack_intact(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "packs"
+    tid = "9" * 32
+    write_journal_failure_pack(
+        _ERROR_ENTRIES,
+        message_id="m1",
+        conversation_id="c1",
+        trace_id=tid,
+        packs_root=root,
+    )
+    out_dir = root / tid
+    old_meta = (out_dir / "meta.json").read_text(encoding="utf-8")
+    old_journal = (out_dir / "journal.redacted.jsonl").read_text(encoding="utf-8")
+
+    def _boom(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("agentcore.runtime.journal.failure_pack._write_jsonl", _boom)
+    write_journal_failure_pack(
+        _ERROR_ENTRIES,
+        message_id="m2",
+        conversation_id="c1",
+        trace_id=tid,
+        packs_root=root,
+    )
+    assert (out_dir / "meta.json").read_text(encoding="utf-8") == old_meta
+    assert (out_dir / "journal.redacted.jsonl").read_text(encoding="utf-8") == old_journal
+    assert {p.name for p in out_dir.iterdir()} == {"meta.json", "journal.redacted.jsonl"}

@@ -30,6 +30,8 @@ import asyncio
 import contextlib
 import logging
 import re
+from collections.abc import Iterable
+from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
 
@@ -48,8 +50,72 @@ logger = get_logger(__name__)
 _UPGRADE_HINT = "run `uv run alembic upgrade head` from apps/server"
 
 
+class SchemaUpgradeReason(StrEnum):
+    """Why startup refused to serve on a schema mismatch."""
+
+    NO_VERSION_ROW = "no_version_row"
+    BEHIND = "behind"
+    MULTIPLE_HEADS = "multiple_heads"
+    SCHEMA_GAP = "schema_gap"
+    UPGRADE_FAILED = "upgrade_failed"
+    PREFLIGHT_FAILED = "preflight_failed"
+
+
 class SchemaUpgradeError(RuntimeError):
-    """Debug startup cannot serve until ``alembic upgrade head`` reaches head."""
+    """Debug startup cannot serve until ``alembic upgrade head`` reaches head.
+
+    Structured fields let logs / desktop bootstrap branch on the failure without
+    parsing prose; ``cause`` is always sanitized via :func:`_sanitize_detail`.
+    """
+
+    def __init__(
+        self,
+        message: str | None = None,
+        *,
+        phase: str = "check",
+        reason: SchemaUpgradeReason | str = SchemaUpgradeReason.UPGRADE_FAILED,
+        current_heads: Iterable[str] | None = None,
+        target_heads: Iterable[str] | None = None,
+        missing_tables: Iterable[str] | None = None,
+        missing_columns: Iterable[str] | None = None,
+        cause: object | None = None,
+        hint: str | None = _UPGRADE_HINT,
+    ) -> None:
+        self.phase = phase
+        self.reason = SchemaUpgradeReason(reason)
+        self.current_heads = tuple(sorted(current_heads or ()))
+        self.target_heads = tuple(sorted(target_heads or ()))
+        self.missing_tables = tuple(sorted(missing_tables or ()))
+        self.missing_columns = tuple(sorted(missing_columns or ()))
+        self.cause = _sanitize_detail(cause) if cause is not None else None
+        self.hint = hint
+        if message is None:
+            message = self._default_message()
+        super().__init__(message)
+
+    def _default_message(self) -> str:
+        parts = [
+            f"database migration check failed (phase={self.phase}, "
+            f"reason={self.reason.value})"
+        ]
+        if self.cause:
+            parts.append(self.cause)
+        if self.hint:
+            parts.append(self.hint)
+        return "; ".join(parts)
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "message": str(self),
+            "phase": self.phase,
+            "reason": self.reason.value,
+            "current_heads": list(self.current_heads),
+            "target_heads": list(self.target_heads),
+            "missing_tables": list(self.missing_tables),
+            "missing_columns": list(self.missing_columns),
+            "cause": self.cause,
+            "hint": self.hint,
+        }
 
 
 _DATABASE_URL_RE = re.compile(r"(?i)\bpostgres(?:ql)?(?:\+\w+)?://[^\s'\")\]]+")
@@ -243,16 +309,38 @@ def _upgrade_to_head() -> None:
     command.upgrade(_alembic_config(), "head")
 
 
-def _upgrade_failed(exc: Exception, **fields: object) -> NoReturn:
+def _upgrade_failed(
+    exc: Exception,
+    *,
+    phase: str,
+    current_heads: Iterable[str] = (),
+    target_heads: Iterable[str] = (),
+    **fields: object,
+) -> NoReturn:
     """Log the failed dev upgrade, then refuse to serve."""
+    reason = (
+        SchemaUpgradeReason.PREFLIGHT_FAILED
+        if phase == "preflight"
+        else SchemaUpgradeReason.UPGRADE_FAILED
+    )
+    sanitized = _sanitize_detail(exc)
     logger.warning(
         "db.migration_upgrade_failed",
-        error=str(exc),
-        exc_info=True,
+        error=sanitized,
+        error_type=type(exc).__name__,
+        error_chain=_exception_chain(exc),
+        phase=phase,
+        reason=reason.value,
         **fields,
     )
     raise SchemaUpgradeError(
-        f"alembic upgrade head failed: {exc}; {_UPGRADE_HINT}"
+        f"alembic upgrade head failed (phase={phase}, reason={reason.value}): "
+        f"{sanitized}; {_UPGRADE_HINT}",
+        phase=phase,
+        reason=reason,
+        current_heads=current_heads,
+        target_heads=target_heads,
+        cause=exc,
     ) from exc
 
 
@@ -265,8 +353,24 @@ async def _auto_upgrade_dev() -> None:
     """
     try:
         heads = _script_heads()
+        if len(heads) > 1:
+            logger.warning(
+                "db.migrations_branched",
+                heads=sorted(heads),
+                detail="multiple migration heads — merge them before upgrading",
+            )
+            raise SchemaUpgradeError(
+                f"multiple migration heads (phase=preflight, "
+                f"reason={SchemaUpgradeReason.MULTIPLE_HEADS.value}): "
+                f"{', '.join(sorted(heads))}; {_UPGRADE_HINT}",
+                phase="preflight",
+                reason=SchemaUpgradeReason.MULTIPLE_HEADS,
+                target_heads=heads,
+            )
         async with engine.connect() as conn:
             before = await conn.run_sync(_db_heads)
+    except SchemaUpgradeError:
+        raise
     except Exception as exc:
         _upgrade_failed(exc, phase="preflight")
 
@@ -279,6 +383,9 @@ async def _auto_upgrade_dev() -> None:
     except Exception as exc:
         _upgrade_failed(
             exc,
+            phase="upgrade",
+            current_heads=before,
+            target_heads=heads,
             from_revisions=sorted(before),
             heads=sorted(heads),
         )
@@ -287,7 +394,13 @@ async def _auto_upgrade_dev() -> None:
         async with engine.connect() as conn:
             after = await conn.run_sync(_db_heads)
     except Exception as exc:
-        _upgrade_failed(exc, phase="verify", from_revisions=sorted(before))
+        _upgrade_failed(
+            exc,
+            phase="verify",
+            current_heads=before,
+            target_heads=heads,
+            from_revisions=sorted(before),
+        )
 
     if before != after:
         logger.info(
@@ -382,20 +495,38 @@ async def check_migrations(*, defer_schema_check: bool = False) -> None:
         # Root-cause, persistent until someone migrates — error (not warning) so it
         # can't hide among routine startup noise. A schema-dependent background sweep
         # WILL fail every interval until this is resolved.
-        detail = f"database has no Alembic version row; {_UPGRADE_HINT}"
+        detail = (
+            f"database has no Alembic version row "
+            f"(phase=check, reason={SchemaUpgradeReason.NO_VERSION_ROW.value}); "
+            f"{_UPGRADE_HINT}"
+        )
         logger.error(
             "db.migrations_unmanaged",
             heads=sorted(heads),
             detail=detail,
         )
         if settings.debug:
-            raise SchemaUpgradeError(detail)
+            raise SchemaUpgradeError(
+                detail,
+                phase="check",
+                reason=SchemaUpgradeReason.NO_VERSION_ROW,
+                current_heads=current,
+                target_heads=heads,
+            )
         return
 
     if current != heads:
         # Schema is behind code: any table added by a pending migration is missing,
         # so dependent sweeps fail every interval. Error, not warning.
-        detail = f"database schema is behind the latest migration; {_UPGRADE_HINT}"
+        reason = (
+            SchemaUpgradeReason.MULTIPLE_HEADS
+            if len(heads) > 1
+            else SchemaUpgradeReason.BEHIND
+        )
+        detail = (
+            f"database schema is behind the latest migration "
+            f"(phase=check, reason={reason.value}); {_UPGRADE_HINT}"
+        )
         logger.error(
             "db.migrations_pending",
             db=sorted(current),
@@ -404,7 +535,13 @@ async def check_migrations(*, defer_schema_check: bool = False) -> None:
             detail=detail,
         )
         if settings.debug:
-            raise SchemaUpgradeError(detail)
+            raise SchemaUpgradeError(
+                detail,
+                phase="check",
+                reason=reason,
+                current_heads=current,
+                target_heads=heads,
+            )
         return
 
     if defer_schema_check:
@@ -417,6 +554,9 @@ async def upgrade_local_schema() -> None:
     """Explicit desktop-owned upgrade; unlike the hosted notice, fail closed."""
     phase = "preflight"
     heads: set[str] = set()
+    current: set[str] = set()
+    missing_tables: list[str] = []
+    missing_columns: list[str] = []
     progress = _RevisionProgress()
     progress_logger = logging.getLogger("alembic.runtime.migration")
     progress_logger.addHandler(progress)
@@ -424,7 +564,14 @@ async def upgrade_local_schema() -> None:
         try:
             heads = _script_heads()
             if len(heads) != 1:
-                raise SchemaUpgradeError("Local runtime requires one migration head")
+                raise SchemaUpgradeError(
+                    "Local runtime requires one migration head "
+                    f"(phase=preflight, "
+                    f"reason={SchemaUpgradeReason.MULTIPLE_HEADS.value})",
+                    phase="preflight",
+                    reason=SchemaUpgradeReason.MULTIPLE_HEADS,
+                    target_heads=heads,
+                )
             phase = "upgrade"
             await asyncio.to_thread(_upgrade_to_head)
             phase = "verify"
@@ -432,7 +579,16 @@ async def upgrade_local_schema() -> None:
                 current = await conn.run_sync(_db_heads)
                 missing_tables, missing_columns = await conn.run_sync(_schema_gaps)
             if current != heads or missing_tables or missing_columns:
-                raise SchemaUpgradeError("Local database schema does not match this application")
+                raise SchemaUpgradeError(
+                    "Local database schema does not match this application "
+                    f"(phase=verify, reason={SchemaUpgradeReason.SCHEMA_GAP.value})",
+                    phase="verify",
+                    reason=SchemaUpgradeReason.SCHEMA_GAP,
+                    current_heads=current,
+                    target_heads=heads,
+                    missing_tables=missing_tables,
+                    missing_columns=missing_columns,
+                )
         finally:
             progress_logger.removeHandler(progress)
     except SchemaUpgradeError:
@@ -441,11 +597,17 @@ async def upgrade_local_schema() -> None:
         # Log the sanitized cause (phase/revision/underlying SQL or asyncpg error) so a
         # failed local startup is diagnosable without exposing credentials in the
         # user-facing SchemaUpgradeError message.
+        reason = (
+            SchemaUpgradeReason.PREFLIGHT_FAILED
+            if phase == "preflight"
+            else SchemaUpgradeReason.UPGRADE_FAILED
+        )
         with contextlib.suppress(Exception):
             logger.error(
                 "db.migration_upgrade_failed",
                 local=True,
                 phase=phase,
+                reason=reason.value,
                 error_type=type(exc).__name__,
                 error=_sanitize_detail(exc),
                 error_chain=_exception_chain(exc),
@@ -453,4 +615,13 @@ async def upgrade_local_schema() -> None:
                 upgrade_progress=progress.last,
             )
         # Database connection exceptions may include credentials. Do not echo them.
-        raise SchemaUpgradeError("Local database upgrade failed; data was preserved") from None
+        raise SchemaUpgradeError(
+            "Local database upgrade failed; data was preserved",
+            phase=phase,
+            reason=reason,
+            current_heads=current,
+            target_heads=heads,
+            missing_tables=missing_tables,
+            missing_columns=missing_columns,
+            cause=exc,
+        ) from None

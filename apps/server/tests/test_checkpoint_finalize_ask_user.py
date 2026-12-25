@@ -79,10 +79,7 @@ def _ask_tool(saver, deleter, sink: EventSink) -> AskUserTool:
 
 
 def _drain(sink: EventSink) -> list[SSEEvent]:
-    out: list[SSEEvent] = []
-    while not sink._queue.empty():  # noqa: SLF001 - test-only inspection
-        out.append(sink._queue.get_nowait())
-    return out
+    return sink.drain_spool()
 
 
 def _tool_chunk(name: str, args: str, *, call_id: str) -> LLMChunk:

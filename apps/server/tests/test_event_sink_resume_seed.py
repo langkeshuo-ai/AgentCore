@@ -224,8 +224,6 @@ def test_live_retired_required_does_not_insert_marker(retired_type: str):
 
 
 def test_content_reset_reinjection_history_and_sse_skip_process_and_checkpointer():
-    import asyncio
-
     sink = EventSink()
     ck = MagicMock()
     sink._checkpointer = ck
@@ -254,15 +252,7 @@ def test_content_reset_reinjection_history_and_sse_skip_process_and_checkpointer
     assert sink._history[-1].payload["delta"] == "pre_pause\n\n"
 
     # SSE queue: draft → reset → reinjected delta.
-    queued: list[tuple[EventType, str | None]] = []
-    while True:
-        try:
-            ev = sink._queue.get_nowait()
-        except asyncio.QueueEmpty:
-            break
-        if ev is None:
-            break
-        queued.append((ev.type, (ev.payload or {}).get("delta")))
+    queued = [(ev.type, (ev.payload or {}).get("delta")) for ev in sink.drain_spool()]
     assert queued == [
         (EventType.CONTENT_DELTA, "draft"),
         (EventType.CONTENT_RESET, None),

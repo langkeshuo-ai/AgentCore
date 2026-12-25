@@ -35,10 +35,7 @@ class _CloudBackend:
 
 
 def _drain(sink: EventSink) -> list[SSEEvent]:
-    events: list[SSEEvent] = []
-    while not sink._queue.empty():  # noqa: SLF001 - test-only inspection
-        events.append(sink._queue.get_nowait())
-    return events
+    return sink.drain_spool()
 
 
 async def _resolve_when_ready(

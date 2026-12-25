@@ -1803,10 +1803,7 @@ async def test_captain_legacy_browser_navigate_does_not_skip_gate():
 
 
 def _drain_events(sink: EventSink) -> list:
-    events = []
-    while not sink._queue.empty():  # noqa: SLF001
-        events.append(sink._queue.get_nowait())
-    return events
+    return sink.drain_spool()
 
 
 async def test_read_boundary_denies_file_write_without_a_card():

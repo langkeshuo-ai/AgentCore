@@ -141,3 +141,91 @@ def test_sanitize_detail_redacts_credentials_and_parameters():
     assert "private" not in text
     assert "[redacted-url]" in text
     assert "[SQL: SELECT 1]" in text
+
+
+@pytest.mark.asyncio
+async def test_local_schema_gap_sets_structured_fields():
+    connection = AsyncMock()
+    connection.run_sync.side_effect = [
+        {"head"},
+        (["missing_table"], ["users.missing_column"]),
+    ]
+    context = AsyncMock()
+    context.__aenter__.return_value = connection
+    with (
+        patch.object(migrations, "_upgrade_to_head"),
+        patch.object(migrations, "_script_heads", return_value={"head"}),
+        patch.object(migrations, "engine", MagicMock(connect=MagicMock(return_value=context))),
+        pytest.raises(migrations.SchemaUpgradeError) as raised,
+    ):
+        await migrations.upgrade_local_schema()
+
+    err = raised.value
+    assert err.phase == "verify"
+    assert err.reason is migrations.SchemaUpgradeReason.SCHEMA_GAP
+    assert err.current_heads == ("head",)
+    assert err.target_heads == ("head",)
+    assert err.missing_tables == ("missing_table",)
+    assert err.missing_columns == ("users.missing_column",)
+    assert err.to_dict()["missing_columns"] == ["users.missing_column"]
+    assert "phase=verify" in str(err)
+    assert "reason=schema_gap" in str(err)
+
+
+@pytest.mark.asyncio
+async def test_local_multiple_heads_sets_structured_fields():
+    with (
+        patch.object(migrations, "_script_heads", return_value={"b", "a"}),
+        pytest.raises(migrations.SchemaUpgradeError) as raised,
+    ):
+        await migrations.upgrade_local_schema()
+
+    err = raised.value
+    assert err.phase == "preflight"
+    assert err.reason is migrations.SchemaUpgradeReason.MULTIPLE_HEADS
+    assert err.target_heads == ("a", "b")
+    assert "reason=multiple_heads" in str(err)
+
+
+@pytest.mark.asyncio
+async def test_local_upgrade_failure_sets_structured_fields_and_sanitized_cause():
+    secret = "P@ssw0rdUnique"
+
+    def fail() -> None:
+        raise RuntimeError(
+            f"postgresql+asyncpg://agentcore:{secret}@127.0.0.1:18475/agentcore "
+            f"password={secret}"
+        )
+
+    with (
+        patch.object(migrations, "_script_heads", return_value={"head"}),
+        patch.object(migrations, "_upgrade_to_head", side_effect=fail),
+        pytest.raises(migrations.SchemaUpgradeError) as raised,
+    ):
+        await migrations.upgrade_local_schema()
+
+    err = raised.value
+    assert err.phase == "upgrade"
+    assert err.reason is migrations.SchemaUpgradeReason.UPGRADE_FAILED
+    assert err.target_heads == ("head",)
+    assert err.cause is not None
+    assert secret not in err.cause
+    assert "postgresql+asyncpg://" not in err.cause
+    assert err.__cause__ is None
+    assert str(err) == "Local database upgrade failed; data was preserved"
+
+
+@pytest.mark.asyncio
+async def test_local_preflight_failure_sets_preflight_failed():
+    error = ImportError("Can't find Python file missing.py")
+    with (
+        patch.object(migrations, "_script_heads", side_effect=error),
+        pytest.raises(migrations.SchemaUpgradeError) as raised,
+    ):
+        await migrations.upgrade_local_schema()
+
+    err = raised.value
+    assert err.phase == "preflight"
+    assert err.reason is migrations.SchemaUpgradeReason.PREFLIGHT_FAILED
+    assert err.cause is not None
+    assert "missing.py" in err.cause

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
@@ -23,7 +24,6 @@ from agentcore.llm.errors import (
     magpie_inference_error,
 )
 from agentcore.llm.magpie import MagpieError
-from agentcore.llm.provider import anthropic, responses
 from agentcore.llm.provider.anthropic import AnthropicMessagesProvider
 from agentcore.llm.provider.anthropic_messages import AnthropicSseAssembler
 from agentcore.llm.provider.openai_compatible import (
@@ -473,14 +473,14 @@ async def test_retry_after_missing_header_falls_back_to_backoff(provider_cls):
 
 
 @pytest.mark.parametrize(
-    ("provider_cls", "module", "ok_body"),
+    ("provider_cls", "ok_body"),
     [
-        (AnthropicMessagesProvider, anthropic, _anthropic_ok_body()),
-        (OpenAIResponsesProvider, responses, _responses_ok_body()),
+        (AnthropicMessagesProvider, _anthropic_ok_body()),
+        (OpenAIResponsesProvider, _responses_ok_body()),
     ],
 )
 async def test_provider_retries_429_then_succeeds(
-    monkeypatch, provider_cls, module, ok_body
+    monkeypatch, provider_cls, ok_body
 ):
     calls = {"n": 0}
     sleeps: list[float] = []
@@ -488,7 +488,7 @@ async def test_provider_retries_429_then_succeeds(
     async def fake_sleep(sec: float) -> None:
         sleeps.append(sec)
 
-    monkeypatch.setattr(module.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
 
     def handler(request: httpx.Request) -> httpx.Response:
         calls["n"] += 1
@@ -511,14 +511,14 @@ async def test_provider_retries_429_then_succeeds(
 
 
 @pytest.mark.parametrize(
-    ("provider_cls", "module", "sse"),
+    ("provider_cls", "sse"),
     [
-        (AnthropicMessagesProvider, anthropic, _ANTHROPIC_OK_SSE),
-        (OpenAIResponsesProvider, responses, _RESPONSES_OK_SSE),
+        (AnthropicMessagesProvider, _ANTHROPIC_OK_SSE),
+        (OpenAIResponsesProvider, _RESPONSES_OK_SSE),
     ],
 )
 async def test_provider_stream_retries_429_then_succeeds(
-    monkeypatch, provider_cls, module, sse
+    monkeypatch, provider_cls, sse
 ):
     calls = {"n": 0}
     sleeps: list[float] = []
@@ -526,7 +526,7 @@ async def test_provider_stream_retries_429_then_succeeds(
     async def fake_sleep(sec: float) -> None:
         sleeps.append(sec)
 
-    monkeypatch.setattr(module.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
 
     def handler(request: httpx.Request) -> httpx.Response:
         calls["n"] += 1
@@ -549,14 +549,14 @@ async def test_provider_stream_retries_429_then_succeeds(
 
 
 @pytest.mark.parametrize(
-    ("provider_cls", "module", "ok_body"),
+    ("provider_cls", "ok_body"),
     [
-        (AnthropicMessagesProvider, anthropic, _anthropic_ok_body()),
-        (OpenAIResponsesProvider, responses, _responses_ok_body()),
+        (AnthropicMessagesProvider, _anthropic_ok_body()),
+        (OpenAIResponsesProvider, _responses_ok_body()),
     ],
 )
 async def test_provider_retries_5xx_then_succeeds(
-    monkeypatch, provider_cls, module, ok_body
+    monkeypatch, provider_cls, ok_body
 ):
     calls = {"n": 0}
     sleeps: list[float] = []
@@ -564,7 +564,7 @@ async def test_provider_retries_5xx_then_succeeds(
     async def fake_sleep(sec: float) -> None:
         sleeps.append(sec)
 
-    monkeypatch.setattr(module.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
 
     def handler(request: httpx.Request) -> httpx.Response:
         calls["n"] += 1
@@ -594,8 +594,7 @@ async def test_provider_429_absurd_retry_after_fails_immediately(
     async def fake_sleep(sec: float) -> None:
         sleeps.append(sec)
 
-    monkeypatch.setattr(anthropic.asyncio, "sleep", fake_sleep)
-    monkeypatch.setattr(responses.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
 
     def handler(request: httpx.Request) -> httpx.Response:
         calls["n"] += 1
@@ -613,5 +612,42 @@ async def test_provider_429_absurd_retry_after_fails_immediately(
         assert ei.value.retry_after_source == RETRY_AFTER_FROM_HEADER
         assert calls["n"] == 1
         assert sleeps == []
+    finally:
+        await provider.close()
+
+
+# ---- structured upstream failure ---------------------------------------------
+
+
+async def test_finalize_upstream_error_preserves_fields_and_updates_attempts():
+    from agentcore.core.errors import LLMUpstreamError, UpstreamFailure
+    from agentcore.llm.errors import upstream_error
+
+    provider = await _mock_provider(
+        OpenAICompatibleProvider,
+        lambda request: httpx.Response(200, json={}),
+    )
+    try:
+        original = upstream_error(
+            "上游模型服务暂时不可用（503），请稍后再试",
+            status=503,
+            body=b'{"error":"unavailable"}',
+            retry_attempts=0,
+            provider="user",
+            model="deepseek-v4",
+        )
+        assert isinstance(original, LLMUpstreamError)
+        with pytest.raises(LLMUpstreamError) as ei:
+            provider._finalize_upstream_error(original, 2)
+
+        finalized = ei.value
+        assert isinstance(finalized.upstream, UpstreamFailure)
+        assert finalized.upstream.status == 503
+        assert finalized.upstream.provider == "user"
+        assert finalized.upstream.model == "deepseek-v4"
+        assert finalized.upstream.attempts == 3
+        assert finalized.upstream.body_preview == original.upstream.body_preview
+        assert finalized.details["retry_attempts"] == 3
+        assert finalized.__cause__ is original
     finally:
         await provider.close()

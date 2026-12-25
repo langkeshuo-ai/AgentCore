@@ -8,9 +8,8 @@ import os
 import re
 import time
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
-from email.utils import parsedate_to_datetime
-from typing import Literal, NamedTuple
+from dataclasses import replace
+from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
@@ -101,6 +100,7 @@ from agentcore.llm.provider.wire_dialect import (
     effective_reasoning_effort,
     resolve_wire_dialect,
 )
+from agentcore.llm.retry_after import RetryAfter, parse_retry_after
 from agentcore.llm.tool_arguments import coerce_openai_tool_arguments
 
 logger = get_logger(__name__)
@@ -281,54 +281,9 @@ def _reasoning_text(obj: dict | None) -> str | None:
     return None
 
 
-class RetryAfter(NamedTuple):
-    """A 429's cooldown, kept inseparable from whose number it is.
-
-    ``seconds`` is what control flow acts on and may well be ours; ``declared`` is
-    the only value that may be logged as something upstream said, and is ``None``
-    whenever the header was absent, unusable or already expired.
-    """
-
-    seconds: float
-    declared: float | None
-
-    @property
-    def source(self) -> str:
-        return RETRY_AFTER_FROM_HEADER if self.declared is not None else RETRY_AFTER_FROM_BACKOFF
-
-
-def _parse_retry_after(raw: str | None, backoff: float) -> RetryAfter:
-    """Parse an HTTP ``Retry-After`` header (RFC 7231): either delta-seconds or an
-    HTTP-date. Any absent/malformed value falls back to ``backoff`` so a 429 never
-    escapes the retry/error mapping as a generic 502 (audit 01 F9).
-
-    That fallback is *our* exponential backoff, so it comes back tagged: ``seconds``
-    paces the retry, ``declared`` stays ``None``. Logs that flatten the two lose the
-    difference between「上游要我们等 32 秒」and「上游没说，我们自己退到了 32 秒」—
-    which is how 138 header-less production give-ups got read as a near-miss on the
-    ceiling. ``declared`` may be hour-scale: callers pass ``seconds`` through
-    :func:`_retry_wait` before sleeping, so ``wait_sec`` in logs is the clamped sleep.
-    """
-    if raw is None:
-        return RetryAfter(backoff, None)
-    raw = raw.strip()
-    if not raw:
-        return RetryAfter(backoff, None)
-    try:
-        declared = float(raw)
-    except ValueError:
-        pass
-    else:
-        return RetryAfter(declared, declared)
-    try:
-        when = parsedate_to_datetime(raw)
-    except (TypeError, ValueError):
-        return RetryAfter(backoff, None)
-    if when is None:
-        return RetryAfter(backoff, None)
-    now = datetime.now(when.tzinfo or UTC)
-    delta = (when - now).total_seconds()
-    return RetryAfter(delta, delta) if delta > 0 else RetryAfter(backoff, None)
+# Kept as a module-level alias: anthropic/responses and tests import the parser
+# from here; the public implementation lives in ``agentcore.llm.retry_after``.
+_parse_retry_after = parse_retry_after
 
 
 def _retry_wait(
@@ -429,15 +384,11 @@ def _cooldown_fields(seconds: float | None, source: str | None) -> dict[str, obj
 def _error_cooldown(error: Exception) -> tuple[float | None, str | None]:
     """``(cooldown seconds, provenance)`` of a caught error — ``(None, None)`` when it
     carries no cooldown at all (plain 5xx / transport retries)."""
-    if isinstance(error, LLMRateLimitError):
+    if isinstance(error, (LLMRateLimitError, LLMQuotaExceededError)):
+        cooldown = error.cooldown
+        if cooldown is not None:
+            return cooldown.seconds, cooldown.source
         return error.retry_after, error.retry_after_source
-    if isinstance(error, LLMQuotaExceededError):
-        raw = error.details.get("retry_after")
-        try:
-            seconds = float(raw) if raw is not None else None
-        except (TypeError, ValueError):
-            seconds = None
-        return seconds, getattr(error, "retry_after_source", None)
     return None, None
 
 
@@ -1543,11 +1494,14 @@ class OpenAICompatibleProvider:
                 raw = envelope.context.get("upstream_status")
                 if isinstance(raw, int):
                     vendor_status = raw
+            model = payload.get("model") if isinstance(payload, dict) else None
             err = upstream_error(
                 message,
                 status=vendor_status,
                 body=body,
                 retry_attempts=attempt,
+                provider=self._name,
+                model=model if isinstance(model, str) else None,
             )
             if envelope is not None:
                 apply_locator_context(err, envelope.context)
@@ -1638,12 +1592,14 @@ class OpenAICompatibleProvider:
                 "（公司内网域名通常无法从云端访问）",
                 status=502,
                 body=str(exc).strip().encode() or b"dns",
+                provider=self._name,
             )
         detail = str(exc).strip() or type(exc).__name__
         return upstream_error(
             "上游模型服务连接中断，请稍后再试",
             status=502,
             body=detail.encode(),
+            provider=self._name,
         )
 
     @staticmethod
@@ -1714,11 +1670,16 @@ class OpenAICompatibleProvider:
     def _finalize_upstream_error(
         self, err: LLMUpstreamError, attempt: int
     ) -> None:
+        upstream = err.upstream
+        if upstream is not None:
+            upstream = replace(upstream, attempts=attempt + 1)
         raise upstream_error(
             err.message,
             status=err.details.get("upstream_status", 500),
             body=err.details.get("upstream_body_preview"),
             retry_attempts=attempt + 1,
+            provider=self._name,
+            upstream=upstream,
         ) from err
 
     async def _request_with_retry(

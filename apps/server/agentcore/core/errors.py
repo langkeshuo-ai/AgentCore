@@ -7,8 +7,12 @@ into appropriate HTTP responses. Every ``code`` is a member of the single
 so codes never drift apart from the SSE emitters or the frontend mirror.
 """
 
+from __future__ import annotations
+
 import math
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from agentcore.core.error_codes import ErrorCode
 
@@ -35,11 +39,104 @@ class AgentCoreError(Exception):
         super().__init__(message)
 
 
+@dataclass(frozen=True)
+class UpstreamFailure:
+    """Structured facts about the upstream call that failed.
+
+    Carried alongside the legacy ``details`` dict so diagnostics can read typed
+    fields without parsing prose, while existing wire/log consumers keep working.
+    """
+
+    status: int | None = None
+    body_preview: str | None = None
+    provider: str | None = None
+    model: str | None = None
+    attempts: int | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "status": self.status,
+            "body_preview": self.body_preview,
+            "provider": self.provider,
+            "model": self.model,
+            "attempts": self.attempts,
+        }
+
+
 class LLMError(AgentCoreError):
     """LLM provider call failure."""
 
     code: str = ErrorCode.LLM_ERROR
     status_code = 502
+
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        upstream: UpstreamFailure | None = None,
+        **kwargs,
+    ):
+        self._upstream = upstream
+        super().__init__(message, **kwargs)
+
+    @property
+    def upstream(self) -> UpstreamFailure | None:
+        """Structured upstream facts; derived from ``details`` when not explicit."""
+        if self._upstream is not None:
+            return self._upstream
+        return self._upstream_from_details()
+
+    def _upstream_from_details(self) -> UpstreamFailure | None:
+        details = self.details
+        status = details.get("upstream_status")
+        preview = details.get("upstream_body_preview")
+        provider = details.get("provider_name") or details.get("provider")
+        model = details.get("model")
+        attempts = details.get("retry_attempts")
+        status = status if isinstance(status, int) and not isinstance(status, bool) else None
+        preview = preview if isinstance(preview, str) and preview else None
+        provider = provider if isinstance(provider, str) and provider else None
+        model = model if isinstance(model, str) and model else None
+        attempts = (
+            attempts if isinstance(attempts, int) and not isinstance(attempts, bool) else None
+        )
+        if (
+            status is None
+            and preview is None
+            and provider is None
+            and model is None
+            and attempts is None
+        ):
+            return None
+        return UpstreamFailure(
+            status=status,
+            body_preview=preview,
+            provider=provider,
+            model=model,
+            attempts=attempts,
+        )
+
+    def diagnostic(self) -> dict[str, Any]:
+        """Structured diagnostic payload for logs / failure packs."""
+        upstream = self.upstream
+        payload: dict[str, Any] = {
+            "error_type": type(self).__name__,
+            "code": self.code,
+            "message": self.message,
+            "retryable": self.retryable,
+            "failure_class": self.failure_class,
+            "upstream": upstream.to_dict() if upstream is not None else None,
+            "details": dict(self.details),
+        }
+        cooldown = getattr(self, "cooldown", None)
+        if isinstance(cooldown, RetryAfter):
+            payload["retry_after"] = {
+                "seconds": cooldown.seconds,
+                "declared": cooldown.declared,
+                "source": cooldown.source,
+                "is_attested": cooldown.is_attested,
+            }
+        return payload
 
 
 class LLMUpstreamError(LLMError):
@@ -117,6 +214,68 @@ def recovery_at_iso(retry_after: float, *, now: datetime | None = None) -> str:
     return utc_moment_iso(base + timedelta(seconds=retry_after))
 
 
+@dataclass(frozen=True)
+class RetryAfter:
+    """A 429's cooldown, kept inseparable from whose number it is.
+
+    ``seconds`` is what control flow acts on and may well be ours; ``declared`` is
+    the only value that may be logged as something upstream said, and is ``None``
+    whenever the header was absent, unusable or already expired. ``source`` names
+    where the number came from; leaving it unset derives it from ``declared``.
+    """
+
+    seconds: float
+    declared: float | None = None
+    source: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.source is None:
+            object.__setattr__(
+                self,
+                "source",
+                RETRY_AFTER_FROM_HEADER
+                if self.declared is not None
+                else RETRY_AFTER_FROM_BACKOFF,
+            )
+        elif self.source != RETRY_AFTER_FROM_HEADER and self.declared is not None:
+            # Only an upstream header can attest a declared cooldown.
+            object.__setattr__(self, "declared", None)
+        elif self.source == RETRY_AFTER_FROM_HEADER and self.declared is None:
+            object.__setattr__(self, "source", RETRY_AFTER_FROM_BACKOFF)
+
+    @classmethod
+    def from_seconds(
+        cls,
+        seconds: float | None,
+        source: str = RETRY_AFTER_UNKNOWN,
+    ) -> RetryAfter | None:
+        if seconds is None:
+            return None
+        declared = seconds if source == RETRY_AFTER_FROM_HEADER else None
+        return cls(seconds=seconds, declared=declared, source=source)
+
+    @property
+    def is_attested(self) -> bool:
+        return self.source == RETRY_AFTER_FROM_HEADER and self.declared is not None
+
+    def recovery_at(self, now: datetime | None = None) -> str | None:
+        """ISO-8601 UTC instant the attested cooldown ends at; ``None`` if unattested."""
+        if not self.is_attested or self.declared is None:
+            return None
+        return recovery_at_iso(self.declared, now=now)
+
+
+def _coerce_retry_after(
+    retry_after: float | RetryAfter | None,
+    source: str,
+) -> RetryAfter | None:
+    if retry_after is None:
+        return None
+    if isinstance(retry_after, RetryAfter):
+        return retry_after
+    return RetryAfter.from_seconds(float(retry_after), source)
+
+
 # Every absolute moment a user-facing error may carry, and the only ``details``
 # keys the plain JSON error envelope forwards. They exist because the copy no
 # longer names a clock time, so a client that cannot read them degrades to a
@@ -172,30 +331,44 @@ class LLMRateLimitError(LLMError):
     know — we stopped retrying — plus, for a platform key, the BYOK exit that
     genuinely does bypass the limit right now.
 
-    ``self.retry_after`` keeps the engine number (including our backoff). The wire
-    envelope and user-facing sentence only carry a duration when the source is
-    :data:`RETRY_AFTER_FROM_HEADER`.
+    ``self.retry_after`` keeps the engine number (including our backoff) as a
+    float for compatibility; ``self.cooldown`` is the typed :class:`RetryAfter`
+    carrying provenance, and ``self.retry_after_attested`` is the declared value
+    only when upstream attested it. The wire envelope and user-facing sentence
+    only carry a duration when the source is :data:`RETRY_AFTER_FROM_HEADER`.
     """
 
     code = ErrorCode.LLM_RATE_LIMIT
     retryable = True
     failure_class = LLM_FAILURE_TRANSIENT
 
+    cooldown: RetryAfter | None
+    retry_after: float | None
+    retry_after_source: str
+    retry_after_attested: float | None
+
     def __init__(
         self,
-        retry_after: float | None = None,
+        retry_after: float | RetryAfter | None = None,
         *,
         now: datetime | None = None,
         retry_ceiling: float | None = None,
         retry_after_source: str = RETRY_AFTER_UNKNOWN,
         **kwargs,
     ):
-        self.retry_after = retry_after
+        cooldown = _coerce_retry_after(retry_after, retry_after_source)
+        self.cooldown = cooldown
+        self.retry_after = cooldown.seconds if cooldown is not None else None
         # Attribute, not ``details``: this is for our logs, not the wire envelope.
-        self.retry_after_source = retry_after_source
+        self.retry_after_source = (
+            cooldown.source if cooldown is not None else retry_after_source
+        )
+        self.retry_after_attested = cooldown.declared if cooldown is not None else None
         ceiling = MAX_RETRY_AFTER if retry_ceiling is None else retry_ceiling
-        self.retryable = not (retry_after is not None and retry_after > ceiling)
-        declared = retry_after if retry_after_source == RETRY_AFTER_FROM_HEADER else None
+        self.retryable = not (
+            self.retry_after is not None and self.retry_after > ceiling
+        )
+        declared = self.retry_after_attested
         if declared is not None and declared > MAX_RETRY_AFTER:
             # BYOK: the throttled allowance is the user's own; unknown source
             # stays on the vaguer「上游额度」rather than guessing whose key it is.
@@ -206,7 +379,7 @@ class LLMRateLimitError(LLMError):
             )
             message = f"上游限流，本回合无法继续。{whose}恢复前重试仍会失败。"
             kwargs["recovery_at"] = recovery_at_iso(declared, now=now)
-        elif retry_after is not None and retry_after > MAX_RETRY_AFTER:
+        elif self.retry_after is not None and self.retry_after > MAX_RETRY_AFTER:
             # Past the ceiling on a cooldown nobody declared: we gave up, and that is
             # the whole of what we know. No moment, and no allowance either — a
             # header-less 429 is as likely to be throttling as an exhausted quota.
@@ -262,6 +435,10 @@ class LLMQuotaExceededError(LLMError):
     memory consolidation) sit out a wall only when the number is upstream's own. The
     quota-window face raised by ``billing.call_quota`` dates nothing and leaves it
     unattested.
+
+    Like :class:`LLMRateLimitError`, ``self.cooldown`` is the typed
+    :class:`RetryAfter`; ``self.retry_after`` / ``self.retry_after_source`` /
+    ``self.retry_after_attested`` mirror it for existing readers.
     """
 
     code = ErrorCode.QUOTA_EXCEEDED
@@ -272,20 +449,35 @@ class LLMQuotaExceededError(LLMError):
         "额度已用完，本回合无法继续。请等待额度重置，或接入自己的 API Key。"
     )
 
+    cooldown: RetryAfter | None
+    retry_after: float | None
+    retry_after_source: str
+    retry_after_attested: float | None
+
     def __init__(
         self,
         message: str | None = None,
         *,
+        retry_after: float | RetryAfter | None = None,
         retry_after_source: str = RETRY_AFTER_UNKNOWN,
         **kwargs,
     ):
+        cooldown = _coerce_retry_after(retry_after, retry_after_source)
+        self.cooldown = cooldown
+        self.retry_after = cooldown.seconds if cooldown is not None else None
         # Attribute, not ``details``: for our own scheduling, not the wire envelope.
-        self.retry_after_source = retry_after_source
+        self.retry_after_source = (
+            cooldown.source if cooldown is not None else retry_after_source
+        )
+        self.retry_after_attested = cooldown.declared if cooldown is not None else None
+        kwargs.pop("retry_after", None)
+        if self.retry_after_attested is not None:
+            kwargs["retry_after"] = self.retry_after_attested
         super().__init__(message or self._DEFAULT_MESSAGE, **kwargs)
 
 
 def upstream_rate_limit_error(
-    retry_after: float | None,
+    retry_after: float | RetryAfter | None,
     *,
     credential_source: str | None = None,
     now: datetime | None = None,
@@ -317,8 +509,10 @@ def upstream_rate_limit_error(
     """
     if credential_source in ("user", "platform", "magpie"):
         details["credential_source"] = credential_source
+    cooldown = _coerce_retry_after(retry_after, retry_after_source)
+    source = cooldown.source if cooldown is not None else retry_after_source
     ceiling = MAX_RETRY_AFTER if retry_ceiling is None else retry_ceiling
-    declared = retry_after if retry_after_source == RETRY_AFTER_FROM_HEADER else None
+    declared = cooldown.declared if cooldown is not None else None
     if (
         declared is not None
         and declared > ceiling
@@ -328,16 +522,16 @@ def upstream_rate_limit_error(
         return LLMQuotaExceededError(
             "平台模型额度已用完，本回合无法继续。请等待上游额度恢复，"
             "或接入自己的 API Key 立即继续。",
-            retry_after=declared,
+            retry_after=cooldown,
             recovery_at=recovery_at_iso(declared, now=now),
-            retry_after_source=retry_after_source,
+            retry_after_source=source,
             **details,
         )
     return LLMRateLimitError(
-        retry_after,
+        cooldown,
         now=now,
         retry_ceiling=retry_ceiling,
-        retry_after_source=retry_after_source,
+        retry_after_source=source,
         **details,
     )
 

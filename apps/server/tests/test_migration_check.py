@@ -246,3 +246,189 @@ async def test_debug_orm_ahead_does_not_refuse_startup(_isolate_settings, monkey
         await mc.check_migrations()
 
     assert error_log.call_args.args == ("db.schema_orm_ahead",)
+
+
+# ---- structured SchemaUpgradeError -------------------------------------------
+
+
+def test_schema_upgrade_error_structured_fields_and_to_dict():
+    err = mc.SchemaUpgradeError(
+        "boom",
+        phase="verify",
+        reason=mc.SchemaUpgradeReason.SCHEMA_GAP,
+        current_heads=["b", "a"],
+        target_heads=["c"],
+        missing_tables=["z_table", "a_table"],
+        missing_columns=["users.x"],
+        cause=(
+            "postgresql+asyncpg://agentcore:SECRET@127.0.0.1:5432/db "
+            "password=other " + "a" * 40 + " [parameters: ('private',)]"
+        ),
+        hint="run alembic",
+    )
+
+    assert err.phase == "verify"
+    assert err.reason is mc.SchemaUpgradeReason.SCHEMA_GAP
+    assert err.current_heads == ("a", "b")
+    assert err.target_heads == ("c",)
+    assert err.missing_tables == ("a_table", "z_table")
+    assert err.missing_columns == ("users.x",)
+    assert err.hint == "run alembic"
+    assert err.cause is not None
+    assert "SECRET" not in err.cause
+    assert "other" not in err.cause
+    assert "a" * 40 not in err.cause
+    assert "private" not in err.cause
+    assert "[redacted-url]" in err.cause
+
+    payload = err.to_dict()
+    assert payload == {
+        "message": "boom",
+        "phase": "verify",
+        "reason": "schema_gap",
+        "current_heads": ["a", "b"],
+        "target_heads": ["c"],
+        "missing_tables": ["a_table", "z_table"],
+        "missing_columns": ["users.x"],
+        "cause": err.cause,
+        "hint": "run alembic",
+    }
+
+
+def test_schema_upgrade_error_default_message_carries_phase_and_reason():
+    err = mc.SchemaUpgradeError(
+        phase="preflight",
+        reason="multiple_heads",
+        target_heads=["b", "a"],
+    )
+
+    assert err.reason is mc.SchemaUpgradeReason.MULTIPLE_HEADS
+    assert "phase=preflight" in str(err)
+    assert "reason=multiple_heads" in str(err)
+    assert err.to_dict()["target_heads"] == ["a", "b"]
+
+
+async def test_debug_upgrade_failure_sanitizes_cause_and_sets_structured_fields(
+    _isolate_settings, monkeypatch
+):
+    monkeypatch.setattr(settings, "debug", True)
+    monkeypatch.setattr(mc, "_script_heads", lambda: {"head1"})
+
+    preflight = MagicMock()
+    preflight.run_sync = AsyncMock(return_value={"behind"})
+    monkeypatch.setattr(mc, "engine", _engine_with_connects(_async_cm(preflight)))
+
+    secret = "P@ssw0rdUnique"
+    long_hex = "b" * 64
+
+    def fail() -> None:
+        cause = ValueError(
+            'duplicate column "x" [SQL: ALTER TABLE users ADD COLUMN x INT] '
+            "[parameters: ('private-value',)]"
+        )
+        raise RuntimeError(
+            f"upgrade failed for postgresql+asyncpg://agentcore:{secret}@127.0.0.1:18475/agentcore "
+            f"password={secret} token={long_hex}"
+        ) from cause
+
+    monkeypatch.setattr(mc, "_upgrade_to_head", MagicMock(side_effect=fail))
+
+    with (
+        patch.object(mc.logger, "warning") as warning_log,
+        pytest.raises(mc.SchemaUpgradeError) as raised,
+    ):
+        await mc.check_migrations()
+
+    err = raised.value
+    assert err.phase == "upgrade"
+    assert err.reason is mc.SchemaUpgradeReason.UPGRADE_FAILED
+    assert err.current_heads == ("behind",)
+    assert err.target_heads == ("head1",)
+    assert err.cause is not None
+    assert secret not in err.cause
+    assert long_hex not in err.cause
+    assert "postgresql+asyncpg://" not in err.cause
+    assert "private-value" not in err.cause
+    assert secret not in str(err)
+    assert "phase=upgrade" in str(err)
+    assert "reason=upgrade_failed" in str(err)
+    assert isinstance(err.__cause__, RuntimeError)
+
+    log_kwargs = warning_log.call_args.kwargs
+    assert log_kwargs["phase"] == "upgrade"
+    assert log_kwargs["reason"] == "upgrade_failed"
+    assert log_kwargs["error_type"] == "RuntimeError"
+    assert secret not in repr(log_kwargs)
+    assert long_hex not in repr(log_kwargs)
+    assert "exc_info" not in log_kwargs
+
+
+async def test_debug_preflight_failure_sets_preflight_failed(_isolate_settings, monkeypatch):
+    monkeypatch.setattr(mc, "_script_heads", MagicMock(side_effect=OSError("no scripts")))
+
+    with pytest.raises(mc.SchemaUpgradeError) as raised:
+        await mc._auto_upgrade_dev()
+
+    err = raised.value
+    assert err.phase == "preflight"
+    assert err.reason is mc.SchemaUpgradeReason.PREFLIGHT_FAILED
+    assert err.cause == "no scripts"
+    assert "phase=preflight" in str(err)
+    assert "reason=preflight_failed" in str(err)
+
+
+async def test_debug_multiple_heads_refuses_before_upgrade(_isolate_settings, monkeypatch):
+    monkeypatch.setattr(mc, "_script_heads", lambda: {"b", "a"})
+    upgrade_cmd = MagicMock()
+    monkeypatch.setattr(mc, "_upgrade_to_head", upgrade_cmd)
+
+    with pytest.raises(mc.SchemaUpgradeError) as raised:
+        await mc._auto_upgrade_dev()
+
+    err = raised.value
+    assert err.phase == "preflight"
+    assert err.reason is mc.SchemaUpgradeReason.MULTIPLE_HEADS
+    assert err.target_heads == ("a", "b")
+    assert "multiple migration heads" in str(err)
+    upgrade_cmd.assert_not_called()
+
+
+async def test_debug_no_version_row_sets_structured_fields(_isolate_settings, monkeypatch):
+    monkeypatch.setattr(settings, "debug", True)
+    monkeypatch.setattr(mc, "_auto_upgrade_dev", AsyncMock())
+    monkeypatch.setattr(mc, "_script_heads", lambda: {"head"})
+
+    conn = MagicMock()
+    conn.run_sync = AsyncMock(return_value=set())
+    monkeypatch.setattr(mc, "engine", _engine_with_connects(_async_cm(conn)))
+
+    with pytest.raises(mc.SchemaUpgradeError) as raised:
+        await mc.check_migrations()
+
+    err = raised.value
+    assert err.phase == "check"
+    assert err.reason is mc.SchemaUpgradeReason.NO_VERSION_ROW
+    assert err.current_heads == ()
+    assert err.target_heads == ("head",)
+    assert err.to_dict()["reason"] == "no_version_row"
+
+
+async def test_debug_still_behind_sets_structured_fields(_isolate_settings, monkeypatch):
+    monkeypatch.setattr(settings, "debug", True)
+    monkeypatch.setattr(mc, "_auto_upgrade_dev", AsyncMock())
+    monkeypatch.setattr(mc, "_script_heads", lambda: {"new"})
+
+    conn = MagicMock()
+    conn.run_sync = AsyncMock(return_value={"old"})
+    monkeypatch.setattr(mc, "engine", _engine_with_connects(_async_cm(conn)))
+
+    with pytest.raises(mc.SchemaUpgradeError) as raised:
+        await mc.check_migrations()
+
+    err = raised.value
+    assert err.phase == "check"
+    assert err.reason is mc.SchemaUpgradeReason.BEHIND
+    assert err.current_heads == ("old",)
+    assert err.target_heads == ("new",)
+    assert err.to_dict()["current_heads"] == ["old"]
+    assert err.to_dict()["target_heads"] == ["new"]

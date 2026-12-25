@@ -9,7 +9,7 @@ import pytest
 from agentcore.llm import factory
 from agentcore.llm.credentials import LLMCredentials
 from agentcore.llm.magpie import MagpieError
-from agentcore.llm.provider import anthropic, openai_compatible, responses
+from agentcore.llm.provider import anthropic, native_leaf, openai_compatible, responses
 from agentcore.llm.provider.protocol import LLMMessage, LLMRequest
 
 
@@ -20,10 +20,10 @@ def local_mode(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "module,provider_type",
+    "provider_type",
     [
-        (anthropic, anthropic.AnthropicMessagesProvider),
-        (responses, responses.OpenAIResponsesProvider),
+        anthropic.AnthropicMessagesProvider,
+        responses.OpenAIResponsesProvider,
     ],
 )
 @pytest.mark.parametrize(
@@ -34,10 +34,10 @@ def local_mode(monkeypatch):
     ],
 )
 def test_native_protocol_constructors_fail_before_http_client(
-    monkeypatch, module, provider_type, name, base_url
+    monkeypatch, provider_type, name, base_url
 ):
     acquire = Mock(side_effect=AssertionError("must not acquire a native HTTP client"))
-    monkeypatch.setattr(module, "acquire_llm_http_client", acquire)
+    monkeypatch.setattr(native_leaf, "acquire_llm_http_client", acquire)
     with pytest.raises(MagpieError) as caught:
         provider_type(name=name, base_url=base_url, api_key="magpie-agentcore")
     assert caught.value.state == "policy_blocked"

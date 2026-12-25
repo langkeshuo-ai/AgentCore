@@ -13,6 +13,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import httpx
 import pytest
 
@@ -21,6 +23,8 @@ from agentcore.core.errors import (
     RETRY_AFTER_FROM_BACKOFF,
     RETRY_AFTER_FROM_HEADER,
     RETRY_AFTER_UNKNOWN,
+    LLMError,
+    LLMQuotaExceededError,
     LLMRateLimitError,
     upstream_rate_limit_error,
 )
@@ -29,9 +33,11 @@ from agentcore.llm.provider import openai_compatible
 from agentcore.llm.provider.cooldown_gate import reset_cooldown_gate
 from agentcore.llm.provider.openai_compatible import (
     OpenAICompatibleProvider,
+    _error_cooldown,
     _parse_retry_after,
 )
 from agentcore.llm.provider.protocol import LLMMessage, LLMRequest
+from agentcore.llm.retry_after import RetryAfter, parse_retry_after
 from tests.conftest import LogSpy
 
 # 生产那 138 条里的数字：2→4→8→16→32 的末项，交互上限（30s）之外的第一格。
@@ -39,6 +45,7 @@ _LAST_BACKOFF = 32.0
 _OUR_BACKOFF_CHAIN = [2.0, 4.0, 8.0, 16.0]
 # 另外那 92%：平台号日配额打光，上游真的声明了小时级冷却。
 _DAY_RESET = 46440.0
+_NOW = datetime(2026, 8, 13, 8, 48, tzinfo=UTC)
 
 
 @pytest.fixture(autouse=True)
@@ -114,7 +121,10 @@ def test_an_unusable_header_falls_back_to_our_backoff_and_says_so(raw):
 
 
 def test_a_real_header_is_the_only_thing_we_may_call_upstreams():
-    assert _parse_retry_after("120", 2.0) == (120.0, 120.0)
+    parsed = _parse_retry_after("120", 2.0)
+    assert (parsed.seconds, parsed.declared) == (120.0, 120.0)
+    assert parsed.source == RETRY_AFTER_FROM_HEADER
+    assert parsed.is_attested is True
     assert _parse_retry_after(" 5 ", 2.0).source == RETRY_AFTER_FROM_HEADER
 
 
@@ -323,3 +333,143 @@ def test_unattested_short_cooldown_does_not_enter_copy_or_wire():
     assert err.details.get("retry_after") is None
     ctx = error_context_from(err)
     assert ctx is None or ctx.get("retry_after") is None
+
+
+# ---- 公共 RetryAfter 类型：出处、attested、恢复时刻 ---------------------------------
+
+
+def test_retry_after_public_type_is_attested_only_for_header():
+    from agentcore.core.errors import RetryAfter as CoreRetryAfter
+
+    assert RetryAfter is CoreRetryAfter
+    header = parse_retry_after("12", 2.0)
+    assert header == RetryAfter(
+        seconds=12.0, declared=12.0, source=RETRY_AFTER_FROM_HEADER
+    )
+    assert header.is_attested is True
+    assert header.recovery_at(_NOW) == "2026-08-13T08:48:12Z"
+
+    backoff = parse_retry_after(None, 8.0)
+    assert backoff.seconds == 8.0
+    assert backoff.declared is None
+    assert backoff.source == RETRY_AFTER_FROM_BACKOFF
+    assert backoff.is_attested is False
+    assert backoff.recovery_at(_NOW) is None
+
+    unknown = RetryAfter(seconds=32.0, declared=None, source=RETRY_AFTER_UNKNOWN)
+    assert unknown.is_attested is False
+    assert unknown.recovery_at(_NOW) is None
+
+
+def test_retry_after_never_attests_a_non_header_source():
+    relayed = RetryAfter(seconds=5.0, declared=5.0, source=RETRY_AFTER_UNKNOWN)
+    assert relayed.declared is None
+    assert relayed.is_attested is False
+    assert relayed.recovery_at(_NOW) is None
+
+    # 未给 source 时按 declared 推导：有声明才算 header，否则是本地退避。
+    assert RetryAfter(5.0, 5.0).source == RETRY_AFTER_FROM_HEADER
+    assert RetryAfter(5.0, None).source == RETRY_AFTER_FROM_BACKOFF
+
+
+def test_rate_limit_and_quota_errors_carry_typed_retry_after():
+    attested = upstream_rate_limit_error(
+        12.0, credential_source="user", retry_after_source=RETRY_AFTER_FROM_HEADER
+    )
+    assert isinstance(attested, LLMRateLimitError)
+    assert attested.cooldown == RetryAfter(12.0, 12.0, RETRY_AFTER_FROM_HEADER)
+    assert attested.retry_after == 12.0
+    assert attested.retry_after_attested == 12.0
+    assert attested.retry_after_source == RETRY_AFTER_FROM_HEADER
+    assert attested.details["retry_after"] == 12.0
+
+    backoff = upstream_rate_limit_error(
+        32.0, credential_source="user", retry_after_source=RETRY_AFTER_FROM_BACKOFF
+    )
+    assert backoff.cooldown == RetryAfter(32.0, None, RETRY_AFTER_FROM_BACKOFF)
+    assert backoff.retry_after == 32.0
+    assert backoff.retry_after_attested is None
+    assert backoff.details.get("retry_after") is None
+
+    quota = upstream_rate_limit_error(
+        _DAY_RESET,
+        credential_source="platform",
+        retry_ceiling=40,
+        retry_after_source=RETRY_AFTER_FROM_HEADER,
+    )
+    assert isinstance(quota, LLMQuotaExceededError)
+    assert quota.cooldown == RetryAfter(_DAY_RESET, _DAY_RESET, RETRY_AFTER_FROM_HEADER)
+    assert quota.retry_after == _DAY_RESET
+    assert quota.retry_after_attested == _DAY_RESET
+    assert quota.retry_after_source == RETRY_AFTER_FROM_HEADER
+    assert quota.details["retry_after"] == _DAY_RESET
+
+
+def test_bare_float_is_not_treated_as_an_upstream_declaration():
+    rate = LLMRateLimitError(retry_after=5.0)
+    assert rate.retry_after == 5.0
+    assert rate.retry_after_source == RETRY_AFTER_UNKNOWN
+    assert rate.retry_after_attested is None
+    assert rate.cooldown == RetryAfter(5.0, None, RETRY_AFTER_UNKNOWN)
+    assert rate.details.get("retry_after") is None
+
+    quota = LLMQuotaExceededError(retry_after=5.0)
+    assert quota.retry_after == 5.0
+    assert quota.retry_after_source == RETRY_AFTER_UNKNOWN
+    assert quota.retry_after_attested is None
+    assert quota.cooldown == RetryAfter(5.0, None, RETRY_AFTER_UNKNOWN)
+    assert quota.details.get("retry_after") is None
+
+
+def test_upstream_rate_limit_error_accepts_retry_after_value():
+    cooldown = RetryAfter(7.0, 7.0, RETRY_AFTER_FROM_HEADER)
+    err = upstream_rate_limit_error(cooldown, credential_source="user")
+    assert err.cooldown == cooldown
+    assert err.retry_after == 7.0
+    assert err.retry_after_source == RETRY_AFTER_FROM_HEADER
+    assert err.retry_after_attested == 7.0
+
+
+def test_error_cooldown_reads_typed_retry_after_for_both_faces():
+    rate = upstream_rate_limit_error(
+        12.0, credential_source="user", retry_after_source=RETRY_AFTER_FROM_HEADER
+    )
+    assert _error_cooldown(rate) == (12.0, RETRY_AFTER_FROM_HEADER)
+
+    quota = upstream_rate_limit_error(
+        _DAY_RESET,
+        credential_source="platform",
+        retry_ceiling=40,
+        retry_after_source=RETRY_AFTER_FROM_HEADER,
+    )
+    assert isinstance(quota, LLMQuotaExceededError)
+    assert _error_cooldown(quota) == (_DAY_RESET, RETRY_AFTER_FROM_HEADER)
+
+    backoff = upstream_rate_limit_error(
+        32.0, credential_source="user", retry_after_source=RETRY_AFTER_FROM_BACKOFF
+    )
+    assert _error_cooldown(backoff) == (32.0, RETRY_AFTER_FROM_BACKOFF)
+
+    assert _error_cooldown(LLMError("plain")) == (None, None)
+
+
+def test_diagnostic_includes_retry_after_provenance():
+    attested = upstream_rate_limit_error(
+        12.0, credential_source="user", retry_after_source=RETRY_AFTER_FROM_HEADER
+    )
+    assert attested.diagnostic()["retry_after"] == {
+        "seconds": 12.0,
+        "declared": 12.0,
+        "source": RETRY_AFTER_FROM_HEADER,
+        "is_attested": True,
+    }
+
+    ours = upstream_rate_limit_error(
+        32.0, credential_source="user", retry_after_source=RETRY_AFTER_FROM_BACKOFF
+    )
+    assert ours.diagnostic()["retry_after"] == {
+        "seconds": 32.0,
+        "declared": None,
+        "source": RETRY_AFTER_FROM_BACKOFF,
+        "is_attested": False,
+    }

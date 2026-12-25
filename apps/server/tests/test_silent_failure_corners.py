@@ -7,24 +7,23 @@ eviction, and wire-catalog validation.
 
 from __future__ import annotations
 
-import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+import agentcore.runtime.events.sink as sink_mod
 from agentcore.conversation.compact_prompt import recency_keep_index
 from agentcore.conversation.transcript import (
     CLEARED_TOOL_RESULT,
     _clear_stale_tool_results,
 )
 from agentcore.llm.turn_catalog import catalog_from_wire
-import agentcore.runtime.events.sink as sink_mod
 from agentcore.runtime.events.chat import content_delta, error_event
 from agentcore.runtime.events.sink import (
+    BoundedFrameBuffer,
     EventSink,
-    _bounded_put,
     _keep_live_settle_event,
 )
 from agentcore.runtime.journal.failure_pack import (
@@ -268,21 +267,26 @@ async def test_event_sink_bounded_queue_evicts_fluency_and_keeps_settle(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Bounded spool sheds oldest fluency, preserves order, and never drops settle."""
-    queue: asyncio.Queue[object] = asyncio.Queue(maxsize=3)
-    for index in range(5):
-        _bounded_put(queue, f"f{index}", keep=lambda _item: False)
-    assert [queue.get_nowait() for _ in range(3)] == ["f2", "f3", "f4"]
+    buffer: BoundedFrameBuffer[str] = BoundedFrameBuffer(3, keep=lambda _item: False)
+    assert [buffer.push(f"f{index}") for index in range(5)] == [
+        True,
+        True,
+        True,
+        False,
+        False,
+    ]
+    assert len(buffer) == 3
+    assert buffer.drain() == ["f2", "f3", "f4"]
 
     # Settle frames stay while older fluency is evicted; incoming fluency is refused
     # only when the queue is already all settle frames.
-    queue = asyncio.Queue(maxsize=2)
-    keep_settle = lambda item: item.startswith("e")  # noqa: E731
-    assert _bounded_put(queue, "e1", keep=keep_settle) is True
-    assert _bounded_put(queue, "e2", keep=keep_settle) is True
-    assert _bounded_put(queue, "f1", keep=keep_settle) is False
-    assert queue.qsize() == 2
-    assert _bounded_put(queue, "e3", keep=keep_settle) is False
-    assert [queue.get_nowait() for _ in range(2)] == ["e2", "e3"]
+    buffer = BoundedFrameBuffer(2, keep=lambda item: item.startswith("e"))
+    assert buffer.push("e1") is True
+    assert buffer.push("e2") is True
+    assert buffer.push("f1") is False
+    assert len(buffer) == 2
+    assert buffer.push("e3") is False
+    assert buffer.drain() == ["e2", "e3"]
 
     # EventSink spool: frames emitted before any subscriber are bounded and replay
     # in FIFO order through subscribe(backlog=True).
@@ -290,10 +294,11 @@ async def test_event_sink_bounded_queue_evicts_fluency_and_keeps_settle(
     sink = EventSink()
     for index in range(5):
         sink.emit(content_delta(f"d{index}"))
+    assert sink.spool_size() == 3
     sub = sink.subscribe(backlog=True)
     replayed = [await sub.get() for _ in range(3)]
     assert [event.payload["delta"] for event in replayed] == ["d2", "d3", "d4"]
-    assert sink._queue.qsize() == 0
+    assert sink.spool_size() == 0
 
     # A settle frame survives later fluency pressure in the spool.
     sink = EventSink()

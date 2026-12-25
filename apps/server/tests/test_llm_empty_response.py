@@ -123,3 +123,92 @@ def test_empty_response_event_message_does_not_say_multiple():
         msg = empty_response_event_message(diagnosis)
         assert "多次空响应" not in msg
     assert "截断" in empty_response_event_message(EmptyResponseDiagnosis.LENGTH_EMPTY)
+
+
+# ---- LLMError.upstream / diagnostic ------------------------------------------
+
+
+def test_llm_error_upstream_derived_from_details():
+    from agentcore.core.errors import LLMError
+
+    err = LLMError(
+        "upstream failed",
+        upstream_status=503,
+        upstream_body_preview='{"error":"busy"}',
+        provider_name="user",
+        model="deepseek-v4",
+        retry_attempts=2,
+    )
+
+    upstream = err.upstream
+    assert upstream is not None
+    assert upstream.status == 503
+    assert upstream.body_preview == '{"error":"busy"}'
+    assert upstream.provider == "user"
+    assert upstream.model == "deepseek-v4"
+    assert upstream.attempts == 2
+
+    diag = err.diagnostic()
+    assert diag["error_type"] == "LLMError"
+    assert diag["upstream"] == {
+        "status": 503,
+        "body_preview": '{"error":"busy"}',
+        "provider": "user",
+        "model": "deepseek-v4",
+        "attempts": 2,
+    }
+    assert diag["details"]["upstream_status"] == 503
+    assert diag["details"]["retry_attempts"] == 2
+
+
+def test_llm_error_without_upstream_details_has_no_upstream():
+    from agentcore.core.errors import LLMError
+
+    err = LLMError("plain")
+    assert err.upstream is None
+    diag = err.diagnostic()
+    assert diag["upstream"] is None
+    assert diag["details"] == {}
+
+
+def test_llm_error_explicit_upstream_failure_stays_out_of_details():
+    from agentcore.core.errors import LLMError, UpstreamFailure
+
+    failure = UpstreamFailure(
+        status=502,
+        body_preview="bad gateway",
+        provider="platform",
+        model="m",
+        attempts=3,
+    )
+    err = LLMError("failed", upstream=failure, upstream_status=502)
+
+    assert err.upstream is failure
+    assert "upstream" not in err.details
+    assert err.diagnostic()["upstream"]["attempts"] == 3
+
+
+def test_upstream_error_carries_structured_upstream_failure():
+    from agentcore.llm.errors import upstream_error
+
+    err = upstream_error(
+        "上游模型服务暂时不可用（503），请稍后再试",
+        status=503,
+        body=b'{"error":"unavailable"}',
+        retry_attempts=1,
+        provider="user",
+        model="deepseek-v4",
+    )
+
+    upstream = err.upstream
+    assert upstream is not None
+    assert (upstream.status, upstream.provider, upstream.model, upstream.attempts) == (
+        503,
+        "user",
+        "deepseek-v4",
+        1,
+    )
+    assert "unavailable" in (upstream.body_preview or "")
+    assert err.details["upstream_status"] == 503
+    assert err.details["retry_attempts"] == 1
+    assert err.diagnostic()["upstream"]["status"] == 503

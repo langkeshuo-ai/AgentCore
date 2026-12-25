@@ -610,10 +610,7 @@ def test_full_still_denies_keys_and_converts_fuse_force():
 
 
 def _drain(sink: EventSink):
-    events = []
-    while not sink._queue.empty():  # noqa: SLF001
-        events.append(sink._queue.get_nowait())
-    return events
+    return sink.drain_spool()
 
 
 async def _resolve_when_ready(

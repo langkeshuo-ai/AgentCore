@@ -131,7 +131,7 @@ async def test_slow_subscriber_sheds_oldest_and_does_not_stall_peers():
         assert (await asyncio.wait_for(fast.get(), timeout=1.0)).payload["delta"] == str(i)
 
     assert slow.dropped == 5
-    assert slow._queue.qsize() == _SUBSCRIBER_QUEUE_MAXSIZE  # noqa: SLF001
+    assert len(slow) == _SUBSCRIBER_QUEUE_MAXSIZE
     # 丢的是最旧的（0..4），队首是第 5 帧——最新的永远留着。
     assert (await asyncio.wait_for(slow.get(), timeout=1.0)).payload["delta"] == "5"
 

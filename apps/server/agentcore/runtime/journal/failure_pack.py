@@ -8,10 +8,13 @@ and does not wait for jsonl. Never ships LLM bodies or user dialogue
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
+import tempfile
 import time
+from collections import deque
 from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -30,6 +33,9 @@ logger = get_logger(__name__)
 FAILURE_PACK_SCHEMA = "journal_failure_pack.v0"
 FAILURE_PACK_FINISH_REASONS = frozenset({"error", "degraded", "unproductive"})
 PACK_TTL_DAYS = 30
+HEAD_ROWS = 200
+TAIL_ROWS = 2000
+MAX_PACK_ROWS = HEAD_ROWS + TAIL_ROWS
 _PACKS_REL = Path("logs") / "packs"
 
 
@@ -53,11 +59,28 @@ def _pack_dir_name(trace_id: str) -> str | None:
     return name
 
 
-def _write_json(path: Path, payload: Any) -> None:
-    path.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2, default=str) + "\n",
-        encoding="utf-8",
+def _atomic_write_text(path: Path, text: str) -> None:
+    fd, tmp_name = tempfile.mkstemp(
+        dir=path.parent,
+        prefix=f".{path.name}.",
+        suffix=".tmp",
     )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink()
+        raise
+
+
+def _write_json(path: Path, payload: Any) -> None:
+    text = json.dumps(payload, ensure_ascii=False, indent=2, default=str) + "\n"
+    _atomic_write_text(path, text)
 
 
 def _write_jsonl(path: Path, rows: Iterable[dict[str, Any]]) -> int:
@@ -65,20 +88,51 @@ def _write_jsonl(path: Path, rows: Iterable[dict[str, Any]]) -> int:
     count = 0
     chunks: list[str] = []
     chunk_chars = 0
-    with path.open("w", encoding="utf-8") as f:
-        for row in rows:
-            line = encode(row)
-            chunks.append(line)
-            chunks.append("\n")
-            chunk_chars += len(line) + 1
-            count += 1
-            if chunk_chars >= 64 * 1024:
+    fd, tmp_name = tempfile.mkstemp(
+        dir=path.parent,
+        prefix=f".{path.name}.",
+        suffix=".tmp",
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            for row in rows:
+                line = encode(row)
+                chunks.append(line)
+                chunks.append("\n")
+                chunk_chars += len(line) + 1
+                count += 1
+                if chunk_chars >= 64 * 1024:
+                    f.write("".join(chunks))
+                    chunks.clear()
+                    chunk_chars = 0
+            if chunks:
                 f.write("".join(chunks))
-                chunks.clear()
-                chunk_chars = 0
-        if chunks:
-            f.write("".join(chunks))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink()
+        raise
     return count
+
+
+def _cap_rows(
+    rows: Iterable[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], int, int]:
+    """Keep first ``HEAD_ROWS`` + last ``TAIL_ROWS``; return (kept, total, kept_count)."""
+    head: list[dict[str, Any]] = []
+    tail: deque[dict[str, Any]] = deque(maxlen=TAIL_ROWS)
+    total = 0
+    for row in rows:
+        total += 1
+        if len(head) < HEAD_ROWS:
+            head.append(row)
+        else:
+            tail.append(row)
+    kept = head + list(tail)
+    return kept, total, len(kept)
 
 
 def _redacted_rows(
@@ -205,8 +259,10 @@ def write_journal_failure_pack(
 ) -> None:
     """Write ``meta.json`` + ``journal.redacted.jsonl`` under ``logs/packs/<trace>``.
 
-    No-op for cancelled / paused / end_turn (and any other closer). Missing or
-    unsafe ``trace_id`` skips with a log. Never raises.
+    Rows are capped at ``MAX_PACK_ROWS`` (first ``HEAD_ROWS`` + last ``TAIL_ROWS``).
+    Both files are written atomically and the pack directory appears only once
+    complete. No-op for cancelled / paused / end_turn (and any other closer).
+    Missing or unsafe ``trace_id`` skips with a log. Never raises.
     """
     try:
         _write_journal_failure_pack(
@@ -261,7 +317,6 @@ def _write_journal_failure_pack(
     root = Path(packs_root) if packs_root is not None else _default_packs_root()
     _maybe_gc_stale_pack_dirs(root)
     out_dir = root / trace_name
-    out_dir.mkdir(parents=True, exist_ok=True)
 
     rows = _redacted_rows(
         entries,
@@ -269,7 +324,9 @@ def _write_journal_failure_pack(
         conversation_id=conversation_id,
         trace_id=trace_name,
     )
-    row_count = _write_jsonl(out_dir / "journal.redacted.jsonl", rows)
+    kept_rows, rows_total, rows_kept = _cap_rows(rows)
+    truncated = rows_total > rows_kept
+
     meta: dict[str, Any] = {
         "schema_version": FAILURE_PACK_SCHEMA,
         "kind": "journal_only",
@@ -278,15 +335,37 @@ def _write_journal_failure_pack(
         "conversation_id": conversation_id,
         "message_id": message_id,
         "finish_reason": finish,
+        "rows_total": rows_total,
+        "rows_kept": rows_kept,
+        "truncated": truncated,
         "journal": {
             "mode": "redacted",
-            "rows": row_count,
+            "rows": rows_kept,
             "schema": JOURNAL_REDACT_SCHEMA,
             "note": ("never ships raw turn_journal; allowlist-redacted kinds/ids/status only"),
         },
         "files": ["journal.redacted.jsonl", "meta.json"],
     }
-    _write_json(out_dir / "meta.json", meta)
+    if truncated:
+        meta["truncation"] = {
+            "head_rows": HEAD_ROWS,
+            "tail_rows": TAIL_ROWS,
+            "rows_dropped": rows_total - rows_kept,
+        }
+
+    root.mkdir(parents=True, exist_ok=True)
+    if out_dir.exists():
+        row_count = _write_jsonl(out_dir / "journal.redacted.jsonl", kept_rows)
+        _write_json(out_dir / "meta.json", meta)
+    else:
+        staging = Path(tempfile.mkdtemp(dir=root, prefix=f".{trace_name}.tmp-"))
+        try:
+            row_count = _write_jsonl(staging / "journal.redacted.jsonl", kept_rows)
+            _write_json(staging / "meta.json", meta)
+            os.replace(staging, out_dir)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
     logger.info(
         "journal.failure_pack_written",
         trace_id=trace_name,

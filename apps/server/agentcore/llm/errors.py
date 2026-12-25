@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Any, Protocol
 
@@ -23,6 +23,8 @@ from agentcore.core.errors import (
     LLMRateLimitError,
     LLMUpstreamError,
     OurServiceUnavailableError,
+    RetryAfter,
+    UpstreamFailure,
     upstream_rate_limit_error,
     wire_moments,
 )
@@ -1292,12 +1294,40 @@ def upstream_error(
     *,
     status: int,
     body: bytes | str | None = None,
-    retry_attempts: int = 0,
+    retry_attempts: int | None = None,
+    provider: str | None = None,
+    model: str | None = None,
+    upstream: UpstreamFailure | None = None,
 ) -> LLMUpstreamError:
+    preview = body_preview(body)
+    if upstream is None:
+        attempts = 0 if retry_attempts is None else retry_attempts
+        upstream = UpstreamFailure(
+            status=status,
+            body_preview=preview,
+            provider=provider,
+            model=model,
+            attempts=attempts,
+        )
+    else:
+        if retry_attempts is None:
+            attempts = upstream.attempts if upstream.attempts is not None else 0
+        else:
+            attempts = retry_attempts
+        upstream = replace(
+            upstream,
+            status=upstream.status if upstream.status is not None else status,
+            body_preview=(
+                upstream.body_preview if upstream.body_preview is not None else preview
+            ),
+            provider=upstream.provider if upstream.provider is not None else provider,
+            model=upstream.model if upstream.model is not None else model,
+            attempts=attempts,
+        )
     ctx = LLMErrorContext(
-        upstream_status=status,
-        upstream_body_preview=body_preview(body),
-        retry_attempts=retry_attempts,
+        upstream_status=upstream.status if upstream.status is not None else status,
+        upstream_body_preview=upstream.body_preview,
+        retry_attempts=upstream.attempts if upstream.attempts is not None else 0,
     )
     # ``status_code`` deliberately stays the class default 502 (bad gateway): it is
     # the status *we* answer with when relaying a vendor fault, and inference-proxy
@@ -1308,6 +1338,7 @@ def upstream_error(
         upstream_status=ctx.upstream_status,
         upstream_body_preview=ctx.upstream_body_preview,
         retry_attempts=ctx.retry_attempts,
+        upstream=upstream,
     )
 
 
@@ -1328,13 +1359,18 @@ def error_context_from(exc: BaseException) -> dict[str, int | str | float | None
 
     status = exc.details.get("upstream_status")
     retry_after = exc.details.get("retry_after")
-    if isinstance(exc, LLMRateLimitError):
-        source = getattr(exc, "retry_after_source", RETRY_AFTER_UNKNOWN)
-        if source != RETRY_AFTER_FROM_HEADER:
-            # Unattested cooldown stays on the exception for the engine, not the wire.
-            retry_after = None
-        elif retry_after is None:
-            retry_after = getattr(exc, "retry_after", None)
+    if isinstance(exc, (LLMRateLimitError, LLMQuotaExceededError)):
+        cooldown: RetryAfter | None = exc.cooldown
+        if cooldown is not None:
+            # Only an attested header may reach the wire; unattested cooldowns
+            # stay on the exception for the engine.
+            retry_after = cooldown.declared if cooldown.is_attested else None
+        elif isinstance(exc, LLMRateLimitError):
+            source = getattr(exc, "retry_after_source", RETRY_AFTER_UNKNOWN)
+            if source != RETRY_AFTER_FROM_HEADER:
+                retry_after = None
+            elif retry_after is None:
+                retry_after = getattr(exc, "retry_after", None)
     credential_source = exc.details.get("credential_source")
     moments = wire_moments(exc)
     locator = _locator_fields_from_details(exc.details)

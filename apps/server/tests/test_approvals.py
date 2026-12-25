@@ -48,10 +48,7 @@ pytestmark = pytest.mark.anyio
 
 def _drain(sink: EventSink) -> list[SSEEvent]:
     """Pop every event currently queued on the sink (test inspection)."""
-    events: list[SSEEvent] = []
-    while not sink._queue.empty():  # noqa: SLF001 - test-only inspection
-        events.append(sink._queue.get_nowait())
-    return events
+    return sink.drain_spool()
 
 
 async def _resolve_when_ready(

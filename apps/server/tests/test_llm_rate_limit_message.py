@@ -362,7 +362,7 @@ async def test_provider_429_on_inference_hop_stays_source_agnostic():
     """The sidecar carrier cannot know the payer — guessing would brand a BYOK wall
     as a platform one, so the hop takes the conservative face."""
     provider = await _mock_provider(
-        _day_reset_429, name="platform", base_url="http://example.invalid/inference/v1"
+        _day_reset_429, name="platform", base_url="http://example.invalid/v1/inference/v1"
     )
     try:
         with pytest.raises(LLMRateLimitError) as ei:

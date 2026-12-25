@@ -56,3 +56,19 @@ def test_multiple_heads_fails(monkeypatch):
     result = sg.run_offline_checks()
     assert not result.ok
     assert any("multiple Alembic heads" in e for e in result.errors)
+
+
+def test_schema_gap_reason_is_structured_for_startup_errors():
+    from agentcore.db.migration_check import SchemaUpgradeError, SchemaUpgradeReason
+
+    err = SchemaUpgradeError(
+        "Local database schema does not match this application",
+        phase="verify",
+        reason=SchemaUpgradeReason.SCHEMA_GAP,
+        missing_tables=["user_workflows"],
+        missing_columns=["users.billing_preference"],
+    )
+    payload = err.to_dict()
+    assert payload["reason"] == "schema_gap"
+    assert payload["missing_tables"] == ["user_workflows"]
+    assert payload["missing_columns"] == ["users.billing_preference"]

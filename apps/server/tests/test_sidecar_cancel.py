@@ -627,11 +627,7 @@ async def test_close_user_stop_after_content_reset_salvages_stash(monkeypatch):
     assert sink.interrupt_salvage_content() == "重置前已流式正文"
 
     # Drop setup frames so stop-path SSE is isolated.
-    while True:
-        try:
-            sink._queue.get_nowait()
-        except asyncio.QueueEmpty:
-            break
+    sink.drain_spool()
 
     ok = await turn_persistence.close_user_stop_turn(
         sink=sink,

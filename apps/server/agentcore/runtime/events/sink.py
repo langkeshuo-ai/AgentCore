@@ -8,6 +8,7 @@ stays this module (``EventSink``, ``SinkSubscription``, marker constants, tap).
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -114,44 +115,110 @@ _TEXT_DELTA_EVENT_TYPES = frozenset(
 )
 
 
-def _bounded_put[T](
-    queue: asyncio.Queue[T],
-    item: T,
-    *,
-    keep: Callable[[T], bool],
-) -> bool:
-    """Enqueue ``item``. If full, shed the oldest non-keep item.
+class BoundedFrameBuffer[T]:
+    """Bounded FIFO buffer that sheds the oldest non-keep frame when full.
 
-    Returns True if nothing was shed. False if a frame was discarded: oldest
-    fluency, incoming fluency refused (cannot evict a keep frame), or
-    pathological oldest keep when the queue is already all keepers.
+    Producers stay synchronous (``emit`` must not await), so :meth:`push` mutates
+    the deque directly and wakes a waiting :meth:`pop` through an
+    :class:`asyncio.Condition`. :meth:`close` marks end-of-stream: buffered frames
+    still drain in FIFO order, then :meth:`pop` returns ``None``.
     """
-    try:
-        queue.put_nowait(item)
-        return True
-    except asyncio.QueueFull:
-        pass
-    held: list[T] = []
-    while True:
-        try:
-            existing = queue.get_nowait()
-        except asyncio.QueueEmpty:
-            break
-        if not keep(existing):
-            queue.put_nowait(item)
-            for kept in reversed(held):
-                queue._queue.appendleft(kept)  # type: ignore[attr-defined]
+
+    __slots__ = (
+        "_buf",
+        "_closed",
+        "_cond",
+        "_keep",
+        "_maxsize",
+        "_notify_task",
+        "_waiters",
+    )
+
+    def __init__(self, maxsize: int, *, keep: Callable[[T], bool]) -> None:
+        if maxsize < 1:
+            raise ValueError("maxsize must be >= 1")
+        self._maxsize = maxsize
+        self._keep = keep
+        self._buf: deque[T] = deque()
+        self._closed = False
+        self._cond = asyncio.Condition()
+        self._waiters = 0
+        self._notify_task: asyncio.Task[None] | None = None
+
+    def __len__(self) -> int:
+        return len(self._buf)
+
+    def push(self, frame: T) -> bool:
+        """Append ``frame``; shed the oldest non-keep frame when full.
+
+        Returns True iff nothing was shed. False when the oldest fluency frame
+        was evicted, an incoming fluency frame was refused (buffer is all keep),
+        or the oldest keep frame was evicted for an incoming keep frame.
+        """
+        if self._closed:
             return False
-        held.append(existing)
-    if not held:
-        queue.put_nowait(item)
-        return True
-    for kept in reversed(held):
-        queue._queue.appendleft(kept)  # type: ignore[attr-defined]
-    if keep(item):
-        queue.get_nowait()
-        queue.put_nowait(item)
-    return False
+        if len(self._buf) < self._maxsize:
+            self._buf.append(frame)
+            self._wake()
+            return True
+        for index, existing in enumerate(self._buf):
+            if not self._keep(existing):
+                del self._buf[index]
+                self._buf.append(frame)
+                self._wake()
+                return False
+        if self._keep(frame):
+            self._buf.popleft()
+            self._buf.append(frame)
+            self._wake()
+        return False
+
+    def drain(self) -> list[T]:
+        """Remove and return every buffered frame in FIFO order."""
+        frames = list(self._buf)
+        self._buf.clear()
+        return frames
+
+    def close(self) -> None:
+        """Mark end-of-stream; buffered frames still drain, then ``pop`` → None."""
+        if self._closed:
+            return
+        self._closed = True
+        self._wake()
+
+    async def pop(self) -> T | None:
+        """Next buffered frame in FIFO order, or None once closed and drained."""
+        async with self._cond:
+            while not self._buf and not self._closed:
+                self._waiters += 1
+                try:
+                    await self._cond.wait()
+                finally:
+                    self._waiters -= 1
+            if self._buf:
+                return self._buf.popleft()
+            return None
+
+    def _wake(self) -> None:
+        if self._waiters == 0:
+            return
+        if self._notify_task is not None and not self._notify_task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = loop.create_task(self._notify())
+        self._notify_task = task
+        task.add_done_callback(self._clear_notify_task)
+
+    def _clear_notify_task(self, task: asyncio.Task[None]) -> None:
+        if self._notify_task is task:
+            self._notify_task = None
+
+    async def _notify(self) -> None:
+        async with self._cond:
+            self._cond.notify_all()
 
 
 def _keep_live_settle_frame(item: _Frame | None) -> bool:
@@ -175,9 +242,9 @@ class SinkSubscription:
     """
 
     __slots__ = (
+        "_buffer",
         "_drop_log",
         "_last_byte_mono",
-        "_queue",
         "_started_at",
         "_started_mono",
         "dropped",
@@ -188,13 +255,16 @@ class SinkSubscription:
         self.label = label
         self.dropped = 0
         self._drop_log = DropLogHeartbeat()
-        self._queue: asyncio.Queue[_Frame | None] = asyncio.Queue(
-            maxsize=_SUBSCRIBER_QUEUE_MAXSIZE
+        self._buffer: BoundedFrameBuffer[_Frame] = BoundedFrameBuffer(
+            _SUBSCRIBER_QUEUE_MAXSIZE, keep=_keep_live_settle_frame
         )
         now = mono_now()
         self._started_mono = now
         self._last_byte_mono = now
         self._started_at = wall_now_iso()
+
+    def __len__(self) -> int:
+        return len(self._buffer)
 
     def note_byte(self) -> None:
         """Mark that this consumer just received a frame or SSE heartbeat byte."""
@@ -211,14 +281,14 @@ class SinkSubscription:
 
     def _offer(self, frame: _Frame) -> bool:
         """Enqueue ``frame``; shed oldest fluency when full. False → something was shed."""
-        kept = _bounded_put(self._queue, frame, keep=_keep_live_settle_frame)
+        kept = self._buffer.push(frame)
         if not kept:
             self.dropped += 1
         return kept
 
     def _close(self) -> None:
-        """End-of-stream sentinel for this consumer (keeps pending settle frames)."""
-        _bounded_put(self._queue, None, keep=_keep_live_settle_frame)
+        """End-of-stream marker for this consumer (keeps pending settle frames)."""
+        self._buffer.close()
 
     async def get(self) -> SSEEvent | None:
         """Next event for this consumer, or ``None`` once the sink closed.
@@ -227,7 +297,7 @@ class SinkSubscription:
         cancellation never cancels a task其它端 are also waiting on) before handing the
         event over — the ``id:`` line must carry the journal seq for ``Last-Event-ID``.
         """
-        frame = await self._queue.get()
+        frame = await self._buffer.pop()
         if frame is None:
             return None
         ready = frame.seq_ready
@@ -257,9 +327,9 @@ class EventSink(SinkJournalMixin, SinkProcessMixin, SinkTerminalMixin):
     Execution emits here; every subscribed端 gets its own bounded queue
     (:class:`SinkSubscription`), so two devices watching the same turn see the SAME
     frames instead of瓜分ing them, and one disconnecting never cuts the others. Frames
-    emitted while nobody is subscribed spool in ``_queue`` (the handoff window between
-    sink creation and the first consumer, plus the legacy single-consumer :meth:`get`
-    path the sidecar pump uses).
+    emitted while nobody is subscribed spool in the bounded spool buffer (the handoff
+    window between sink creation and the first consumer, plus the legacy
+    single-consumer :meth:`get` path the sidecar pump uses).
 
     Durability is orthogonal: DURABLE facts land in the journal whether or not anybody
     is listening, so catching up is a replay concern, never a queue concern. Live
@@ -279,8 +349,8 @@ class EventSink(SinkJournalMixin, SinkProcessMixin, SinkTerminalMixin):
         # created → the POST / drain / resume consumer subscribes) and the legacy
         # single-consumer :meth:`get` path. Bounded; fluency drops first, like a
         # subscription.
-        self._queue: asyncio.Queue[SSEEvent | None] = asyncio.Queue(
-            maxsize=_SUBSCRIBER_QUEUE_MAXSIZE
+        self._spool_buffer: BoundedFrameBuffer[SSEEvent] = BoundedFrameBuffer(
+            _SUBSCRIBER_QUEUE_MAXSIZE, keep=_keep_live_settle_event
         )
         self._closed = False
         # Observability only: a consumer once dropped off this sink. Paired with an
@@ -469,13 +539,8 @@ class EventSink(SinkJournalMixin, SinkProcessMixin, SinkTerminalMixin):
         """
         sub = SinkSubscription(label=label)
         if backlog:
-            while True:
-                try:
-                    spooled = self._queue.get_nowait()
-                except asyncio.QueueEmpty:
-                    break
-                if spooled is not None:
-                    sub._offer(_Frame(event=spooled))
+            for spooled in self.drain_spool():
+                sub._offer(_Frame(event=spooled))
         self._subscribers.append(sub)
         if self._closed:
             sub._close()
@@ -588,7 +653,15 @@ class EventSink(SinkJournalMixin, SinkProcessMixin, SinkTerminalMixin):
 
     def _spool(self, event: SSEEvent) -> None:
         """Buffer a frame nobody is listening to yet (bounded; fluency drops first)."""
-        _bounded_put(self._queue, event, keep=_keep_live_settle_event)
+        self._spool_buffer.push(event)
+
+    def drain_spool(self) -> list[SSEEvent]:
+        """Remove and return every spooled frame in FIFO order."""
+        return self._spool_buffer.drain()
+
+    def spool_size(self) -> int:
+        """How many frames are currently spooled (nobody subscribed yet)."""
+        return len(self._spool_buffer)
 
     def emit(self, event: SSEEvent) -> bool:
         """Emit ``event`` to every live观察端. True iff at least one got it.
@@ -797,8 +870,8 @@ class EventSink(SinkJournalMixin, SinkProcessMixin, SinkTerminalMixin):
             )
 
     def _spool_close(self) -> None:
-        """End-of-stream sentinel on the spool (legacy single-consumer path)."""
-        _bounded_put(self._queue, None, keep=_keep_live_settle_event)
+        """End-of-stream marker on the spool (legacy single-consumer path)."""
+        self._spool_buffer.close()
 
     async def get(self) -> SSEEvent | None:
         """Legacy single-consumer read off the spool (sidecar pump / tests).
@@ -807,11 +880,11 @@ class EventSink(SinkJournalMixin, SinkProcessMixin, SinkTerminalMixin):
         what makes two clients see the same frames. This path carries no ``seq`` (the
         sidecar's JSON-RPC notifications have no ``id:`` line to fill).
         """
-        return await self._queue.get()
+        return await self._spool_buffer.pop()
 
     async def __aiter__(self) -> AsyncIterator[SSEEvent]:
         while True:
-            event = await self._queue.get()
+            event = await self._spool_buffer.pop()
             if event is None:
                 return
             yield event

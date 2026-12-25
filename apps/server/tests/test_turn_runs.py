@@ -317,14 +317,17 @@ async def test_unsubscribed_sink_still_journals():
     sink = EventSink()
     sub = sink.subscribe()
     sink.emit(_plan())  # journaled AND delivered to the live consumer
-    assert sub._queue.qsize() == 1
+    assert len(sub) == 1
 
     sink.unsubscribe(sub)
     assert sink.is_detached  # derived: nobody is listening any more
     sink.emit(run_started("s1", "a1"))  # after the drop: journaled, not delivered
 
-    # That consumer's queue did not grow (it is gone)...
-    assert sub._queue.qsize() == 2  # its own backlog + the close sentinel
+    # That consumer's queue did not grow (it is gone); its backlog still drains
+    # before the closed subscription reports end-of-stream.
+    assert len(sub) == 1
+    assert (await sub.get()).type is EventType.RUN_PLAN
+    assert await sub.get() is None
     # ...and the durable journal still captured the post-drop event, so the turn
     # persists + replays in full even though nobody was reading.
     journal = sink.execution_journal()

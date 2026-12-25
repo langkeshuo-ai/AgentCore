@@ -120,9 +120,7 @@ def test_durable_events_after_close_still_journal_display():
     ]
     # Post-close emit must not grow history / enqueue (only journal + host persist).
     assert all(e.type != EventType.RUN_STARTED for e in sink._history)
-    queued_types = [
-        e.type for e in list(sink._queue._queue) if e is not None  # noqa: SLF001
-    ]
+    queued_types = [e.type for e in sink.drain_spool()]
     assert EventType.RUN_STARTED not in queued_types
 
 
