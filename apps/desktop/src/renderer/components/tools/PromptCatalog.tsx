@@ -1147,8 +1147,11 @@ export function PromptCatalog({ data }: { data: Capabilities }) {
   return (
     <div className="w-full" data-testid="prompt-catalog">
       <div className="mb-3 flex items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <h2 className="shrink-0 text-sm font-medium text-foreground">交代</h2>
+          <span className="text-xs text-muted-foreground">
+            内置技能可开关；官方规则只读；「我的」可直接编辑。
+          </span>
           {showFactoryBulk ? (
             <SwitchboardBulkRow
               offCount={factoryOffCount}

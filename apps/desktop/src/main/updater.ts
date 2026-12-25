@@ -1,5 +1,5 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, parse } from "node:path";
 import {
   UPDATER_CHANNELS,
   type UpdaterErrorStage,
@@ -41,15 +41,27 @@ const SPEED_SAMPLE_MIN_MS = 1500;
 const SPEED_CAP_BPS = 50 * 1024 * 1024;
 /** quitAndInstall 后应用仍存活超过此时间 → 视为自动安装未启动，显式报错。 */
 const INSTALL_START_TIMEOUT_MS = 15_000;
+/** 安装尝试标记：静默安装失败时应用已退出，下次启动据此提示恢复。 */
+const INSTALL_ATTEMPT_FILE = "update-install-attempt.json";
 
 type CheckTrigger = "startup" | "interval" | "resume" | "manual";
 type DownloadMode = "auto" | "manual";
+
+type InstallAttempt = {
+  version: string;
+  attempts: number;
+  attemptedAt: number;
+};
 
 let mainWindow: BrowserWindow | null = null;
 /** 与 phase 正交的本机自动安装能力；每次 push 都附带。false 时走 GitHub 手动回退。 */
 let autoInstallCapable = true;
 let status: UpdaterStatus = { phase: "idle", autoInstallCapable: true };
 let pendingVersion = "";
+/** 上次安装尝试次数；>0 时重试安装回退非静默向导。 */
+let installAttempts = 0;
+/** 已记录安装尝试标记的版本（避免 before-quit 重复覆盖同版本标记）。 */
+let attemptVersion = "";
 let pendingSizeBytes: number | null = null;
 /** 手动回退路径已下载安装包的本机路径；不下发 renderer。 */
 let pendingInstallerPath: string | null = null;
@@ -76,6 +88,74 @@ function errorMessage(err: unknown, fallback: string): string {
   if (err instanceof Error && err.message.trim()) return err.message.trim();
   const text = String(err ?? "").trim();
   return text || fallback;
+}
+
+function installAttemptPath(): string {
+  return join(app.getPath("userData"), INSTALL_ATTEMPT_FILE);
+}
+
+/** 读取安装尝试标记；文件缺失 / 损坏 / 无权限一律视为无标记。 */
+function readInstallAttempt(): InstallAttempt | null {
+  try {
+    const raw = readFileSync(installAttemptPath(), "utf8");
+    const parsed = JSON.parse(raw) as Partial<InstallAttempt> | null;
+    if (
+      !parsed ||
+      typeof parsed.version !== "string" ||
+      !parsed.version.trim() ||
+      typeof parsed.attempts !== "number" ||
+      !Number.isFinite(parsed.attempts) ||
+      parsed.attempts < 1
+    ) {
+      return null;
+    }
+    return {
+      version: parsed.version.trim(),
+      attempts: Math.floor(parsed.attempts),
+      attemptedAt:
+        typeof parsed.attemptedAt === "number" &&
+        Number.isFinite(parsed.attemptedAt)
+          ? parsed.attemptedAt
+          : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 写标记失败不阻断安装 / 退出（下次启动最多少一次恢复提示）。 */
+function writeInstallAttempt(attempt: InstallAttempt): void {
+  try {
+    writeFileSync(installAttemptPath(), JSON.stringify(attempt), "utf8");
+  } catch {
+    // ignore
+  }
+}
+
+function clearInstallAttempt(): void {
+  try {
+    rmSync(installAttemptPath(), { force: true });
+  } catch {
+    // ignore
+  }
+}
+
+/** 只取 major.minor.patch 数值，忽略预发布 / 构建后缀（如 1.2.3-beta.1 → [1,2,3]）。 */
+function versionCore(version: string): [number, number, number] | null {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+/** current >= target（按 major.minor.patch 数值比较；任一方无法解析视为未更新）。 */
+function isVersionAtLeast(current: string, target: string): boolean {
+  const a = versionCore(current);
+  const b = versionCore(target);
+  if (!a || !b) return false;
+  for (let i = 0; i < 3; i += 1) {
+    if (a[i] !== b[i]) return a[i] > b[i];
+  }
+  return true;
 }
 
 function causeOf(
@@ -662,14 +742,17 @@ async function runInstallNow(): Promise<void> {
   }
   installInFlight = true;
   pushStatus({ phase: "installing", version: pendingVersion });
+  // 首次静默安装；上次静默尝试失败后（标记未清）重试回退到非静默向导。
+  const silent = installAttempts === 0;
   logUpdater("info", "updater.install_begin", {
     stage: "install",
     mode: "auto",
+    silent,
     version: pendingVersion || undefined,
   });
   try {
-    // 非静默：保留安装向导，避免用户自定义安装目录被静默覆盖；安装后自动重启。
-    autoUpdater.quitAndInstall(false, true);
+    // 静默安装 + 装完自动重启（Windows 传 /S --force-run）；保留当前安装目录见 initUpdater 的 /D=。
+    autoUpdater.quitAndInstall(silent, true);
   } catch (err) {
     failInstall(
       `自动安装启动失败：${errorMessage(err, "未知错误")}。请重试或前往下载页手动安装`,
@@ -677,6 +760,15 @@ async function runInstallNow(): Promise<void> {
     );
     return;
   }
+  // quitAndInstall 调用成功后才落标记：应用随后退出，若安装失败下次启动据此恢复提示。
+  const nextAttempts = installAttempts + 1;
+  installAttempts = nextAttempts;
+  attemptVersion = pendingVersion;
+  writeInstallAttempt({
+    version: pendingVersion,
+    attempts: nextAttempts,
+    attemptedAt: Date.now(),
+  });
   installTimer = setTimeout(() => {
     installTimer = null;
     if (installInFlight || status.phase === "installing") {
@@ -758,6 +850,55 @@ export function initUpdater(window: BrowserWindow, enabled = true): void {
     ipcMain.handle(UPDATER_CHANNELS.openInstaller, () => {});
     ipcMain.handle(UPDATER_CHANNELS.installNow, () => {});
     return;
+  }
+
+  // 上次安装尝试标记：版本已变 → 安装成功清标记；仍是旧版 → 恢复可重试错误并回退非静默。
+  const currentVersion = app.getVersion();
+  const attempt = readInstallAttempt();
+  if (attempt) {
+    if (isVersionAtLeast(currentVersion, attempt.version)) {
+      clearInstallAttempt();
+      installAttempts = 0;
+      attemptVersion = "";
+      logUpdater("info", "updater.install_attempt_cleared", {
+        stage: "install",
+        version: attempt.version,
+        currentVersion,
+        attempts: attempt.attempts,
+      });
+    } else {
+      installAttempts = attempt.attempts;
+      attemptVersion = attempt.version;
+      pendingVersion = attempt.version;
+      logUpdater("warn", "updater.install_recovery", {
+        stage: "install",
+        version: attempt.version,
+        attempts: attempt.attempts,
+        currentVersion,
+      });
+      pushStatus({
+        phase: "error",
+        stage: "download",
+        retryable: true,
+        message: `上次自动更新到 ${attempt.version} 未完成，请重试下载更新或前往下载页手动安装`,
+      });
+    }
+  }
+
+  // Windows 静默安装（/S）默认会落回默认目录；传 /D=<当前安装目录> 保留用户自定义目录，
+  // 避免在默认目录再装一份。首次安装向导不受影响（oneClick:false）。
+  // 仅当当前可执行文件目录是合法绝对路径（非盘符根、不含双引号）时才设置 /D=。
+  if (process.platform === "win32") {
+    const dir = dirname(process.execPath);
+    if (isAbsolute(dir) && !dir.includes('"') && dir !== parse(dir).root) {
+      (autoUpdater as { installDirectory?: string }).installDirectory = dir;
+    } else {
+      logUpdater("warn", "updater.install_directory_skipped", {
+        stage: "init",
+        dir,
+        reason: "invalid_install_dir",
+      });
+    }
   }
 
   void detectAutoInstallCapability().then((capable) => {
@@ -897,6 +1038,23 @@ export function initUpdater(window: BrowserWindow, enabled = true): void {
   ipcMain.handle(UPDATER_CHANNELS.installNow, () => runInstallNow());
 
   app.on("before-quit", () => {
+    // 退出时自动安装路径：同样落标记，安装失败下次启动可恢复提示（同版本已有标记不覆盖）。
+    if (status.phase === "downloaded" && autoInstallCapable && pendingVersion) {
+      const existing = readInstallAttempt();
+      const alreadyMarked =
+        existing?.version === pendingVersion ||
+        attemptVersion === pendingVersion;
+      if (!alreadyMarked) {
+        const attempts = Math.max(1, installAttempts + 1);
+        installAttempts = attempts;
+        attemptVersion = pendingVersion;
+        writeInstallAttempt({
+          version: pendingVersion,
+          attempts,
+          attemptedAt: Date.now(),
+        });
+      }
+    }
     if (intervalTimer) {
       clearInterval(intervalTimer);
       intervalTimer = null;

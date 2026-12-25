@@ -88,6 +88,7 @@ import {
   minimizeBrowserWindow,
   openFloatWindow,
   resetFloatWindowsForTests,
+  setFloatWindowsEnabled,
 } from "../float-window";
 
 const mainGetBounds = vi.fn(() => ({
@@ -451,5 +452,20 @@ describe("destroyAllFloatWindows", () => {
     destroyAllFloatWindows();
     expect(floatWindowCount()).toBe(0);
     expect(mainSend).not.toHaveBeenCalled();
+  });
+});
+
+describe("float window preference gate", () => {
+  it("rejects new OS windows when disabled and allows them again when restored", () => {
+    setFloatWindowsEnabled(false);
+    expect(
+      openFloatWindow({ tabId: "blocked", conversationId: "cid", title: "T" }),
+    ).toBe(false);
+    expect(floatWindowCount()).toBe(0);
+    setFloatWindowsEnabled(true);
+    expect(
+      openFloatWindow({ tabId: "allowed", conversationId: "cid", title: "T" }),
+    ).toBe(true);
+    expect(floatWindowCount()).toBe(1);
   });
 });

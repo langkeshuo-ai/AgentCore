@@ -18,9 +18,11 @@ import {
   applyAiTurnActivity,
   useAiTurnActivityStore,
 } from "@/stores/aiTurnActivity";
+import { useAuthStore } from "@/stores/auth";
 import { useConversationStore } from "@/stores/conversation";
 import { useInteractionStore } from "@/stores/interactions";
 import { type PendingResume, usePausedTurnStore } from "@/stores/pausedTurns";
+import { useSidePanelStore } from "@/stores/sidePanel";
 import { useUIStore } from "@/stores/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -157,6 +159,13 @@ describe("startTeamActivityNotifications", () => {
     });
     useAiTurnActivityStore.getState().clear();
     useUIStore.setState({ osNotifications: true });
+    useAuthStore.getState().setUnauthenticated();
+    useSidePanelStore.setState({
+      open: false,
+      tabs: [],
+      floats: [],
+      activeTabId: "workspace",
+    });
     window.location.hash = `#/conversations/${OTHER}`;
     stop = startTeamActivityNotifications();
   });
@@ -758,5 +767,114 @@ describe("startTeamActivityNotifications", () => {
     });
     expect(allToastMessages()).toEqual([]);
     expect(showNativeNotificationMock).not.toHaveBeenCalled();
+  });
+
+  it("右坞正开着这条旁聊：主画布是它的主对话时不打扰", () => {
+    useAuthStore.getState().setAuthenticated({
+      id: "acct",
+      username: "acct",
+      displayName: "acct",
+      email: null,
+      emailVerifiedAt: null,
+      role: "user",
+      avatarUrl: null,
+    });
+    getConversationsMock.mockReturnValue([
+      {
+        id: CID,
+        title: "主对话",
+        updatedAt: "2020-01-01T00:00:00.000Z",
+        messageCount: 0,
+        lastMessagePreview: null,
+      },
+      {
+        id: "side-1",
+        title: "旁聊一",
+        sideChatOwnerId: CID,
+        sideChatSaved: false,
+        updatedAt: "2020-01-01T00:00:00.000Z",
+        messageCount: 0,
+        lastMessagePreview: null,
+      },
+    ]);
+    window.location.hash = `#/conversations/${CID}`;
+    useSidePanelStore.setState({
+      open: true,
+      activeTabId: "side-chat:acct:side-1",
+      tabs: [
+        {
+          kind: "side-chat",
+          id: "side-chat:acct:side-1",
+          title: "旁聊一",
+          accountId: "acct",
+          ownerConversationId: CID,
+          conversationId: "side-1",
+        },
+      ],
+    });
+    applyAiTurnActivity({
+      conversation_id: "side-1",
+      state: "done",
+      reason: "completed",
+    });
+    expect(allToastMessages()).toEqual([]);
+    expect(showNativeNotificationMock).not.toHaveBeenCalled();
+  });
+
+  it("旁聊页签在但没激活：仍按不在场提醒", () => {
+    useAuthStore.getState().setAuthenticated({
+      id: "acct",
+      username: "acct",
+      displayName: "acct",
+      email: null,
+      emailVerifiedAt: null,
+      role: "user",
+      avatarUrl: null,
+    });
+    getConversationsMock.mockReturnValue([
+      {
+        id: CID,
+        title: "主对话",
+        updatedAt: "2020-01-01T00:00:00.000Z",
+        messageCount: 0,
+        lastMessagePreview: null,
+      },
+      {
+        id: "side-1",
+        title: "旁聊一",
+        sideChatOwnerId: CID,
+        sideChatSaved: false,
+        updatedAt: "2020-01-01T00:00:00.000Z",
+        messageCount: 0,
+        lastMessagePreview: null,
+      },
+    ]);
+    window.location.hash = `#/conversations/${CID}`;
+    useSidePanelStore.setState({
+      open: true,
+      activeTabId: "workspace",
+      tabs: [
+        {
+          kind: "side-chat",
+          id: "side-chat:acct:side-1",
+          title: "旁聊一",
+          accountId: "acct",
+          ownerConversationId: CID,
+          conversationId: "side-1",
+        },
+      ],
+    });
+    applyAiTurnActivity({
+      conversation_id: "side-1",
+      state: "done",
+      reason: "completed",
+    });
+    expect(notifySuccessMock).toHaveBeenCalledTimes(1);
+    expect(notifySuccessMock).toHaveBeenCalledWith(
+      "「旁聊一」已完成",
+      expect.objectContaining({
+        action: expect.objectContaining({ label: "查看" }),
+      }),
+    );
   });
 });

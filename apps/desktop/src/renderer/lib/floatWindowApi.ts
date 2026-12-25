@@ -44,6 +44,12 @@ export async function floatWindowDock(tabId: string): Promise<boolean> {
   return true;
 }
 
+export async function setOsFloatWindowEnabled(enabled: boolean): Promise<void> {
+  await getFloatWindowApi()
+    ?.setEnabled?.(enabled)
+    .catch(() => undefined);
+}
+
 export async function floatWindowDestroy(tabId: string): Promise<boolean> {
   const api = getFloatWindowApi();
   if (!api?.destroy) return false;

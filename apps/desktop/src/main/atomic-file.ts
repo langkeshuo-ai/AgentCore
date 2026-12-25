@@ -1,4 +1,4 @@
-import { rename, unlink, writeFile } from "node:fs/promises";
+import { rename, writeFile } from "node:fs/promises";
 
 let tmpSeq = 0;
 
@@ -13,11 +13,29 @@ export async function writeFileAtomic(
   data: string,
 ): Promise<void> {
   const tmp = tmpPathFor(target);
-  try {
-    await writeFile(tmp, data, "utf-8");
-    await rename(tmp, target);
-  } catch (err) {
-    await unlink(tmp).catch(() => undefined);
-    throw err;
+  await writeFile(tmp, data, "utf-8");
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await rename(tmp, target);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      // Windows antivirus/indexers can briefly hold the destination during
+      // rename. Retry a few times without deleting the complete temp file;
+      // a persistent failure stays observable and recoverable.
+      if (
+        (code === "EPERM" || code === "EACCES" || code === "EBUSY") &&
+        attempt < 5
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 25 * 2 ** attempt));
+        continue;
+      }
+      console.error("[atomic-file] atomic replace failed", {
+        target: target.split(/[\\/]/).pop(),
+        tmp: tmp.split(/[\\/]/).pop(),
+        code,
+      });
+      throw err;
+    }
   }
 }

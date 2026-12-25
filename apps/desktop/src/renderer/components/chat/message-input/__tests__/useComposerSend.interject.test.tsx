@@ -4,7 +4,7 @@
  * 旁聊 pane 的发送必须钉在 pane id，而不是页面焦点会话。
  */
 import { ChatPaneProvider } from "@/lib/chatPane";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { type ReactNode, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -73,25 +73,31 @@ const CID = "c-interject";
 function useSendHarness({
   isGenerating = false,
   isLocal = false,
+  initialValue = "再加一句",
 }: {
   isGenerating?: boolean;
   isLocal?: boolean;
+  initialValue?: string;
 } = {}) {
-  const [value, setValue] = useState("再加一句");
+  const [value, setValue] = useState(initialValue);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [agentMentions, setAgentMentions] = useState<PendingAgentMention[]>([]);
-  return useComposerSend({
+  return {
+    ...useComposerSend({
+      value,
+      setValue,
+      attachments,
+      setAttachments,
+      agentMentions,
+      setAgentMentions,
+      isGenerating,
+      backgroundMode: false,
+      isLocal,
+      closeMenu: () => {},
+    }),
     value,
     setValue,
-    attachments,
-    setAttachments,
-    agentMentions,
-    setAgentMentions,
-    isGenerating,
-    backgroundMode: false,
-    isLocal,
-    closeMenu: () => {},
-  });
+  };
 }
 
 function seedConv(id = CID) {
@@ -165,5 +171,40 @@ describe("useComposerSend 生成中再发（interjectEnabled）", () => {
     expect(turn).toHaveBeenCalledTimes(1);
     expect(turn.mock.calls[0]?.[0]).toMatchObject({ conversationId: "side" });
     expect(useConversationStore.getState().currentConversationId).toBe("owner");
+  });
+
+  it("受理后清空已发送的草稿", async () => {
+    seedConv();
+    const { result } = renderHook(() => useSendHarness({ isGenerating: true }));
+    await act(async () => {
+      await result.current.handleSend();
+    });
+    expect(result.current.value).toBe("");
+  });
+
+  it("受理期间继续输入时保留下一句，不把新草稿一起清空", async () => {
+    seedConv();
+    let acknowledge!: (result: {
+      kind: "received";
+      interjectionId: string;
+    }) => void;
+    midFlight.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          acknowledge = resolve;
+        }),
+    );
+    const { result } = renderHook(() => useSendHarness({ isGenerating: true }));
+    let sending!: Promise<void>;
+    act(() => {
+      sending = result.current.handleSend();
+    });
+    await waitFor(() => expect(midFlight).toHaveBeenCalledTimes(1));
+    act(() => result.current.setValue("下一句，还没发"));
+    await act(async () => {
+      acknowledge({ kind: "received", interjectionId: "ij-2" });
+      await sending;
+    });
+    expect(result.current.value).toBe("下一句，还没发");
   });
 });

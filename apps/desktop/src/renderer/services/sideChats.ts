@@ -95,11 +95,18 @@ export function createSideChat(
   const stored = conversationUiGet<unknown>(ownerId, leaf);
   const clientRequestId =
     typeof stored === "string" && stored ? stored : crypto.randomUUID();
+  const owner = getConversations().find((row) => row.id === ownerId);
+  // A side chat born from a local bare chat runs in that chat's container root.
+  // Folder chats inherit the project workspace instead and must not copy local_* columns.
+  const localContainerRootId = owner?.folderId
+    ? null
+    : (owner?.localContainerRootId ?? owner?.localRootId ?? null);
   conversationUiSet(ownerId, leaf, clientRequestId);
   const request = createEmptyConversation({
     title: "旁聊",
     sideChatOwnerId: ownerId,
     clientRequestId,
+    localContainerRootId,
   })
     .then((side) => {
       if (side.sideChatOwnerId !== ownerId || side.id === ownerId)

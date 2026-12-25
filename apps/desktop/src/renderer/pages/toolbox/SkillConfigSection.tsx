@@ -9,7 +9,6 @@ import { patchConversationCache } from "@/hooks/useConversations";
 import { omittedFactoryAfterToggle } from "@/lib/factoryCatalog";
 import { llmModelProfileKeys } from "@/lib/queryKeys";
 import { notifyError } from "@/lib/toast";
-import { APP_PATHS } from "@/pages/toolbox/manual/paths";
 import { useEditingAssembly } from "@/pages/toolbox/useEditingAssembly";
 import { setConversationModelProfile } from "@/services/conversations";
 import {
@@ -18,10 +17,9 @@ import {
 } from "@/services/llmModelProfiles";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link } from "react-router-dom";
 
 /**
- * 工具箱「技能」区：官方技能开关 + 我的技能 / 市场入口。
+ * 工具箱「内置技能」区：只控制当前能力方案的出厂技能。
  * 开关写能力方案的 `omitted_factory_skills`，与「交代」共用同一份数据。
  */
 export function SkillConfigSection() {
@@ -75,7 +73,7 @@ export function SkillConfigSection() {
 
   return (
     <div data-testid="skill-config-section">
-      <SwitchboardSectionHeader heading="技能">
+      <SwitchboardSectionHeader heading="内置技能">
         <div className="flex items-center gap-2">
           {!locked && skills.length > 0 ? (
             <SwitchboardBulkRow
@@ -86,18 +84,6 @@ export function SkillConfigSection() {
               onClose={() => void commit(skills.map((skill) => skill.name))}
             />
           ) : null}
-          <Link
-            to={`${APP_PATHS.toolbox.root}#prompts`}
-            className="text-xs text-muted-foreground transition-colors hover:text-foreground"
-          >
-            管理我的技能
-          </Link>
-          <Link
-            to={APP_PATHS.toolbox.market}
-            className="text-xs text-muted-foreground transition-colors hover:text-foreground"
-          >
-            市场
-          </Link>
         </div>
       </SwitchboardSectionHeader>
 

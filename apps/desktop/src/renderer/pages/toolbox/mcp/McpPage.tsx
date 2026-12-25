@@ -35,6 +35,7 @@ export function McpRoute() {
     <McpPage
       plugEnabled={(id) => plugs.enabledIds.has(id)}
       onPlugToggle={plugs.locked ? undefined : plugs.toggle}
+      assemblyLocked={plugs.locked}
     />
   );
 }
@@ -46,9 +47,11 @@ export function McpRoute() {
 export function McpPage({
   plugEnabled,
   onPlugToggle,
+  assemblyLocked = false,
 }: {
   plugEnabled?: (serverId: string) => boolean;
   onPlugToggle?: (serverId: string, enabled: boolean) => Promise<void>;
+  assemblyLocked?: boolean;
 }) {
   const mcp = useMcpConnectors();
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -212,6 +215,7 @@ export function McpPage({
                 onCloseNew={closeDialog}
                 onSaved={mcp.reload}
                 hideChrome
+                assemblyLocked={assemblyLocked}
                 assemblyEnabled={
                   editing && plugEnabled ? plugEnabled(editing.id) : undefined
                 }

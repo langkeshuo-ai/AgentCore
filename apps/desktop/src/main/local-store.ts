@@ -4,7 +4,7 @@
  *
  * Cloud remains the authority on reconnect; this is a read cache only.
  */
-import { mkdir, readFile, readdir, rm, unlink } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   LOCAL_STORE_CHANNELS,
@@ -47,6 +47,8 @@ function withMetaLock<T>(fn: () => Promise<T>): Promise<T> {
   metaChain = run.catch(() => undefined);
   return run;
 }
+
+let tmpSeq = 0;
 
 function rootDir(): string {
   return join(app.getPath("userData"), "local-store");
@@ -162,19 +164,30 @@ export function evictLocalStoreIndex(
   return { kept, evictedIds };
 }
 
-async function deleteConvFile(id: string): Promise<void> {
+async function quarantineConvFile(id: string): Promise<boolean> {
   const path = convPath(id);
-  if (!path) return;
+  if (!path) return false;
   try {
-    await unlink(path);
-  } catch {
-    /* missing ok */
+    const dir = join(rootDir(), "quarantine");
+    await mkdir(dir, { recursive: true });
+    tmpSeq += 1;
+    await rename(path, join(dir, `${id}.${Date.now()}-${tmpSeq}.json`));
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+    console.warn("[local-store] quarantine failed", {
+      id,
+      code: (err as NodeJS.ErrnoException).code,
+    });
+    return false;
   }
 }
 
 async function applyEviction(meta: MetaFile): Promise<MetaFile> {
   const { kept, evictedIds } = evictLocalStoreIndex(meta.conversations);
-  for (const id of evictedIds) await deleteConvFile(id);
+  // Eviction is an offline-cache policy, not permission to destroy the only
+  // on-disk copy of a conversation window. Keep evicted payloads recoverable.
+  for (const id of evictedIds) await quarantineConvFile(id);
   const totalBytes = kept.reduce((n, c) => n + (c.byteSize || 0), 0);
   return { ...meta, conversations: kept, totalBytes };
 }
@@ -313,7 +326,7 @@ export async function sweepOrphanLocalStoreFiles(): Promise<void> {
       for (const f of files) {
         if (!f.endsWith(".json")) continue;
         const id = f.slice(0, -".json".length);
-        if (!keep.has(id)) await deleteConvFile(id);
+        if (!keep.has(id)) await quarantineConvFile(id);
       }
     } catch {
       /* ignore */

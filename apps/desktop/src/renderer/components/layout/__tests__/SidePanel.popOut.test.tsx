@@ -123,48 +123,67 @@ describe("SidePanel pop-out chrome", () => {
   });
 });
 
+describe("SidePanel workspace navigation scope", () => {
+  it.each([
+    {
+      kind: "terminal" as const,
+      id: "terminal:hub",
+      title: "终端",
+      sessionId: null,
+    },
+    {
+      kind: "browser" as const,
+      id: "browser:team",
+      title: "浏览器",
+    },
+  ])("hides workspace navigation while $kind is active", (tab) => {
+    useSidePanelStore.setState({ tabs: [tab], activeTabId: tab.id });
+    renderPanel();
+
+    expect(
+      screen.queryByRole("navigation", { name: "活动面板导航" }),
+    ).toBeNull();
+    expect(screen.queryByTestId("activity-environment")).toBeNull();
+  });
+});
+
 describe("SidePanel 改动 tab（按需 / 可关）", () => {
-  it("does not show 改动 until explicitly opened", () => {
+  it("removes 改动 from workspace navigation until opened through the original entry", () => {
     renderPanel();
     expect(
       within(screen.getByLabelText("侧面板标签")).queryByRole("button", {
         name: "改动",
       }),
     ).toBeNull();
-    expect(screen.queryByRole("button", { name: "关闭 改动" })).toBeNull();
     expect(screen.queryByTestId("changes-body")).toBeNull();
     expect(
       within(
         screen.getByRole("navigation", { name: "活动面板导航" }),
-      ).getByRole("button", { name: "改动" }),
-    ).toBeTruthy();
+      ).queryByRole("button", { name: "改动" }),
+    ).toBeNull();
   });
 
-  it("shows a closable 改动 tab after showChanges", () => {
-    useSidePanelStore.getState().showChanges();
+  it("still opens the 改动 body through showChanges used by the original composer chip", async () => {
+    renderPanel();
+    act(() => useSidePanelStore.getState().showChanges());
+    expect(useSidePanelStore.getState().changesOpen).toBe(true);
+    expect(await screen.findByTestId("changes-body")).toBeTruthy();
+  });
+
+  it("keeps 改动 out of both workspace navigation and the + menu", async () => {
     renderPanel();
     expect(
-      within(screen.getByLabelText("侧面板标签")).getByRole("button", {
+      within(
+        screen.getByRole("navigation", { name: "活动面板导航" }),
+      ).queryByRole("button", {
         name: "改动",
       }),
-    ).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "关闭 改动" }));
-    expect(useSidePanelStore.getState().changesOpen).toBe(false);
+    ).toBeNull();
     expect(
       within(screen.getByLabelText("侧面板标签")).queryByRole("button", {
         name: "改动",
       }),
     ).toBeNull();
-  });
-
-  it("keeps 改动 as one entry: the dock tab, not the + menu", () => {
-    useSidePanelStore.getState().showChanges();
-    renderPanel();
-    expect(
-      within(screen.getByLabelText("侧面板标签")).getByRole("button", {
-        name: "改动",
-      }),
-    ).toBeTruthy();
     fireEvent.keyDown(screen.getByRole("button", { name: "新建标签" }), {
       key: "ArrowDown",
     });
@@ -173,19 +192,17 @@ describe("SidePanel 改动 tab（按需 / 可关）", () => {
         name: "改动",
       }),
     ).toBeNull();
+    act(() => useSidePanelStore.getState().showChanges());
+    expect(await screen.findByTestId("changes-body")).toBeTruthy();
   });
 
-  it("keeps 改动 open across remount of the same conversation", () => {
+  it("keeps 改动 open across remount of the same conversation", async () => {
     useSidePanelStore.getState().showChanges();
     renderPanel();
     cleanup();
     renderPanel();
     expect(useSidePanelStore.getState().changesOpen).toBe(true);
-    expect(
-      within(screen.getByLabelText("侧面板标签")).getByRole("button", {
-        name: "改动",
-      }),
-    ).toBeTruthy();
+    expect(await screen.findByTestId("changes-body")).toBeTruthy();
   });
 
   it("unloads 改动 when the conversation changes", async () => {

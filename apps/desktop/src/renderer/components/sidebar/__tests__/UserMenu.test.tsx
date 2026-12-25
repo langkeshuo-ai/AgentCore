@@ -1,51 +1,59 @@
 // @vitest-environment jsdom
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { useAuthStore } from "@/stores/auth";
 import { useSidebarStore } from "@/stores/sidebar";
-import { useUserStore } from "@/stores/user";
+import type { GitHubApi } from "@shared/github-contract";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UserMenu } from "../UserMenu";
 
-vi.mock("@/services/auth", () => ({
-  logout: vi.fn().mockResolvedValue(undefined),
-}));
+const api: GitHubApi = {
+  getAccount: vi.fn(),
+  listRepositories: vi.fn(),
+  startSignIn: vi.fn(),
+  cancelSignIn: vi.fn(),
+  signOut: vi.fn(),
+  configureGit: vi.fn(),
+};
 
 function renderMenu() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
   return render(
-    <MemoryRouter>
-      <TooltipProvider>
-        <UserMenu />
-      </TooltipProvider>
-    </MemoryRouter>,
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <TooltipProvider>
+          <UserMenu />
+        </TooltipProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
 beforeEach(() => {
   useSidebarStore.setState({ collapsed: false });
-  useUserStore.setState({
-    profile: {
-      displayName: "测试用户",
+  vi.mocked(api.getAccount).mockReset();
+  vi.mocked(api.getAccount).mockResolvedValue({
+    ok: true,
+    data: {
+      login: "octocat",
+      name: "Mona",
       avatarUrl: null,
-    } as ReturnType<typeof useUserStore.getState>["profile"],
+      url: "https://github.com/octocat",
+    },
   });
-  useAuthStore.setState({
-    user: {
-      id: "u1",
-      username: "tester",
-      displayName: "测试用户",
-      avatarUrl: null,
-    } as ReturnType<typeof useAuthStore.getState>["user"],
-  });
+  window.githubApi = api;
 });
 
 afterEach(() => {
   cleanup();
+  window.githubApi = undefined;
 });
 
 describe("UserMenu · 折叠可达性", () => {
-  it("折叠态头像打开含设置 / 登出的菜单", async () => {
+  it("折叠态头像打开设置菜单，不再提供内部账户登出", async () => {
     useSidebarStore.setState({ collapsed: true });
     renderMenu();
 
@@ -54,13 +62,15 @@ describe("UserMenu · 折叠可达性", () => {
     fireEvent.click(trigger);
 
     expect(await screen.findByText("设置")).toBeTruthy();
-    expect(await screen.findByText("登出")).toBeTruthy();
+    expect(screen.queryByText("登出")).toBeNull();
   });
 
-  it("展开态仍保留独立登出按钮", () => {
+  it("展开态显示 GitHub 身份，只保留设置入口", async () => {
     useSidebarStore.setState({ collapsed: false });
     renderMenu();
-    expect(screen.getByRole("button", { name: "登出" })).toBeTruthy();
+    expect(await screen.findByText("Mona")).toBeTruthy();
+    expect(screen.queryByText("octocat")).toBeNull();
+    expect(screen.queryByRole("button", { name: "登出" })).toBeNull();
     expect(screen.getByRole("button", { name: "设置" })).toBeTruthy();
   });
 });

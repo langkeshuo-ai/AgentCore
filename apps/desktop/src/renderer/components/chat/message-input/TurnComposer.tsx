@@ -115,7 +115,7 @@ import {
   COMPOSER_DEBATE_STEER_PLACEHOLDER,
   useLiveDebateSteer,
 } from "./liveDebateSteer";
-import { enhancePromptDraft } from "./promptEnhance";
+import { buildPromptEnhanceContext, enhancePromptDraft } from "./promptEnhance";
 import { decideDraftFolderAssign } from "./resolveAttachmentFolder";
 import { useComposerDrop } from "./useComposerDrop";
 import { useComposerSend } from "./useComposerSend";
@@ -208,6 +208,7 @@ export function TurnComposer({
     (composerWidth !== null && composerWidth > 0 && composerWidth < 640);
   const stackBar = isBar && compactInput;
   const sendOnEnter = useUIStore((s) => s.sendOnEnter);
+  const promptEnhanceEnabled = useUIStore((s) => s.promptEnhanceEnabled);
   const minComposerHeight = isBar
     ? MIN_COMPOSER_HEIGHT_BAR
     : MIN_COMPOSER_HEIGHT_CARD;
@@ -378,37 +379,68 @@ export function TurnComposer({
     [draftKey],
   );
   // 提示词增强：保存增强前草稿，再点一次恢复；切会话时清掉快照。
-  const [enhanceSnapshot, setEnhanceSnapshot] = useState<string | null>(null);
+  const [enhanceSnapshot, setEnhanceSnapshot] = useState<{
+    before: string;
+    after: string;
+  } | null>(null);
   const [enhancing, setEnhancing] = useState(false);
+  const enhanceVersion = useRef(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: draftKey is the reset key.
   useEffect(() => {
+    enhanceVersion.current += 1;
     setEnhanceSnapshot(null);
+    setEnhancing(false);
   }, [draftKey]);
-  const enhanceActive = enhanceSnapshot !== null;
+  // Editing an enhanced draft makes the old undo snapshot obsolete.
+  const enhanceActive =
+    enhanceSnapshot !== null && value === enhanceSnapshot.after;
   const enhanceDisabled = enhancing || !plainText(value).trim();
   const togglePromptEnhance = useCallback(async () => {
     if (enhancing) return;
-    if (enhanceSnapshot !== null) {
-      setValue(enhanceSnapshot);
+    if (enhanceActive && enhanceSnapshot) {
+      setValue(enhanceSnapshot.before);
       setEnhanceSnapshot(null);
       return;
     }
     const draft =
       useComposerDraftStore.getState().drafts[draftKey]?.value ?? "";
     if (!plainText(draft).trim()) return;
+    const ui = useUIStore.getState();
+    if (!ui.promptEnhanceEnabled) return;
+    const version = ++enhanceVersion.current;
     setEnhancing(true);
     try {
-      const next = await enhancePromptDraft(draft);
-      if (next) {
-        setEnhanceSnapshot(draft);
+      const context =
+        ui.promptEnhanceReferenceContext && conversationId
+          ? buildPromptEnhanceContext(
+              runtimeOf(useConversationStore.getState(), conversationId)
+                .messages,
+            )
+          : "";
+      const next = await enhancePromptDraft(draft, {
+        rules: ui.promptEnhanceRules,
+        context,
+      });
+      const current =
+        useComposerDraftStore.getState().drafts[draftKey]?.value ?? "";
+      // A late reply must not resurrect a sent draft or replace newer typing.
+      if (enhanceVersion.current === version && next && current === draft) {
+        setEnhanceSnapshot({ before: draft, after: next });
         setValue(next);
       }
     } catch (e) {
-      notifyError(e, "提示词增强失败");
+      if (enhanceVersion.current === version) notifyError(e, "提示词增强失败");
     } finally {
-      setEnhancing(false);
+      if (enhanceVersion.current === version) setEnhancing(false);
     }
-  }, [draftKey, enhancing, enhanceSnapshot, setValue]);
+  }, [
+    conversationId,
+    draftKey,
+    enhancing,
+    enhanceActive,
+    enhanceSnapshot,
+    setValue,
+  ]);
 
   const bodyRef = useRef<ComposerBodyHandle | null>(null);
   const bodyHostRef = useRef<HTMLDivElement>(null);
@@ -955,7 +987,7 @@ export function TurnComposer({
   );
   const primarySendButton = sendButton();
   const enhanceLabel = enhanceActive ? "撤销提示词增强" : "增强提示词";
-  const enhanceButton = (
+  const enhanceButton = promptEnhanceEnabled ? (
     <IconButton
       size="md"
       onClick={() => void togglePromptEnhance()}
@@ -974,7 +1006,7 @@ export function TurnComposer({
         <Sparkles size={16} aria-hidden />
       )}
     </IconButton>
-  );
+  ) : null;
   // 占用中只留一枚主图标：有草稿=回车（发送 / 排队），无草稿=转圈圆（停止）。
   const sendControls = deskOccupied
     ? hasDraft

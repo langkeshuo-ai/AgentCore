@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -68,7 +74,14 @@ describe("Sidebar · overlay", () => {
     expect(screen.getByRole("dialog", { name: "侧栏" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "新对话" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "文件" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "消息" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "仓库项目" })).toBeTruthy();
+    expect(
+      within(screen.getByRole("group", { name: "文件子菜单" })).getByRole(
+        "button",
+        { name: "仓库项目" },
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "消息" })).toBeNull();
     expect(screen.queryByRole("button", { name: "工具箱" })).toBeNull();
     expect(screen.queryByRole("button", { name: "折叠侧栏" })).toBeNull();
 

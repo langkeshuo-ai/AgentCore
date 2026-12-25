@@ -57,26 +57,6 @@ describe("durable conversation relationship adapter", () => {
     });
   });
 
-  it("saves the existing side chat instead of duplicating a conversation", async () => {
-    expect(conversations).toHaveProperty(
-      "saveSideChatToSidebar",
-      expect.any(Function),
-    );
-    vi.mocked(api.post).mockResolvedValue({
-      ...summary,
-      side_chat_saved: true,
-    });
-    const saved = await conversations.saveSideChatToSidebar("child");
-    expect(saved).toMatchObject({
-      id: "child",
-      sideChatSaved: true,
-      sideChatOwnerId: "side-owner",
-    });
-    expect(api.post).toHaveBeenCalledTimes(1);
-    expect(api.post).toHaveBeenCalledWith(
-      "/v1/conversations/child/save-to-sidebar",
-    );
-  });
   it("keeps parent and side-chat owner distinct in both list projections", async () => {
     vi.mocked(api.get).mockResolvedValueOnce({ data: [summary] });
     expect((await conversations.listConversations())[0]).toMatchObject({

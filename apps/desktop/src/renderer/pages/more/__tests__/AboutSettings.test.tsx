@@ -127,11 +127,16 @@ describe("AboutSettings", () => {
     ).toBe("https://fashitianxia.xyz");
   });
 
-  it("has no messages destination in a local build", () => {
+  it("hides upstream discussion, complaint and legal links in a local build", () => {
     deployment.local = true;
     renderPage();
     expect(screen.queryByRole("link", { name: "消息页内测群" })).toBeNull();
-    expect(screen.getByRole("link", { name: "隐私政策" })).toBeTruthy();
+    expect(
+      screen.queryByRole("link", { name: "https://fashitianxia.xyz" }),
+    ).toBeNull();
+    expect(screen.queryByRole("link", { name: "隐私政策" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "用户协议" })).toBeNull();
+    expect(screen.getByText("客户端版本")).toBeTruthy();
   });
 
   it("opens the product manual from a quiet about-page row", () => {

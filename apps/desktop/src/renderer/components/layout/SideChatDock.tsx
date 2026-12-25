@@ -1,15 +1,10 @@
 import { ChatView } from "@/components/chat/ChatView";
 import { ConversationHydrateOverlay } from "@/components/chat/ConversationHydrateOverlay";
 import { useBesideHydrate } from "@/components/chat/ConversationSplitView";
-import { Button } from "@/components/ui";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import {
-  patchConversationCache,
-  useGroupedConversations,
-} from "@/hooks/useConversations";
+import { useGroupedConversations } from "@/hooks/useConversations";
 import { ChatPaneProvider } from "@/lib/chatPane";
 import { notifyError } from "@/lib/toast";
-import { saveSideChatToSidebar } from "@/services/conversations";
 import {
   createSideChat,
   openSideChatView,
@@ -20,60 +15,23 @@ import { useAuthStore } from "@/stores/auth";
 import type { Conversation } from "@/stores/conversation";
 import { useSidePanelStore } from "@/stores/sidePanel";
 import { MessageSquare } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
+import { SideChatAutoDeliveryBridge } from "./SideChatAutoDeliveryBridge";
+import { SideChatAutoDeliveryControls } from "./SideChatAutoDeliveryControls";
 
 /** A normal chat observer, not another execution runtime or native float owner. */
 function SideChatPane({
   side,
-  accountId,
   active,
-}: { side: Conversation; accountId: string; active: boolean }) {
+}: { side: Conversation; active: boolean }) {
   const hydrate = useBesideHydrate(side.id, true);
-  const saving = useRef(false);
-  const [busy, setBusy] = useState(false);
   useEffect(() => retainConversationFollow(side.id), [side.id]);
-  const save = async () => {
-    if (saving.current || !useAuthStore.getState().sessionVerified) return;
-    saving.current = true;
-    setBusy(true);
-    try {
-      const saved = await saveSideChatToSidebar(side.id);
-      if (
-        saved.id !== side.id ||
-        saved.sideChatOwnerId !== side.sideChatOwnerId ||
-        saved.sideChatSaved !== true
-      )
-        throw new Error("保存回执的旁聊身份不符");
-      if (useAuthStore.getState().user?.id === accountId) {
-        // Summary write responses do not count history; keep the target's loaded config/counts.
-        patchConversationCache(side.id, { sideChatSaved: true });
-      }
-    } catch (error) {
-      notifyError(error instanceof Error ? error.message : "保存旁聊失败");
-    } finally {
-      saving.current = false;
-      setBusy(false);
-    }
-  };
   return (
     <ChatPaneProvider id={side.id}>
       <section
         aria-label={`旁聊：${side.title}`}
         className={`absolute inset-0 flex min-h-0 flex-col ${active ? "" : "hidden"}`}
       >
-        <div className="flex h-10 shrink-0 items-center justify-end border-b border-border px-2">
-          <Button
-            variant="ghost"
-            disabled={busy || side.sideChatSaved === true}
-            onClick={() => void save()}
-          >
-            {side.sideChatSaved
-              ? "已保存到左侧"
-              : busy
-                ? "保存中…"
-                : "保存到左侧"}
-          </Button>
-        </div>
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           <ChatView layout="split" ownsFind={false} />
           <ConversationHydrateOverlay
@@ -116,25 +74,47 @@ export function SideChatDock({
         });
     }
   }, [accountId, ownerId, data, tabs]);
-  return tabs.map((tab) => {
-    if (
-      tab.kind !== "side-chat" ||
-      tab.accountId !== accountId ||
-      tab.ownerConversationId !== ownerId
+  const activeSide = tabs.find(
+    (tab) =>
+      tab.id === activeId &&
+      tab.kind === "side-chat" &&
+      tab.accountId === accountId &&
+      tab.ownerConversationId === ownerId,
+  );
+  const activeSideId =
+    activeSide?.kind === "side-chat" &&
+    data?.conversations.some(
+      (row) =>
+        row.id === activeSide.conversationId && row.sideChatOwnerId === ownerId,
     )
-      return null;
-    const side = data?.conversations.find(
-      (row) => row.id === tab.conversationId && row.sideChatOwnerId === ownerId,
-    );
-    return side ? (
-      <SideChatPane
-        key={tab.id}
-        side={side}
-        accountId={accountId}
-        active={tab.id === activeId}
-      />
-    ) : null;
-  });
+      ? activeSide.conversationId
+      : null;
+  return (
+    <>
+      {data?.conversations.some((row) => row.sideChatOwnerId === ownerId) && (
+        <SideChatAutoDeliveryBridge
+          accountId={accountId}
+          ownerId={ownerId}
+          activeSideId={activeSideId}
+        />
+      )}
+      {tabs.map((tab) => {
+        if (
+          tab.kind !== "side-chat" ||
+          tab.accountId !== accountId ||
+          tab.ownerConversationId !== ownerId
+        )
+          return null;
+        const side = data?.conversations.find(
+          (row) =>
+            row.id === tab.conversationId && row.sideChatOwnerId === ownerId,
+        );
+        return side ? (
+          <SideChatPane key={tab.id} side={side} active={tab.id === activeId} />
+        ) : null;
+      })}
+    </>
+  );
 }
 
 export function SideChatMenuItems({
@@ -165,13 +145,18 @@ export function SideChatMenuItems({
       {data?.conversations
         .filter((row) => row.sideChatOwnerId === ownerId)
         .map((side) => (
-          <DropdownMenuItem
-            key={side.id}
-            onSelect={() => openSideChatView(accountId, ownerId, side)}
-          >
-            <MessageSquare size={14} />
-            打开旁聊：{side.title}
-          </DropdownMenuItem>
+          <Fragment key={side.id}>
+            <DropdownMenuItem
+              onSelect={() => openSideChatView(accountId, ownerId, side)}
+            >
+              <MessageSquare size={14} />
+              打开旁聊：{side.title}
+            </DropdownMenuItem>
+            <SideChatAutoDeliveryControls
+              accountId={accountId}
+              conversationId={side.id}
+            />
+          </Fragment>
         ))}
     </>
   );

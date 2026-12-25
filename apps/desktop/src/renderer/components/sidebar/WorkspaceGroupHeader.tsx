@@ -27,6 +27,7 @@ import {
   useDeleteFolder,
   usePermanentDeleteFolder,
   useRestoreFolder,
+  useUpdateFolder,
 } from "@/hooks/useFolders";
 import { useConversationLocationId } from "@/lib/conversationLocation";
 import { deriveGroupWorkspaceIsLocal } from "@/lib/conversationWorkspaceMode";
@@ -49,11 +50,12 @@ import {
   FolderOpen,
   MessageSquare,
   MoreHorizontal,
+  Pencil,
   Plus,
   Trash2,
   Users,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { GroupWorkspaceModeIcon } from "./ConversationWorkspaceModeIcon";
 
@@ -88,11 +90,32 @@ export function WorkspaceGroupHeader({
   const [moreOpen, setMoreOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [membersOpen, setMembersOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [renameReady, setRenameReady] = useState(false);
+  const [draft, setDraft] = useState(folder.name);
+  const skipRenameBlurRef = useRef(false);
+  const renameInputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const archiveMutation = useArchiveConversation();
   const deleteFolderMutation = useDeleteFolder();
   const permanentDeleteMutation = usePermanentDeleteFolder();
   const restoreFolderMutation = useRestoreFolder();
+  const renameFolderMutation = useUpdateFolder();
+
+  useEffect(() => {
+    if (!editing) return;
+    // Let Radix finish closing the menu and restoring focus to its trigger
+    // before mounting the autofocus editor, otherwise that restoration blurs
+    // the new input and immediately commits an unchanged draft.
+    const timer = window.setTimeout(() => setRenameReady(true), 50);
+    return () => window.clearTimeout(timer);
+  }, [editing]);
+
+  useEffect(() => {
+    if (!editing || !renameReady) return;
+    renameInputRef.current?.focus();
+    renameInputRef.current?.select();
+  }, [editing, renameReady]);
   const locationId = useConversationLocationId();
   const dropConversationRuntime = useConversationStore(
     (s) => s.dropConversationRuntime,
@@ -188,6 +211,40 @@ export function WorkspaceGroupHeader({
     setMembersOpen(true);
   };
 
+  const startRename = () => {
+    if (!owner) return;
+    setMoreOpen(false);
+    setDraft(folder.name);
+    skipRenameBlurRef.current = false;
+    setRenameReady(false);
+    setEditing(true);
+  };
+
+  const commitRename = () => {
+    if (skipRenameBlurRef.current) {
+      skipRenameBlurRef.current = false;
+      return;
+    }
+    setEditing(false);
+    setRenameReady(false);
+    const name = draft.trim();
+    if (!name || name === folder.name) {
+      setDraft(folder.name);
+      return;
+    }
+    renameFolderMutation.mutate(
+      { id: folder.id, patch: { name } },
+      { onError: (err) => notifyError(err, "重命名文件夹失败") },
+    );
+  };
+
+  const cancelRename = () => {
+    skipRenameBlurRef.current = true;
+    setEditing(false);
+    setRenameReady(false);
+    setDraft(folder.name);
+  };
+
   const menuItems = (
     <>
       {!isViewer && (
@@ -212,6 +269,12 @@ export function WorkspaceGroupHeader({
         <ContextMenuItem onSelect={openMembers}>
           <Users size={14} className="shrink-0" />
           <span className="flex-1 truncate">成员</span>
+        </ContextMenuItem>
+      )}
+      {owner && (
+        <ContextMenuItem onClick={startRename}>
+          <Pencil size={14} className="shrink-0" />
+          <span className="flex-1 truncate">重命名</span>
         </ContextMenuItem>
       )}
       {!narrow && owner && (
@@ -261,6 +324,12 @@ export function WorkspaceGroupHeader({
         <DropdownMenuItem onSelect={openMembers}>
           <Users size={14} className="shrink-0" />
           <span className="flex-1 truncate">成员</span>
+        </DropdownMenuItem>
+      )}
+      {owner && (
+        <DropdownMenuItem onClick={startRename}>
+          <Pencil size={14} className="shrink-0" />
+          <span className="flex-1 truncate">重命名</span>
         </DropdownMenuItem>
       )}
       {!narrow && owner && (
@@ -327,8 +396,32 @@ export function WorkspaceGroupHeader({
               </span>
               <span className="flex min-w-0 flex-1 flex-col justify-center">
                 <span className="flex min-w-0 items-center gap-1">
-                  <span className="truncate">{folder.name}</span>
-                  {shareable && !owner && (
+                  {editing && renameReady ? (
+                    <input
+                      ref={renameInputRef}
+                      value={draft}
+                      aria-label="重命名文件夹"
+                      className="h-6 min-w-0 flex-1 bg-transparent px-1 text-sm text-sidebar-foreground outline-none ring-1 ring-primary"
+                      onChange={(e) => setDraft(e.target.value)}
+                      onClick={(e) => e.stopPropagation()}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.nativeEvent.isComposing) return;
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          e.currentTarget.blur();
+                        } else if (e.key === "Escape") {
+                          e.preventDefault();
+                          cancelRename();
+                        }
+                      }}
+                      onBlur={commitRename}
+                    />
+                  ) : (
+                    <span className="truncate">{folder.name}</span>
+                  )}
+                  {!(editing && renameReady) && shareable && !owner && (
                     <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
                       {folderRoleLabel(myRole)}
                     </span>

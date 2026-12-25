@@ -4,7 +4,6 @@ import {
   hasWindowControls,
 } from "@/lib/capabilities";
 import { setComposerChannelPreference } from "@/lib/composerChannelPreference";
-import { isLocalDeployment } from "@/lib/deployment";
 import {
   CURRENT_SCHEME_ID,
   getSchemeId,
@@ -45,6 +44,7 @@ import {
   Download,
   Files,
   FlaskConical,
+  FolderGit2,
   FolderKey,
   FolderPlus,
   GitBranch,
@@ -54,7 +54,6 @@ import {
   KeyRound,
   Keyboard,
   type LucideIcon,
-  Mail,
   MessagesSquare,
   Monitor,
   Moon,
@@ -434,12 +433,12 @@ export function buildPaletteCommands(ctx: CommandContext): PaletteCommand[] {
         ]
       : []),
     {
-      id: "nav-messages",
-      title: "消息",
+      id: "nav-repos",
+      title: "仓库项目",
       category: "前往",
-      icon: Mail,
-      keywords: ["messages", "im", "xiaoxi"],
-      run: go("/messages"),
+      icon: FolderGit2,
+      keywords: ["repos", "repositories", "github", "cangku", "cangku xiangmu"],
+      run: go("/repos"),
     },
     {
       id: "nav-toolbox",
@@ -602,16 +601,17 @@ export function buildPaletteCommands(ctx: CommandContext): PaletteCommand[] {
     },
     {
       id: "nav-settings-account",
-      title: "设置 · 账户",
+      title: "设置 · GitHub",
       category: "前往",
       icon: UserCog,
       keywords: [
         "settings",
         "account",
         "profile",
-        "password",
+        "github",
+        "git",
         "zhanghu",
-        "mima",
+        "cangku",
         "ziliao",
       ],
       run: go("/more/account"),
@@ -825,8 +825,13 @@ export function buildPaletteCommands(ctx: CommandContext): PaletteCommand[] {
   return commands.filter(
     (cmd) =>
       !isNarrowHiddenPaletteId(cmd.id, { restrictNarrow, forceLightTheme }) &&
-      (!(ctx.local ?? isLocalDeployment()) ||
-        !["nav-messages", "nav-settings-subscription"].includes(cmd.id)),
+      ![
+        "nav-store",
+        "nav-official",
+        "nav-settings-search",
+        "nav-settings-subscription",
+      ].includes(cmd.id) &&
+      (restrictNarrow || cmd.id !== "nav-settings-model"),
   );
 }
 

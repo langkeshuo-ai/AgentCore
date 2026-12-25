@@ -125,6 +125,11 @@ async function writeFetchBodyToFile(
     await waitForClose(file);
   } catch (err) {
     file.destroy();
+    if (!file.closed) {
+      await new Promise<void>((resolve) => {
+        file.once("close", () => resolve());
+      });
+    }
     await unlink(destPath).catch(() => undefined);
     throw err;
   }

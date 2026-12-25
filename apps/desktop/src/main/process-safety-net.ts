@@ -1,3 +1,5 @@
+import { appendFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 /**
  * 主进程安全网：吞掉 Chromium / Node 网络瞬态错误，避免 Electron 默认弹出
  * “A JavaScript error occurred in the main process”（打包态 electron-updater /
@@ -63,6 +65,68 @@ let exiting = false;
 
 /** Graceful quit first; hard-exit if the process is still alive after this. */
 const FATAL_QUIT_GRACE_MS = 2500;
+const TRANSIENT_LOG_LIMIT = 20;
+const TRANSIENT_LOG_WINDOW_MS = 60_000;
+let transientWindowStartedAt = 0;
+let transientLogged = 0;
+let transientSuppressed = 0;
+
+/**
+ * The last-resort logger must never write to the broken stream that caused
+ * the failure. A pipe-less GUI launch (or a closed parent terminal) makes
+ * console.error throw/write EPIPE; calling it from an uncaughtException
+ * handler turns one transient error into an infinite CPU-burning loop.
+ */
+function appendSafetyLog(line: string): void {
+  try {
+    const logsDir = join(app.getPath("userData"), "logs");
+    mkdirSync(logsDir, { recursive: true });
+    appendFileSync(join(logsDir, "main-errors.log"), `${line}\n`, "utf-8");
+  } catch {
+    // Diagnostics are best-effort. Never throw from the last-resort handler.
+  }
+}
+
+function formatError(error: unknown): string {
+  try {
+    if (error instanceof Error) return error.stack || error.message;
+    return typeof error === "string" ? error : JSON.stringify(error);
+  } catch {
+    return "<unprintable error>";
+  }
+}
+
+function logTransient(kind: string, error: unknown): void {
+  const now = Date.now();
+  if (now - transientWindowStartedAt >= TRANSIENT_LOG_WINDOW_MS) {
+    if (transientSuppressed > 0) {
+      appendSafetyLog(
+        `[main] transient log window: ${transientSuppressed} further events suppressed`,
+      );
+    }
+    transientWindowStartedAt = now;
+    transientLogged = 0;
+    transientSuppressed = 0;
+  }
+  if (transientLogged >= TRANSIENT_LOG_LIMIT) {
+    transientSuppressed += 1;
+    return;
+  }
+  transientLogged += 1;
+  appendSafetyLog(`[main] ${kind} (ignored): ${formatError(error)}`);
+}
+
+/** Exported for the regression test that models a broken stderr pipe. */
+export function handleSafetyNetError(
+  kind: "uncaughtException" | "unhandledRejection",
+  error: unknown,
+): void {
+  if (isTransientNetworkError(error)) {
+    logTransient(kind, error);
+    return;
+  }
+  exitAfterFatal(kind, error);
+}
 
 function hardExit(): void {
   try {
@@ -73,9 +137,9 @@ function hardExit(): void {
 }
 
 function exitAfterFatal(kind: string, error: unknown): void {
-  console.error(`[main] ${kind}:`, error);
   if (exiting) return;
   exiting = true;
+  appendSafetyLog(`[main] ${kind}: ${formatError(error)}`);
   try {
     app.quit();
   } catch {
@@ -90,20 +154,22 @@ export function installProcessSafetyNet(): void {
   if (installed) return;
   installed = true;
 
-  process.on("uncaughtException", (error) => {
-    if (isTransientNetworkError(error)) {
-      console.error("[main] transient network error (ignored):", error);
-      return;
+  // A detached GUI / closed parent console can close these pipes. Consume
+  // their EPIPE events here instead of letting them become uncaught errors.
+  const ignoreBrokenPipe = (error: unknown) => {
+    if (errorCode(error) !== "EPIPE") {
+      appendSafetyLog(`[main] stdio error: ${formatError(error)}`);
     }
-    exitAfterFatal("uncaughtException", error);
+  };
+  process.stdout?.on?.("error", ignoreBrokenPipe);
+  process.stderr?.on?.("error", ignoreBrokenPipe);
+
+  process.on("uncaughtException", (error) => {
+    handleSafetyNetError("uncaughtException", error);
   });
 
   process.on("unhandledRejection", (reason) => {
-    if (isTransientNetworkError(reason)) {
-      console.error("[main] transient network rejection (ignored):", reason);
-      return;
-    }
-    exitAfterFatal("unhandledRejection", reason);
+    handleSafetyNetError("unhandledRejection", reason);
   });
 }
 

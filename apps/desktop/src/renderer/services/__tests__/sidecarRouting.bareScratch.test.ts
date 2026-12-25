@@ -174,6 +174,49 @@ describe("resolveConversationLocalTarget (裸聊隔离)", () => {
     expect(target).toBeNull();
   });
 
+  it("lets a legacy bare side chat use its local owner's container root", async () => {
+    getConvs.mockReturnValue([
+      {
+        id: "owner",
+        title: "本机裸聊",
+        folderId: null,
+        localContainerRootId: "container",
+      },
+      {
+        id: "side",
+        title: "旁聊",
+        folderId: null,
+        sideChatOwnerId: "owner",
+        localContainerRootId: null,
+      },
+    ]);
+    const target = await resolveConversationLocalTarget("side");
+    expect(target).toEqual({
+      rootId: "container",
+      subpath: "conversations/side",
+    });
+  });
+
+  it("does not borrow a container root when the owner belongs to a project", async () => {
+    getConvs.mockReturnValue([
+      {
+        id: "owner",
+        title: "项目对话",
+        folderId: "f1",
+        localContainerRootId: "container",
+      },
+      {
+        id: "side",
+        title: "旁聊",
+        folderId: null,
+        sideChatOwnerId: "owner",
+        localContainerRootId: null,
+      },
+    ]);
+    const target = await resolveConversationLocalTarget("side");
+    expect(target).toBeNull();
+  });
+
   it("§7.2 mode=cloud folder → null（无 sidecar / 无本机 target）", async () => {
     getConvs.mockReturnValue([
       {

@@ -7,7 +7,10 @@
  * 下载/安装按平台能力分两条路径（{@link UpdaterCapability.autoInstallCapable}）：
  * - **自动安装**（Windows NSIS / 已签名 macOS / Linux AppImage）：用户确认后走
  *   electron-updater `downloadUpdate()`（含 sha512 / 签名校验），完成后提示重启；
- *   `installNow()` → `quitAndInstall()`，或退出应用时自动安装（`autoInstallOnAppQuit`）。
+ *   `installNow()` → `quitAndInstall(true, true)`（静默安装 + 自动重启；Windows 经
+ *   `/D=` 保留当前安装目录），或退出应用时自动安装（`autoInstallOnAppQuit`）。
+ *   静默安装失败无感知：写 userData 安装尝试标记，下次启动版本未变则提示可重试错误，
+ *   重试安装回退非静默向导。
  * - **手动回退**（未签名 macOS / 非 AppImage Linux 等）：把 GitHub 安装包拉到系统
  *   「下载」文件夹，下完由用户点「打开安装包」（`openInstaller` → `shell.openPath`）。
  *

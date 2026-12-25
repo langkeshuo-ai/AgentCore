@@ -1,26 +1,20 @@
 import { NarrowBackHeader } from "@/components/layout/NarrowBackHeader";
 import { NarrowMenuButton } from "@/components/layout/NarrowMenuButton";
 import { SectionLabel, SurfaceNavLink } from "@/components/ui";
-import { useLocalDeployment } from "@/hooks/useLocalDeployment";
-import { isHostedOnlyPath } from "@/lib/deployment";
 import { useNarrowLayoutState } from "@/lib/narrowLayout";
 import { NARROW_HIDDEN_SETTINGS_PATHS } from "@/lib/narrowProduct";
 import { cn } from "@/lib/utils";
 import { getLegalDoc } from "@/pages/legal/content";
 import {
   Box,
-  CreditCard,
   Gauge,
-  GitBranch,
-  Globe,
+  Github,
   Info,
   KeyRound,
   Keyboard,
   Layers,
   type LucideIcon,
-  Shield,
   SlidersHorizontal,
-  UserCog,
 } from "lucide-react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 
@@ -35,8 +29,9 @@ interface NavGroup {
   items: NavItem[];
 }
 
-// Settings are grouped by intent: 账户（含 Git 凭据 / 用量 / 订阅）、能力、模型（名单 / 服务商 / 联网搜索）、偏好（含关于）。
-// 宽屏能力在工具箱，侧栏不放「能力」，模型组是「模型」「服务商」和「联网搜索」。窄屏没有工具箱，设置里保留「能力」。
+// Private local build: only working surfaces are visible. Upstream PAT, hosted
+// search, subscription and IM privacy stay routable only through legacy code.
+// Wide capability lives in the toolbox; narrow settings keep the compact entry.
 // 旧 /more/feedback 书签见 router 重定向。
 // 「外观」→「通用」（主题 / 字号 / 缩放 / 发送 / 系统通知 + 原本藏在关于页的诊断类开关）；旧路径见 router 重定向。
 // Opening /more 宽屏落点见 MoreIndexRedirect；窄屏 /more 是设置列表，不重定向。
@@ -47,10 +42,8 @@ const NAV_GROUPS: NavGroup[] = [
   {
     label: "账户",
     items: [
-      { icon: UserCog, label: "账户设置", path: "/more/account" },
-      { icon: GitBranch, label: "Git 凭据", path: "/more/git" },
+      { icon: Github, label: "GitHub", path: "/more/account" },
       { icon: Gauge, label: "用量", path: "/more/usage" },
-      { icon: CreditCard, label: "订阅", path: "/more/subscription" },
     ],
   },
   {
@@ -62,14 +55,12 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { icon: Box, label: "模型", path: "/more/models" },
       { icon: KeyRound, label: "服务商", path: "/more/providers" },
-      { icon: Globe, label: "联网搜索", path: "/more/search" },
     ],
   },
   {
     label: "偏好",
     items: [
       { icon: SlidersHorizontal, label: "通用", path: "/more/general" },
-      { icon: Shield, label: "消息隐私", path: "/more/messages" },
       { icon: Keyboard, label: "快捷键", path: "/more/shortcuts" },
       { icon: Info, label: "关于", path: "/more/about" },
     ],
@@ -78,12 +69,11 @@ const NAV_GROUPS: NavGroup[] = [
 
 /** 窄屏不上：Git 本机凭据、快捷键。通用露出字号与发送方式。联网搜索单独一页，窄屏仍在。权威 → 前端技术 §五。 */
 
-function visibleGroups(narrow: boolean, local: boolean): NavGroup[] {
+function visibleGroups(narrow: boolean): NavGroup[] {
   return NAV_GROUPS.map((group) => ({
     ...group,
     items: group.items.filter(
       (item) =>
-        (!local || !isHostedOnlyPath(item.path)) &&
         (narrow || item.path !== "/more/model") &&
         (!narrow || !NARROW_HIDDEN_SETTINGS_PATHS.has(item.path)),
     ),
@@ -126,8 +116,7 @@ export function MorePage() {
   const { isNarrow } = useNarrowLayoutState();
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const local = useLocalDeployment();
-  const groups = visibleGroups(isNarrow, local);
+  const groups = visibleGroups(isNarrow);
   const isIndex = pathname === "/more";
 
   if (isNarrow) {

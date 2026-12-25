@@ -36,9 +36,6 @@ const FloatWindowPage = lazy(() =>
     default: m.FloatWindowPage,
   })),
 );
-const MessagesPage = lazy(() =>
-  import("@/pages/MessagesPage").then((m) => ({ default: m.MessagesPage })),
-);
 const MorePage = lazy(() =>
   import("@/pages/MorePage").then((m) => ({ default: m.MorePage })),
 );
@@ -49,6 +46,11 @@ const OnboardingPreviewPage = lazy(() =>
 );
 const PreviewPage = lazy(() =>
   import("@/pages/PreviewPage").then((m) => ({ default: m.PreviewPage })),
+);
+const RepositoryManagementPage = lazy(() =>
+  import("@/pages/RepositoryManagementPage").then((m) => ({
+    default: m.RepositoryManagementPage,
+  })),
 );
 const TurnDetailPage = lazy(() =>
   import("@/pages/TurnDetailPage").then((m) => ({
@@ -80,24 +82,14 @@ const AboutSettings = lazy(() =>
     default: m.AboutSettings,
   })),
 );
-const AccountSettings = lazy(() =>
-  import("@/pages/more/AccountSettings").then((m) => ({
-    default: m.AccountSettings,
-  })),
-);
 const GeneralSettings = lazy(() =>
   import("@/pages/more/GeneralSettings").then((m) => ({
     default: m.GeneralSettings,
   })),
 );
-const GitCredentialSettings = lazy(() =>
-  import("@/pages/more/GitCredentialSettings").then((m) => ({
-    default: m.GitCredentialSettings,
-  })),
-);
-const ImPrivacySettings = lazy(() =>
-  import("@/pages/more/ImPrivacySettings").then((m) => ({
-    default: m.ImPrivacySettings,
+const GitHubAccountSettings = lazy(() =>
+  import("@/pages/more/GitHubAccountSettings").then((m) => ({
+    default: m.GitHubAccountSettings,
   })),
 );
 const ModelSettingsRoute = lazy(() =>
@@ -125,19 +117,9 @@ const RedirectToOfficialChat = lazy(() =>
     default: m.RedirectToOfficialChat,
   })),
 );
-const SearchConnectionSettings = lazy(() =>
-  import("@/pages/more/SearchConnectionSettings").then((m) => ({
-    default: m.SearchConnectionSettings,
-  })),
-);
 const ShortcutsSettings = lazy(() =>
   import("@/pages/more/ShortcutsSettings").then((m) => ({
     default: m.ShortcutsSettings,
-  })),
-);
-const SubscriptionSettings = lazy(() =>
-  import("@/pages/more/SubscriptionSettings").then((m) => ({
-    default: m.SubscriptionSettings,
   })),
 );
 const UsageSettings = lazy(() =>
@@ -191,11 +173,6 @@ const ManualReference = lazy(() =>
     default: m.ManualReference,
   })),
 );
-const MarketPage = lazy(() =>
-  import("@/pages/toolbox/market/MarketPage").then((m) => ({
-    default: m.MarketPage,
-  })),
-);
 
 export const router = createHashRouter([
   // Desktop OS float window (UX §四 · 方案 C): sibling of AppShell so it skips
@@ -238,31 +215,8 @@ export const router = createHashRouter([
         path: "whiteboard/:boardId",
         element: <Navigate to={APP_PATHS.toolbox.mine.skills} replace />,
       },
-      {
-        path: "messages",
-        element: (
-          <HostedOnlyRoute>
-            <MessagesPage />
-          </HostedOnlyRoute>
-        ),
-      },
-      {
-        path: "messages/:chatId",
-        element: (
-          <HostedOnlyRoute>
-            <MessagesPage />
-          </HostedOnlyRoute>
-        ),
-      },
-      // Official product_notice in-app detail (官方号双模板 · 图文/长文).
-      {
-        path: "messages/:chatId/notices/:noticeId",
-        element: (
-          <HostedOnlyRoute>
-            <MessagesPage />
-          </HostedOnlyRoute>
-        ),
-      },
+      { path: "repos", element: <RepositoryManagementPage /> },
+      { path: "messages/*", element: <Navigate to="/repos" replace /> },
       {
         path: "toolbox",
         element: (
@@ -311,11 +265,7 @@ export const router = createHashRouter([
       },
       {
         path: "toolbox/market",
-        element: (
-          <NarrowBlockedPage>
-            <MarketPage />
-          </NarrowBlockedPage>
-        ),
+        element: <Navigate to={`${APP_PATHS.toolbox.root}#skills`} replace />,
       },
       {
         path: "toolbox/guides",
@@ -331,7 +281,7 @@ export const router = createHashRouter([
       },
       {
         path: "toolbox/store",
-        element: <Navigate to={APP_PATHS.toolbox.market} replace />,
+        element: <Navigate to={`${APP_PATHS.toolbox.root}#skills`} replace />,
       },
       {
         path: "toolbox/automations",
@@ -435,24 +385,12 @@ export const router = createHashRouter([
           },
           { path: "models", element: <ModelsSettings /> },
           { path: "providers", element: <ProviderSettings /> },
-          { path: "search", element: <SearchConnectionSettings /> },
+          { path: "search", element: <Navigate to="/more/general" replace /> },
           {
             path: "git",
-            element: (
-              <NarrowBlockedPage>
-                <GitCredentialSettings />
-              </NarrowBlockedPage>
-            ),
+            element: <Navigate to="/more/account" replace />,
           },
-          { path: "account", element: <AccountSettings /> },
-          {
-            path: "messages",
-            element: (
-              <HostedOnlyRoute>
-                <ImPrivacySettings />
-              </HostedOnlyRoute>
-            ),
-          },
+          { path: "account", element: <GitHubAccountSettings /> },
           { path: "usage", element: <UsageSettings /> },
           {
             path: "general",
@@ -489,19 +427,11 @@ export const router = createHashRouter([
           { path: "about", element: <AboutSettings /> },
           {
             path: "subscription",
-            element: (
-              <HostedOnlyRoute>
-                <SubscriptionSettings />
-              </HostedOnlyRoute>
-            ),
+            element: <Navigate to="/more/usage" replace />,
           },
           {
             path: "sponsor",
-            element: (
-              <HostedOnlyRoute>
-                <Navigate to="/more/subscription" replace />
-              </HostedOnlyRoute>
-            ),
+            element: <Navigate to="/more/usage" replace />,
           },
           { path: "legal/:docId", element: <LegalSettingsPage /> },
         ],

@@ -2,8 +2,16 @@
  * updater 状态机：平台能力分支（自动安装 vs 手动回退）、失败显式化、并发/重复触发、
  * 下载中断与安装超时。
  */
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => {
@@ -11,6 +19,8 @@ const h = vi.hoisted(() => {
   return {
     isPackaged: true,
     capable: true as boolean,
+    appVersion: "1.0.0",
+    userDataDir: "",
     probeGate: null as Promise<void> | null,
     downloadUpdate: vi.fn(async () => undefined),
     quitAndInstall: vi.fn(),
@@ -60,11 +70,10 @@ vi.mock("electron", () => ({
     get isPackaged() {
       return h.isPackaged;
     },
+    getVersion: () => h.appVersion,
     on: vi.fn(),
     getPath: (name: string) =>
-      name === "downloads"
-        ? "/tmp/downloads"
-        : "/Applications/AgentCore.app/Contents/MacOS/AgentCore",
+      name === "downloads" ? "/tmp/downloads" : h.userDataDir,
   },
   ipcMain: { handle: vi.fn() },
   net: { fetch: vi.fn() },
@@ -203,6 +212,8 @@ describe("updater state machine", () => {
     Object.defineProperty(process, "platform", { value: "win32" });
     h.isPackaged = true;
     h.capable = true;
+    h.appVersion = "1.0.0";
+    h.userDataDir = mkdtempSync(join(tmpdir(), "agentcore-userdata-"));
     h.probeGate = null;
     h.downloadUpdate.mockReset();
     h.downloadUpdate.mockImplementation(async () => undefined);
@@ -229,6 +240,10 @@ describe("updater state machine", () => {
     Object.defineProperty(process, "platform", { value: originalPlatform });
     vi.useRealTimers();
     vi.resetModules();
+    if (h.userDataDir) {
+      rmSync(h.userDataDir, { recursive: true, force: true });
+      h.userDataDir = "";
+    }
   });
 
   it("keeps every updater IPC inert when a packaged local build disables updates", async () => {
@@ -317,9 +332,28 @@ describe("updater state machine", () => {
 
     vi.useFakeTimers();
     await u.installNow();
-    expect(h.quitAndInstall).toHaveBeenCalledWith(false, true);
+    expect(h.quitAndInstall).toHaveBeenCalledWith(true, true);
     expect(u.getStatus().phase).toBe("installing");
     vi.clearAllTimers();
+  });
+
+  it("windows sets installDirectory to current install dir for silent updates", async () => {
+    const { autoUpdater } = await import("electron-updater");
+    Reflect.deleteProperty(autoUpdater, "installDirectory");
+    await loadUpdater();
+    expect(
+      (autoUpdater as { installDirectory?: string }).installDirectory,
+    ).toBe(dirname(process.execPath));
+  });
+
+  it("non-windows does not set installDirectory", async () => {
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    const { autoUpdater } = await import("electron-updater");
+    Reflect.deleteProperty(autoUpdater, "installDirectory");
+    await loadUpdater();
+    expect(
+      (autoUpdater as { installDirectory?: string }).installDirectory,
+    ).toBeUndefined();
   });
 
   it("windows auto path reports progress, marks downloaded, and installs on demand", async () => {
@@ -360,7 +394,7 @@ describe("updater state machine", () => {
 
     vi.useFakeTimers();
     await u.installNow();
-    expect(h.quitAndInstall).toHaveBeenCalledWith(false, true);
+    expect(h.quitAndInstall).toHaveBeenCalledWith(true, true);
     vi.clearAllTimers();
   });
 
@@ -473,6 +507,80 @@ describe("updater state machine", () => {
       phase: "error",
       stage: "open",
       message: expect.stringMatching(/安装包已不存在/),
+    });
+  });
+
+  it("manual download failure followed by retry succeeds and opens the new installer", async () => {
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    h.capable = false;
+    const u = await loadUpdater();
+    u.emitAvailable("1.2.3");
+    await waitForPhase(u, "available");
+
+    h.downloadHttpToFile.mockRejectedValueOnce(new Error("network reset"));
+    await u.download();
+    expect(u.getStatus()).toMatchObject({
+      phase: "error",
+      stage: "download",
+      retryable: true,
+      message: expect.stringMatching(/下载安装包失败.*请重试或前往下载页/),
+    });
+
+    await u.download();
+    expect(h.downloadHttpToFile).toHaveBeenCalledTimes(2);
+    expect(u.getStatus()).toMatchObject({
+      phase: "downloaded",
+      version: "1.2.3",
+      installMode: "manual",
+      autoInstallCapable: false,
+    });
+
+    const destPath = h.downloadHttpToFile.mock.calls[1]?.[0]?.destPath;
+    await u.openInstaller();
+    expect(h.openPath).toHaveBeenCalledTimes(1);
+    expect(h.openPath).toHaveBeenCalledWith(destPath);
+    expect(destPath).toMatch(/AgentCore-1.2.3-mac-arm64.dmg$/);
+  });
+
+  it("coalesces duplicate manual download clicks into one request", async () => {
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    h.capable = false;
+    let releaseDownload: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      releaseDownload = resolve;
+    });
+    h.downloadHttpToFile.mockImplementation(
+      async (opts: {
+        url: string;
+        destPath: string;
+        onProgress?: (p: { transferred: number; total: number }) => void;
+      }) => {
+        await held;
+        mkdirSync(dirname(opts.destPath), { recursive: true });
+        writeFileSync(opts.destPath, "installer");
+        opts.onProgress?.({ transferred: 2_000_000, total: 2_000_000 });
+        return { transferred: 2_000_000, total: 2_000_000 };
+      },
+    );
+
+    const u = await loadUpdater();
+    u.emitAvailable("1.2.3");
+    await waitForPhase(u, "available");
+
+    const p1 = u.download();
+    const p2 = u.download();
+    await vi.waitFor(() => {
+      expect(h.downloadHttpToFile).toHaveBeenCalledTimes(1);
+    });
+    expect(u.getStatus().phase).toBe("downloading");
+
+    releaseDownload();
+    await Promise.all([p1, p2]);
+    expect(h.downloadHttpToFile).toHaveBeenCalledTimes(1);
+    expect(u.getStatus()).toMatchObject({
+      phase: "downloaded",
+      version: "1.2.3",
+      installMode: "manual",
     });
   });
 
@@ -640,6 +748,68 @@ describe("updater state machine", () => {
     });
     release();
     await Promise.all([p1, p2]);
+  });
+
+  it("silent install failure is recovered on next launch and retries with non-silent wizard", async () => {
+    h.capable = true;
+    const markerPath = join(h.userDataDir, "update-install-attempt.json");
+    const first = await loadUpdater();
+    first.emitAvailable("1.2.3");
+    await waitForPhase(first, "available");
+    await first.download();
+    expect(first.getStatus().phase).toBe("downloaded");
+
+    vi.useFakeTimers();
+    await first.installNow();
+    expect(h.quitAndInstall).toHaveBeenCalledWith(true, true);
+    vi.clearAllTimers();
+    vi.useRealTimers();
+
+    expect(existsSync(markerPath)).toBe(true);
+    expect(JSON.parse(readFileSync(markerPath, "utf8"))).toMatchObject({
+      version: "1.2.3",
+      attempts: 1,
+    });
+
+    // 安装失败后应用仍是旧版：重新加载模块模拟下次启动。
+    vi.resetModules();
+    const second = await loadUpdater();
+    expect(second.getStatus()).toMatchObject({
+      phase: "error",
+      stage: "download",
+      retryable: true,
+      message: expect.stringMatching(/上次自动更新.*未完成/),
+    });
+
+    await second.download();
+    expect(second.getStatus()).toMatchObject({
+      phase: "downloaded",
+      version: "1.2.3",
+      installMode: "auto",
+    });
+
+    vi.useFakeTimers();
+    await second.installNow();
+    expect(h.quitAndInstall).toHaveBeenLastCalledWith(false, true);
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
+  it("clears install attempt marker once the app version reaches the attempted version", async () => {
+    const markerPath = join(h.userDataDir, "update-install-attempt.json");
+    writeFileSync(
+      markerPath,
+      JSON.stringify({
+        version: "1.2.3",
+        attempts: 1,
+        attemptedAt: Date.now(),
+      }),
+      "utf8",
+    );
+    h.appVersion = "1.2.3";
+    const u = await loadUpdater();
+    expect(u.getStatus().phase).toBe("idle");
+    expect(existsSync(markerPath)).toBe(false);
   });
 
   it("stale update-available probe does not overwrite a newer not-available result", async () => {

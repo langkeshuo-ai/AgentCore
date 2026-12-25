@@ -12,6 +12,7 @@ import {
   type ConversationTrash,
   deleteConversation as apiDeleteConversation,
   duplicateConversation as apiDuplicateConversation,
+  moveConversation as apiMoveConversation,
   purgeTrashedConversation as apiPurgeTrashedConversation,
   renameConversation as apiRenameConversation,
   restoreConversation as apiRestoreConversation,
@@ -347,6 +348,20 @@ export function useTogglePin() {
     },
     onError: (_err, _vars, ctx) => {
       if (ctx) patchConversationCache(ctx.id, { pinned: ctx.prev });
+    },
+  });
+}
+
+/** Move a conversation into a folder, or out to 快速对话 (`null`). Server-first:
+ * only after acceptance patch the cached membership, then refresh the workspace list
+ * so an open workspace panel / file rail re-resolves the conversation's new space. */
+export function useMoveConversation() {
+  return useMutation({
+    mutationFn: ({ id, folderId }: { id: string; folderId: string | null }) =>
+      apiMoveConversation(id, folderId),
+    onSuccess: (conv, { id }) => {
+      patchConversationCache(id, { folderId: conv.folderId });
+      void queryClient.invalidateQueries({ queryKey: workspaceKeys.list });
     },
   });
 }

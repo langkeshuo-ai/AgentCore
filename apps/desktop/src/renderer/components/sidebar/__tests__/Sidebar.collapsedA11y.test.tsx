@@ -77,7 +77,8 @@ describe("Sidebar · 折叠导航可达性", () => {
 
     expect(screen.getByRole("button", { name: "新对话" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "文件" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "消息" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "仓库项目" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "消息" })).toBeNull();
     expect(screen.getByRole("button", { name: "工具箱" })).toBeTruthy();
   });
 
@@ -107,5 +108,19 @@ describe("Sidebar · 桌面搜索假入口", () => {
       within(nav).getByRole("button", { name: /搜索或运行命令/ }),
     ).toBeTruthy();
     expect(within(nav).getByRole("button", { name: "新对话" })).toBeTruthy();
+  });
+
+  it("展开态把仓库项目收在文件子菜单里", () => {
+    renderSidebar();
+    const files = screen.getByRole("button", { name: "文件" });
+    expect(files.getAttribute("aria-expanded")).toBe("true");
+    const submenu = screen.getByRole("group", { name: "文件子菜单" });
+    expect(
+      within(submenu).getByRole("button", { name: "本机文件" }),
+    ).toBeTruthy();
+    expect(
+      within(submenu).getByRole("button", { name: "仓库项目" }),
+    ).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "仓库项目" })).toHaveLength(1);
   });
 });

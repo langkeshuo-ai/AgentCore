@@ -248,6 +248,18 @@ export function useComposerSend({
   const paneId = useChatPaneId();
   const paneIdRef = useRef(paneId);
   paneIdRef.current = paneId;
+  const draftRef = useRef({
+    key: draftKeyFor(paneId),
+    value,
+    attachments,
+    agentMentions,
+  });
+  draftRef.current = {
+    key: draftKeyFor(paneId),
+    value,
+    attachments,
+    agentMentions,
+  };
   const sendPhase = useComposerSendPhase(draftKeyFor(paneId));
   const isSending = sendPhase !== null;
 
@@ -266,6 +278,28 @@ export function useComposerSend({
     setAgentMentions([]);
     closeMenu();
   }, [setValue, setAttachments, setAgentMentions, closeMenu]);
+
+  const clearComposerIfUnchanged = useCallback(
+    (
+      key: string,
+      submitted: {
+        value: string;
+        attachments: PendingAttachment[];
+        agentMentions: PendingAgentMention[];
+      },
+    ) => {
+      const current = draftRef.current;
+      if (
+        current.key === key &&
+        current.value === submitted.value &&
+        current.attachments === submitted.attachments &&
+        current.agentMentions === submitted.agentMentions
+      ) {
+        clearComposer();
+      }
+    },
+    [clearComposer],
+  );
 
   /** 摘掉发不出去的 chip（主进程暂存已被清）并注销它们的在途上传。 */
   const dropStaleAttachments = useCallback(
@@ -326,7 +360,11 @@ export function useComposerSend({
             },
           });
           if (accepted) {
-            clearComposer();
+            clearComposerIfUnchanged(draftKey, {
+              value,
+              attachments,
+              agentMentions,
+            });
           } else {
             notifyError("未生效，辩论已停止接收");
           }
@@ -393,7 +431,11 @@ export function useComposerSend({
           );
           if (result.kind === "received" || result.kind === "queued") {
             for (const a of pending) forgetAttachmentUpload(a.id);
-            clearComposer();
+            clearComposerIfUnchanged(draftKey, {
+              value,
+              attachments,
+              agentMentions,
+            });
           }
         } finally {
           releaseComposerSendLatch(draftKey);
@@ -702,6 +744,7 @@ export function useComposerSend({
       setAgentMentions,
       toOutgoingMentions,
       clearComposer,
+      clearComposerIfUnchanged,
       dropStaleAttachments,
     ],
   );

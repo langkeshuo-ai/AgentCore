@@ -54,6 +54,38 @@ export function isConversationOnScene(
   return floatConversationIds.includes(conversationId);
 }
 
+/** 右坞当前真正可见的旁聊：坞开着、激活页签就是这条旁聊，且挂在路由的主对话上。 */
+export function sideChatIdsOnScene(
+  hash: string,
+  panel: {
+    open: boolean;
+    activeTabId: string;
+    tabs: readonly {
+      id: string;
+      kind: string;
+      accountId?: string | null;
+      ownerConversationId?: string | null;
+      conversationId?: string | null;
+    }[];
+  },
+  accountId: string | null,
+): string[] {
+  if (!panel.open || !accountId) return [];
+  const ownerId = conversationIdFromHash(hash);
+  if (!ownerId) return [];
+  const active = panel.tabs.find((tab) => tab.id === panel.activeTabId);
+  if (
+    !active ||
+    active.kind !== "side-chat" ||
+    active.accountId !== accountId ||
+    active.ownerConversationId !== ownerId ||
+    !active.conversationId
+  ) {
+    return [];
+  }
+  return [active.conversationId];
+}
+
 export type AmbientOutlet = "silence" | "toast" | "os";
 
 /**

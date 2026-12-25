@@ -333,7 +333,9 @@ describe("装配胶囊", () => {
     expect(screen.queryByRole("button", { name: "空白" })).toBeNull();
     expect(screen.queryByRole("button", { name: "从完整复制" })).toBeNull();
     expect(screen.queryByRole("button", { name: "极简" })).toBeNull();
-    expect(screen.getByText("标准不能改。要自己关工具，点新建。")).toBeTruthy();
+    expect(screen.getByText(/「标准」是只读官方模板.*内置技能/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "新建我的方案并编辑" }));
+    expect(create).toHaveBeenCalledTimes(2);
   });
 
   it("这场用极简时胶囊不选中，说明只聊天", () => {
@@ -376,7 +378,7 @@ describe("装配胶囊", () => {
       screen.getByRole("button", { name: "完整", pressed: false }),
     ).toBeTruthy();
     expect(
-      screen.getByText("这场只聊天，不能改。要自己关工具，点新建。"),
+      screen.getByText(/这场只聊天.*不能改工具、信封或内置技能/),
     ).toBeTruthy();
   });
 

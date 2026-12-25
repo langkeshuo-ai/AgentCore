@@ -1,9 +1,11 @@
 /** Official recipes are catalogs, not editors. 极简 is picked in the composer. */
 
-export const OFFICIAL_STANDARD_READONLY = "标准不能改。要自己关工具，点新建。";
-export const OFFICIAL_FULL_READONLY = "完整不能改。要自己关工具，点新建。";
+export const OFFICIAL_STANDARD_READONLY =
+  "「标准」是只读官方模板。要改工具、信封或内置技能，请新建自己的方案；新方案从标准开始。";
+export const OFFICIAL_FULL_READONLY =
+  "「完整」是只读官方模板。要改工具、信封或内置技能，请新建自己的方案；新方案从标准开始，不复制完整配置。";
 export const OFFICIAL_CHAT_READONLY =
-  "这场只聊天，不能改。要自己关工具，点新建。";
+  "这场只聊天，不能改工具、信封或内置技能。要配置，请新建自己的方案（从标准开始）。";
 
 const PICKER_BLURB: Record<string, string> = {
   standard: "能改文件、跑命令、上网。",

@@ -4,7 +4,10 @@ vi.mock("electron", () => ({
   app: { exit: vi.fn() },
 }));
 
-import { isTransientNetworkError } from "../process-safety-net";
+import {
+  handleSafetyNetError,
+  isTransientNetworkError,
+} from "../process-safety-net";
 
 describe("isTransientNetworkError", () => {
   it("matches Chromium net::ERR_CONNECTION_CLOSED", () => {
@@ -54,5 +57,26 @@ describe("isTransientNetworkError", () => {
         Object.assign(new Error("disk"), { code: "ENOENT" }),
       ),
     ).toBe(false);
+  });
+
+  it("never logs through a broken stderr pipe while ignoring EPIPE", () => {
+    const epipe = Object.assign(new Error("EPIPE: broken pipe, write"), {
+      code: "EPIPE",
+    });
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {
+      throw epipe;
+    });
+    try {
+      expect(() => {
+        for (let index = 0; index < 1_000; index += 1) {
+          handleSafetyNetError("uncaughtException", epipe);
+          handleSafetyNetError("unhandledRejection", epipe);
+        }
+      }).not.toThrow();
+      expect(() => process.emit("uncaughtException", epipe)).not.toThrow();
+      expect(consoleError).not.toHaveBeenCalled();
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 });

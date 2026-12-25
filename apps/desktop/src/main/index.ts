@@ -41,6 +41,7 @@ import {
   registerFloatWindowIpc,
 } from "./float-window";
 import { registerFsIpc, sweepOpenTempOrphans } from "./fs-service";
+import { registerGitHubIpc } from "./github-service";
 import { registerHostIpc } from "./host-service";
 import {
   registerLocalCliIpc,
@@ -52,6 +53,7 @@ import {
 } from "./local-runtime/constants";
 import { LocalRuntime } from "./local-runtime/owner";
 import { localRuntimeEnabled, localRuntimeRoot } from "./local-runtime/startup";
+import { registerLocalSkillsIpc } from "./local-skills-service";
 import {
   registerLocalStoreIpc,
   sweepOrphanLocalStoreFiles,
@@ -467,6 +469,8 @@ app
     registerAppProtocol();
     registerLogIpc();
     registerDeviceIdentityIpc();
+    registerGitHubIpc();
+    registerLocalSkillsIpc();
     registerFsIpc();
     registerSidecarIpc();
     registerOutboxIpc();

@@ -2,17 +2,17 @@ import { EnvelopeSwitchList } from "@/components/tools/EnvelopeSwitchList";
 import { ToolSwitchList } from "@/components/tools/ToolSwitchList";
 import { AssemblyOverview } from "@/pages/toolbox/AssemblyOverview";
 import { GuidelinesPage } from "@/pages/toolbox/GuidelinesPage";
-import { SkillConfigSection } from "@/pages/toolbox/SkillConfigSection";
-import { APP_PATHS } from "@/pages/toolbox/manual/paths";
+import { LocalSkillsSection } from "@/pages/toolbox/LocalSkillsSection";
 import { McpRoute } from "@/pages/toolbox/mcp/McpPage";
 import { useEditingAssembly } from "@/pages/toolbox/useEditingAssembly";
 import { useEffect } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 
 /**
  * One scroll for the assembly editor. Name chips and copy actions stick.
- * Model lives in the composer; tools, envelopes, prompts, and plugs follow.
- * No page filter: the lists are short, and folder prompts open with the folder.
+ * Model lives in the composer; tools, envelopes, prompts (including the single
+ * official-skill control surface), and plugs follow. Low-frequency read-only
+ * lists stay folded until requested.
  */
 export function AssemblyShelfPage() {
   const { hash } = useLocation();
@@ -41,12 +41,6 @@ export function AssemblyShelfPage() {
               {names}
               <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-x-3 gap-y-2">
                 {actions}
-                <Link
-                  to={APP_PATHS.toolbox.market}
-                  className="inline-flex h-8 shrink-0 items-center text-sm text-muted-foreground transition-colors hover:text-foreground"
-                >
-                  市场
-                </Link>
               </div>
             </div>
           </div>
@@ -79,6 +73,7 @@ export function AssemblyShelfPage() {
             <EnvelopeSwitchList
               key={boardKey}
               heading="信封"
+              defaultOpen={hash === "#envelope"}
               layout="cards"
               scope={conversationId ? "conversation" : "draft"}
               conversationId={conversationId ?? undefined}
@@ -90,7 +85,9 @@ export function AssemblyShelfPage() {
             />
           </section>
           <section id="skills" className="scroll-mt-24">
-            <SkillConfigSection />
+            <div id="local-skills" className="scroll-mt-24">
+              <LocalSkillsSection defaultOpen={hash === "#local-skills"} />
+            </div>
           </section>
           <section id="prompts" className="scroll-mt-24">
             <GuidelinesPage />
