@@ -148,4 +148,15 @@ describe("installer-feed", () => {
       filename: "AgentCore-0.9.1-win-x64.exe",
     });
   });
+
+  it("rejects unsafe feed versions before building filenames or URLs", () => {
+    expect(installerFilename("../evil", "win32")).toBeNull();
+    expect(installerFilename("1.2.3/../../evil", "win32")).toBeNull();
+    expect(installerFilename("1.2.3\\evil", "darwin")).toBeNull();
+    expect(resolveInstallerArtifact("../../evil", "win32", null)).toBeNull();
+    expect(
+      resolveInstallerArtifact("1.2.3/../../evil", "darwin", null),
+    ).toBeNull();
+    expect(resolveInstallerArtifact("1.2.3", "win32", null)).not.toBeNull();
+  });
 });

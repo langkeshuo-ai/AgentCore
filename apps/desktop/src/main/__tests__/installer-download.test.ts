@@ -104,3 +104,103 @@ describe("downloadHttpToFile sha512 verification", () => {
     expect(existsSync(dest)).toBe(true);
   });
 });
+
+describe("installer-download", () => {
+  let dir = "";
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    dir = mkdtempSync(join(tmpdir(), "agentcore-installer-"));
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("writes a complete body and reports progress", async () => {
+    fetchMock.mockResolvedValue(
+      new Response("abcdef", {
+        status: 200,
+        headers: { "content-length": "6" },
+      }),
+    );
+    const dest = join(dir, "installer.exe");
+    const progress: number[] = [];
+
+    const result = await downloadHttpToFile({
+      url: "https://example.invalid/installer.exe",
+      destPath: dest,
+      minBytes: 1,
+      onProgress: (p) => progress.push(p.transferred),
+    });
+
+    expect(result).toEqual({ transferred: 6, total: 6 });
+    expect(readFileSync(dest, "utf8")).toBe("abcdef");
+    expect(progress).toEqual([6]);
+  });
+
+  it("rejects a truncated body when Content-Length does not match", async () => {
+    fetchMock.mockResolvedValue(
+      new Response("abc", {
+        status: 200,
+        headers: { "content-length": "10" },
+      }),
+    );
+    const dest = join(dir, "installer.exe");
+
+    await expect(
+      downloadHttpToFile({
+        url: "https://example.invalid/installer.exe",
+        destPath: dest,
+        minBytes: 1,
+      }),
+    ).rejects.toThrow(/不完整/);
+    expect(existsSync(dest)).toBe(false);
+  });
+
+  it("rejects an HTML error page disguised as an installer", async () => {
+    fetchMock.mockResolvedValue(
+      new Response("<html>rate limited</html>", {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" },
+      }),
+    );
+    const dest = join(dir, "installer.exe");
+
+    await expect(
+      downloadHttpToFile({
+        url: "https://example.invalid/installer.exe",
+        destPath: dest,
+        minBytes: 1,
+      }),
+    ).rejects.toThrow(/网页/);
+    expect(existsSync(dest)).toBe(false);
+  });
+
+  it("times out when the body stalls and removes the partial file", async () => {
+    fetchMock.mockResolvedValue(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array([1, 2, 3]));
+          },
+        }),
+        {
+          status: 200,
+          headers: { "content-length": "10" },
+        },
+      ),
+    );
+    const dest = join(dir, "installer.exe");
+
+    await expect(
+      downloadHttpToFile({
+        url: "https://example.invalid/installer.exe",
+        destPath: dest,
+        minBytes: 1,
+        idleTimeoutMs: 10,
+      }),
+    ).rejects.toThrow(/超时/);
+    expect(existsSync(dest)).toBe(false);
+  });
+});

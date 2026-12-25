@@ -171,6 +171,7 @@ const updaterApi: UpdaterApi = {
   check: async () => {},
   download: async () => {},
   openInstaller: async () => {},
+  installNow: async () => {},
   getStatus: async () => ({
     phase: "unsupported",
     autoInstallCapable: false,

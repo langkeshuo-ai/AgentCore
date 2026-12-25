@@ -33,19 +33,30 @@ export function desktopLatestJsonUrl(channel: DesktopReleaseChannel): string {
   return `${desktopFeedBase(channel)}/latest.json`;
 }
 
+/**
+ * 版本号会进入文件名与 URL；只接受 semver 风格的安全字符，拒绝路径分隔符与 `..`，
+ * 防止 feed 里的恶意 version 把安装包写到 Downloads 之外。
+ */
+export function isSafeDesktopVersion(version: string): boolean {
+  const ver = version.trim();
+  if (!ver || ver.length > 64) return false;
+  if (ver.includes("..")) return false;
+  return /^[0-9A-Za-z][0-9A-Za-z.+-]*$/.test(ver);
+}
+
 export function installerFilename(
   version: string,
   platform: string,
 ): string | null {
   const ver = version.trim();
-  if (!ver) return null;
+  if (!isSafeDesktopVersion(ver)) return null;
   if (platform === "darwin") return `AgentCore-${ver}-mac-arm64.dmg`;
   if (platform === "win32") return `AgentCore-${ver}-win-x64.exe`;
   return null;
 }
 
 export function githubInstallerUrl(version: string, filename: string): string {
-  return `https://github.com/${GITHUB_RELEASES_REPO}/releases/download/v${version}/${filename}`;
+  return `https://github.com/${GITHUB_RELEASES_REPO}/releases/download/v${encodeURIComponent(version)}/${encodeURIComponent(filename)}`;
 }
 
 function nonEmpty(value: unknown): string | null {
@@ -96,8 +107,9 @@ export function resolveInstallerArtifact(
   latest: LatestDesktopJson | null,
 ): { url: string; filename: string; sha512?: string } | null {
   const ver = version.trim();
+  if (!isSafeDesktopVersion(ver)) return null;
   const fallbackName = installerFilename(ver, platform);
-  if (!ver || !fallbackName) return null;
+  if (!fallbackName) return null;
 
   const filename = safeInstallerFilename(
     latestFilenameForPlatform(latest, platform),

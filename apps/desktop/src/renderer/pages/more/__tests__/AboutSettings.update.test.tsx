@@ -35,6 +35,7 @@ beforeEach(() => {
     openUpdateDialog: vi.fn(),
     check: vi.fn(() => Promise.resolve()),
     install: vi.fn(() => Promise.resolve()),
+    installNow: vi.fn(() => Promise.resolve()),
   });
 });
 
@@ -79,14 +80,59 @@ describe("AboutSettings software update", () => {
     expect(screen.getByRole("button", { name: "查看更新" })).toBeTruthy();
   });
 
-  it("shows 打开安装包 when downloaded", async () => {
+  it("shows auto-install copy when a version is available on capable platforms", async () => {
+    useUpdatesStore.setState({
+      status: {
+        phase: "available",
+        version: "0.7.0",
+        autoInstallCapable: true,
+      },
+    });
+    render(
+      <MemoryRouter>
+        <AboutSettings />
+      </MemoryRouter>,
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByText(/发现新版本 0\.7\.0，确认后下载更新/),
+      ).toBeTruthy();
+    });
+  });
+
+  it("shows 立即重启并安装 when auto update is downloaded", async () => {
+    const installNow = vi.fn(() => Promise.resolve());
+    useUpdatesStore.setState({
+      installNow,
+      status: {
+        phase: "downloaded",
+        version: "0.7.0",
+        installMode: "auto",
+        autoInstallCapable: true,
+      },
+    });
+    render(
+      <MemoryRouter>
+        <AboutSettings />
+      </MemoryRouter>,
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "立即重启并安装" }),
+      ).toBeTruthy();
+    });
+    expect(screen.getByText(/重启应用即可自动安装/)).toBeTruthy();
+  });
+
+  it("shows 打开安装包 when manual installer is downloaded", async () => {
     const install = vi.fn(() => Promise.resolve());
     useUpdatesStore.setState({
       install,
       status: {
         phase: "downloaded",
         version: "0.7.0",
-        autoInstallCapable: true,
+        installMode: "manual",
+        autoInstallCapable: false,
       },
     });
     render(
