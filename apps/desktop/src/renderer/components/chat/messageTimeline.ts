@@ -36,6 +36,27 @@ const KIND_ORDER: Record<TimelineItem["kind"], number> = {
 export const memoryAnchorTime = (update: MemoryUpdate): string =>
   update.anchorAt ?? update.createdAt;
 
+type MessageTimelineItem = Extract<TimelineItem, { kind: "message" }>;
+
+/**
+ * 流式性能：消息对象不可变（store 每次只替换尾条），按对象身份缓存时间线项，
+ * 避免每个 delta 都对全部历史消息重新 Date.parse + 分配新 item。
+ */
+const messageItemCache = new WeakMap<Message, MessageTimelineItem>();
+
+function messageTimelineItem(msg: Message): MessageTimelineItem {
+  const cached = messageItemCache.get(msg);
+  if (cached) return cached;
+  const item: MessageTimelineItem = {
+    kind: "message",
+    at: Date.parse(msg.createdAt) || 0,
+    key: `m:${msg.id}`,
+    msg,
+  };
+  messageItemCache.set(msg, item);
+  return item;
+}
+
 /**
  * 把消息、后台云端任务、常驻用户规则配额卡并成一条时间线。
  *
@@ -53,25 +74,13 @@ export function mergeTimeline(
   const anchoredCount = quotaUpdates.length + presetChanges.length;
   if (tasks.length === 0 && anchoredCount === 0) {
     return insertCompactionDivider(
-      messages.map((msg) => ({
-        kind: "message" as const,
-        at: Date.parse(msg.createdAt) || 0,
-        key: `m:${msg.id}`,
-        msg,
-      })),
+      messages.map(messageTimelineItem),
       compactedThrough,
     );
   }
 
   const base: TimelineItem[] = [
-    ...messages.map(
-      (msg): TimelineItem => ({
-        kind: "message",
-        at: Date.parse(msg.createdAt) || 0,
-        key: `m:${msg.id}`,
-        msg,
-      }),
-    ),
+    ...messages.map(messageTimelineItem),
     ...tasks.map(
       (job): TimelineItem => ({
         kind: "task",

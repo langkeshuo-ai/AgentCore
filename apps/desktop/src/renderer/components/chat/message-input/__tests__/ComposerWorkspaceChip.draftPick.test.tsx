@@ -49,6 +49,11 @@ const sharedWithMe = vi.hoisted(() => ({
   value: [] as FolderMeta[],
 }));
 
+const deployment = vi.hoisted(() => ({ local: false }));
+vi.mock("@/hooks/useLocalDeployment", () => ({
+  useLocalDeployment: () => deployment.local,
+}));
+
 vi.mock("@/hooks/useConversations", () => ({
   useGroupedConversations: () => ({ data: grouped.value }),
   getConversations: () => grouped.value.conversations,
@@ -177,6 +182,7 @@ beforeEach(() => {
   grouped.value = { folders: [], conversations: [] };
   sharedWithMe.value = [];
   setHasLocalDisk(true);
+  deployment.local = false;
   setComposerChannelPreference("cloud");
   useFoldersStore.setState({ draftWorkspaceIntent: { kind: "quick_cloud" } });
   vi.mocked(pickLocalFolderRoot).mockReset();
@@ -209,6 +215,14 @@ describe("DraftChip pick view · 选地方", () => {
       expect(menu.queryByRole("button", { name: buried })).toBeNull();
     }
     expect(menu.queryByText("在「我的文件」里新建文件夹")).toBeNull();
+  });
+
+  it("本地部署的无文件夹工作区不承诺关机或手机续接", () => {
+    deployment.local = true;
+    const menu = within(openPicker());
+    expect(menu.getByRole("button", { name: /应用工作区/ })).toBeTruthy();
+    expect(menu.getByText("不选工作文件夹")).toBeTruthy();
+    expect(menu.queryByText("关电脑、手机网页也能接着改")).toBeNull();
   });
 
   // 防回潮：第一屏文案曾抄设计文档，把实现词漏给用户。

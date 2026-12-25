@@ -5,11 +5,10 @@ import { visibleMessageText } from "@/lib/errors";
 import {
   NO_ACTIVE_MESSAGES,
   runtimeOf,
-  useActiveUserTurnCount,
   useConversationStore,
 } from "@/stores/conversation";
 import { ListTree, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 /**
  * 对话大纲 / 回合导航 (对话基础功能补齐) — a floating table-of-contents over the *loaded*
@@ -22,11 +21,20 @@ import { useEffect, useMemo, useRef, useState } from "react";
  * Scope: loaded window only (same window 会话内查找 sees) — deep-history outline would need
  * paging and is intentionally out of scope for this control.
  */
-export function ConversationOutline() {
-  const userTurnCount = useActiveUserTurnCount();
-  const focusMessage = useConversationStore((s) => s.focusMessage);
+export const ConversationOutline = memo(function ConversationOutline() {
   const conversationId = useChatPaneId();
   const paneKey = useChatPaneSliceKey();
+  // 流式性能：只判断「是否 ≥2 个用户回合」（从尾部找到第 2 条即停），
+  // 不在每个 delta 上全量统计消息；展开后列表仍从 messages 现算。
+  const hasEnoughTurns = useConversationStore((s) => {
+    const msgs = runtimeOf(s, paneKey).messages;
+    let n = 0;
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role === "user" && ++n >= 2) return true;
+    }
+    return false;
+  });
+  const focusMessage = useConversationStore((s) => s.focusMessage);
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const messages = useConversationStore((s) => {
@@ -61,7 +69,7 @@ export function ConversationOutline() {
     };
   }, [open]);
 
-  if (userTurnCount < 2) return null;
+  if (!hasEnoughTurns) return null;
 
   const jump = (id: string) => {
     focusMessage(id, conversationId);
@@ -117,4 +125,4 @@ export function ConversationOutline() {
       </SimpleTooltip>
     </div>
   );
-}
+});

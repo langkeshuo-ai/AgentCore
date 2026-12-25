@@ -54,6 +54,8 @@ class RunPlanRunEntry(WirePayload):
     group: str | None = absent()
     round: int | None = absent()
     replaces_run_id: str | None = absent()
+    # Immutable dispatch grouping; absent on legacy runs, never an execution/authority id.
+    dispatch_batch_id: str | None = absent()
 
 
 class RunPlanAct(WirePayload):

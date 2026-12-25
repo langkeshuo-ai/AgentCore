@@ -62,8 +62,15 @@ async def test_resolve_delegate_target_desk_and_memory(
     listed = await FoldersTool().execute({"action": "list"}, ceo_ctx)
     assert listed.success
     assert listed.display == {"count": 3}
-    for folder_id in ("folder_alpha", "folder_beta"):
-        assert f"`{folder_id}`" in listed.output
+    assert listed.output.split("\n", 1)[0] == "共 3 个文件夹："
+    for expected in (
+        "- Birth Desk  `birth_f`",
+        "- 产品/Alpha App  `folder_alpha`",
+        "- 产品/Beta App  `folder_beta`",
+    ):
+        assert expected in listed.output.splitlines()
+    assert "created_at" not in listed.output
+    assert "owner_user_id" not in listed.output
 
     # Nested roster: the full path resolves, and so does the unambiguous suffix.
     resolved = await FoldersTool().execute({"action": "resolve", "path": "产品/Alpha App"}, ceo_ctx)

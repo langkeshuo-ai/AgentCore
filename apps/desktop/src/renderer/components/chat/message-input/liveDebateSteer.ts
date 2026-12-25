@@ -11,7 +11,6 @@ import {
   projectRuntime,
   useExecutionStore,
 } from "@/stores/execution";
-import { useMemo } from "react";
 
 /** 辩论进行中主框占位：对这场说话，不是开新回合 / 插 CEO。 */
 export const COMPOSER_DEBATE_STEER_PLACEHOLDER = "对这场说话，下一轮生效…";
@@ -54,9 +53,12 @@ export function useLiveDebateSteer(): boolean {
   const lastKey = useConversationStore((s) =>
     lastAssistantProjectionId(runtimeOf(s, paneKey).messages),
   );
-  const rt = useExecutionStore((s) =>
-    conversationId && lastKey ? s.byId[lastKey] : undefined,
-  );
-  const execution = useMemo(() => (rt ? projectRuntime(rt) : null), [rt]);
-  return isLiveUnsettledDebate(execution);
+  // 流式性能：selector 直接返回布尔值（而不是整份 ExecutionRuntime），
+  // 这样 run 帧刷新 rt 身份时，非辩论回合不会把整个 TurnComposer 一起重渲染。
+  return useExecutionStore((s) => {
+    if (!conversationId || !lastKey) return false;
+    const rt = s.byId[lastKey];
+    if (!rt) return false;
+    return isLiveUnsettledDebate(projectRuntime(rt));
+  });
 }

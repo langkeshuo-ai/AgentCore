@@ -14,7 +14,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const { pending } = vi.hoisted(() => ({
   pending: vi.fn(() => [{ id: "approval" }]),
 }));
-vi.mock("@/stores/interactions", () => ({ usePendingApprovals: pending }));
+vi.mock("@/stores/interactions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/stores/interactions")>()),
+  usePendingApprovals: pending,
+}));
 vi.mock("@/components/chat/ApprovalPrompt", () => ({
   ApprovalPrompt: () => <div>approval:{useChatPaneId()}</div>,
 }));
@@ -74,25 +77,25 @@ beforeEach(() => {
 });
 
 describe("SidePanelSurfaceBody owner scope", () => {
-  it("keeps an explicitly opened workspace attached to its selected task", () => {
+  it("keeps an explicitly opened workspace attached to its selected task", async () => {
     useSidePanelStore.getState().showWorkspace("owner");
     render(<SidePanelSurfaceBody tabId={WORKSPACE_TAB_ID} />);
-    expect(screen.getByText("workspace:owner")).toBeTruthy();
+    expect(await screen.findByText("workspace:owner")).toBeTruthy();
   });
 
-  it("resolves a changes deep link from its message rather than chat focus", () => {
+  it("resolves a changes deep link from its message rather than chat focus", async () => {
     useSidePanelStore.getState().showChanges("answer");
     render(<SidePanelSurfaceBody tabId={CHANGES_TAB_ID} />);
-    expect(screen.getByText("changes:owner")).toBeTruthy();
+    expect(await screen.findByText("changes:owner")).toBeTruthy();
   });
 
-  it("does not fall back to another chat for an explicitly empty changes owner", () => {
+  it("does not fall back to another chat for an explicitly empty changes owner", async () => {
     useSidePanelStore.getState().showChanges(null, null);
     render(<SidePanelSurfaceBody tabId={CHANGES_TAB_ID} />);
-    expect(screen.getByText("changes:")).toBeTruthy();
+    expect(await screen.findByText("changes:")).toBeTruthy();
     expect(screen.queryByText("changes:other")).toBeNull();
   });
-  it("reads a captured endpoint instead of the globally focused chat", () => {
+  it("reads a captured endpoint instead of the globally focused chat", async () => {
     useSidePanelStore.setState({
       tabs: [
         {
@@ -107,10 +110,10 @@ describe("SidePanelSurfaceBody owner scope", () => {
       ],
     });
     render(<SidePanelSurfaceBody tabId="endpoint" />);
-    expect(screen.getByText("owner answer")).toBeTruthy();
+    expect(await screen.findByText("owner answer")).toBeTruthy();
   });
 
-  it("reads both messages of a captured simple turn", () => {
+  it("reads both messages of a captured simple turn", async () => {
     useSidePanelStore.setState({
       tabs: [
         {
@@ -125,11 +128,11 @@ describe("SidePanelSurfaceBody owner scope", () => {
       ],
     });
     render(<SidePanelSurfaceBody tabId="simple" />);
-    expect(screen.getByText("owner question")).toBeTruthy();
-    expect(screen.getByText("owner answer")).toBeTruthy();
+    expect(await screen.findByText("owner question")).toBeTruthy();
+    expect(await screen.findByText("owner answer")).toBeTruthy();
   });
 
-  it("keeps a run float's approval strip in the same owner scope", () => {
+  it("keeps a run float's approval strip in the same owner scope", async () => {
     useSidePanelStore.setState({
       tabs: [
         {
@@ -143,8 +146,8 @@ describe("SidePanelSurfaceBody owner scope", () => {
       ],
     });
     render(<SidePanelSurfaceBody tabId="run" showApprovals />);
-    expect(screen.getByText("run:owner")).toBeTruthy();
-    expect(screen.getByText("approval:owner")).toBeTruthy();
+    expect(await screen.findByText("run:owner")).toBeTruthy();
+    expect(await screen.findByText("approval:owner")).toBeTruthy();
     expect(pending).toHaveBeenLastCalledWith("owner");
   });
 });

@@ -14,12 +14,21 @@ const PACKAGED_NATIVE_DEPS = ["embedded-postgres", "node-pty"] as const;
 const packageDir = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const pkg = JSON.parse(
   readFileSync(join(packageDir, "package.json"), "utf8"),
-) as { dependencies?: Record<string, string> };
+) as {
+  dependencies?: Record<string, string>;
+  optionalDependencies?: Record<string, string>;
+};
 
 describe("desktop production deps", () => {
-  it("only lists native modules that must exist on disk in the packaged app", () => {
+  it("only lists runtime modules that must exist on disk in the packaged app", () => {
     expect(Object.keys(pkg.dependencies ?? {}).sort()).toEqual(
       [...PACKAGED_NATIVE_DEPS].sort(),
     );
+  });
+
+  it("keeps the Windows PostgreSQL binary package on the wrapper version", () => {
+    expect(pkg.optionalDependencies).toEqual({
+      "@embedded-postgres/windows-x64": pkg.dependencies?.["embedded-postgres"],
+    });
   });
 });

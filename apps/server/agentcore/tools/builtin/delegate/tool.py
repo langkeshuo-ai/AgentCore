@@ -458,6 +458,7 @@ class DelegateTool:
             tasks_raw,
             valid_tools=valid_tools,
             id_prefix=prefix,
+            dispatch_batch_id=prefix,
             parent_run_id=host_captain_run_id or self._captain_run_id,
             depth=self._depth + 1,
             complexity_hint=complexity_hint,

@@ -286,11 +286,11 @@ describe("BrowserPanel", () => {
     expect(closeMock).not.toHaveBeenCalled();
   });
 
-  it("hydrates server sessions into tabs and activates them over blank", async () => {
+  async function renderServerPage(sessionId: string) {
     listMock.mockResolvedValue({
       sessions: [
         {
-          sessionId: "sess-abc",
+          sessionId,
           conversationId: "conv-1",
           hostKind: "sandbox",
           control: "agent",
@@ -299,84 +299,64 @@ describe("BrowserPanel", () => {
           lastUsed: 1,
         },
       ],
-      activeSessionId: "sess-abc",
+      activeSessionId: sessionId,
     });
     renderPanel(<BrowserPanel conversationId="conv-1" liveAvailable={false} />);
     await waitFor(() => {
+      expect(listMock).toHaveBeenCalledWith("conv-1");
       const pages = useBrowserSessionsStore.getState().pagesFor("conv-1");
-      expect(pages.some((p) => p.serverSessionId === "sess-abc")).toBe(true);
+      expect(pages.some((p) => p.serverSessionId === sessionId)).toBe(true);
       expect(useBrowserSessionsStore.getState().activePageId).toBe(
-        "browser-server:sess-abc",
+        `browser-server:${sessionId}`,
       );
     });
+    expect(closeMock).not.toHaveBeenCalled();
+  }
+
+  it("hydrates server sessions into tabs and activates them over blank", async () => {
+    await renderServerPage("sess-abc");
   });
 
   it("closes a server page with DELETE then removes it", async () => {
     const api = mockBrowserApi();
     window.browserApi = api;
-    listMock.mockResolvedValue({ sessions: [], activeSessionId: null });
-    renderPanel(<BrowserPanel conversationId="conv-1" liveAvailable={false} />);
-    useBrowserSessionsStore.setState((s) => ({
-      pages: [
-        ...s.pages,
-        {
-          id: "browser-server:sess-1",
-          url: "",
-          title: "浏览器 · sandbox · sess-1",
-          conversationId: "conv-1",
-          serverSessionId: "sess-1",
-          hostKind: "sandbox",
-          control: "agent",
-        },
-      ],
-      activePageId: "browser-server:sess-1",
-    }));
-
-    const closeBtn = await screen.findByLabelText(
-      /关闭 浏览器 · sandbox · sess-1/,
+    let finishDelete!: () => void;
+    closeMock.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishDelete = resolve;
+      }),
     );
-    fireEvent.click(closeBtn);
+    await renderServerPage("sess-1");
+    const closeLabel = "关闭 浏览器 · sandbox · sess-1";
+    fireEvent.click(screen.getByLabelText(closeLabel));
 
     expect(api.close).toHaveBeenCalledWith("sess-1");
-    await waitFor(() => {
-      expect(closeMock).toHaveBeenCalledWith("conv-1", "sess-1");
-    });
-    await waitFor(() => {
-      expect(
-        useBrowserSessionsStore
-          .getState()
-          .pagesFor("conv-1")
-          .some((p) => p.serverSessionId === "sess-1"),
-      ).toBe(false);
-    });
+    expect(closeMock).toHaveBeenCalledWith("conv-1", "sess-1");
+    expect(screen.getByLabelText(closeLabel)).toBeTruthy();
+
+    await act(async () => finishDelete());
+    expect(
+      useBrowserSessionsStore
+        .getState()
+        .pagesFor("conv-1")
+        .some((p) => p.serverSessionId === "sess-1"),
+    ).toBe(false);
+    expect(screen.queryByLabelText(closeLabel)).toBeNull();
+    expect(notifyMock).not.toHaveBeenCalled();
   });
 
   it("keeps server page locally when DELETE fails", async () => {
-    closeMock.mockRejectedValue(new Error("nope"));
-    renderPanel(<BrowserPanel conversationId="conv-1" liveAvailable={false} />);
-    useBrowserSessionsStore.setState((s) => ({
-      pages: [
-        ...s.pages,
-        {
-          id: "browser-server:sess-2",
-          url: "",
-          title: "浏览器 · sandbox · sess-2",
-          conversationId: "conv-1",
-          serverSessionId: "sess-2",
-          hostKind: "sandbox",
-          control: "agent",
-        },
-      ],
-      activePageId: "browser-server:sess-2",
-    }));
+    const error = new Error("nope");
+    closeMock.mockRejectedValue(error);
+    await renderServerPage("sess-2");
+    const closeLabel = "关闭 浏览器 · sandbox · sess-2";
+    fireEvent.click(screen.getByLabelText(closeLabel));
 
-    fireEvent.click(
-      await screen.findByLabelText(/关闭 浏览器 · sandbox · sess-2/),
-    );
-
+    expect(closeMock).toHaveBeenCalledWith("conv-1", "sess-2");
     await waitFor(() => {
-      expect(closeMock).toHaveBeenCalledWith("conv-1", "sess-2");
+      expect(notifyMock).toHaveBeenCalledWith(error, "关闭浏览器会话失败");
     });
+    expect(screen.getByLabelText(closeLabel)).toBeTruthy();
     expect(
       useBrowserSessionsStore
         .getState()

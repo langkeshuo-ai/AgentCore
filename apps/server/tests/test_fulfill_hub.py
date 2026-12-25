@@ -466,11 +466,16 @@ async def test_rooted_op_ignores_the_pin():
     assert (await holder.get())["type"] == "workspace_op_required"
 
 
-async def test_seen_recently_remembers_a_device_that_just_dropped():
+async def test_seen_recently_remembers_a_device_that_just_dropped(monkeypatch):
     """The reconnect blind window: hub empty, machine still very much there."""
+    from types import SimpleNamespace
+
+    monkeypatch.setattr("agentcore.fulfill.hub.time", SimpleNamespace(monotonic=lambda: 100.0))
     hub = FulfillerHub()
     session = hub.register("u1", "d1", caps=["workspace"], roots=["r1"])
     assert hub.seen_recently("u1", device_id="d1") is True
+    assert hub.seen_recently("u1", device_id="d1", within=0.0) is True
+    assert hub.seen_recently("u1", within=0.0) is True
 
     hub.unregister(session)
     assert hub.find("u1", root_id="r1", channel="workspace") is None

@@ -553,13 +553,37 @@ export function selectVisibleColdResumes(args: {
 }): PendingResume[] {
   const { conversationId, byId, pausedPending, messages } = args;
   const recoveryState = args.recoveryState ?? "unresolved";
-  const journalSettledIds = settledColdIdsFromEvents(
-    collectMessageJournalEvents(messages),
-  );
-  const priorUser = [...messages].reverse().find((m) => m.role === "user");
   const pausedForConv = pausedPending.filter(
     (p) => p.conversationId === conversationId,
   );
+  // 性能：没有任何本会话候选冷恢复项时直接返回，避免每次 store 更新都扫全部
+  // 消息 journal 事件（collectMessageJournalEvents 会复制所有事件）。
+  let hasCandidate = pausedForConv.some((p) => isColdResumeKind(p.kind));
+  if (!hasCandidate) {
+    for (const entry of byId.values()) {
+      if (
+        entry.conversationId === conversationId &&
+        (entry.status === "pending" || entry.status === "submitting") &&
+        isColdResumeKind(entry.kind) &&
+        entry.id &&
+        entry.payload
+      ) {
+        hasCandidate = true;
+        break;
+      }
+    }
+  }
+  if (!hasCandidate) return [];
+  const journalSettledIds = settledColdIdsFromEvents(
+    collectMessageJournalEvents(messages),
+  );
+  let priorUser: (typeof messages)[number] | undefined;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === "user") {
+      priorUser = messages[i];
+      break;
+    }
+  }
 
   const covered = new Set<string>();
   const out: PendingResume[] = [];

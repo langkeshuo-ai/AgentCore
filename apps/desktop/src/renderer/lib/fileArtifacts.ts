@@ -281,11 +281,16 @@ export function splitExportedSources(artifacts: FileArtifact[]): {
   };
 }
 
+/** process 数组按不可变替换缓存（流式期间历史消息的 process 引用不变）。 */
+const processArtifactsCache = new WeakMap<ProcessStep[], FileArtifact[]>();
+
 /** 单聊：从内联过程时间线（message.process）抽成功的文件变更（「查看改动」旁路）。 */
 export function fileArtifactsFromProcess(
   process: ProcessStep[] | undefined,
 ): FileArtifact[] {
   if (!process?.length) return [];
+  const cached = processArtifactsCache.get(process);
+  if (cached) return cached;
   const out: FileArtifact[] = [];
   for (const step of process) {
     if (step.kind !== "tool") continue;
@@ -302,7 +307,9 @@ export function fileArtifactsFromProcess(
     );
     if (a) out.push(a);
   }
-  return dedupe(out);
+  const result = dedupe(out);
+  processArtifactsCache.set(process, result);
+  return result;
 }
 
 /** 多 Agent：从团队执行快照各 agent（含 CEO captain run）的 toolCalls 跨 worker 汇总。 */

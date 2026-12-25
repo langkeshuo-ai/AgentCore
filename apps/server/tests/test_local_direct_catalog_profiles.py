@@ -238,6 +238,45 @@ async def test_default_expansion_uses_direct_without_magpie(local, service):
     assert expanded.main == resolve.ModelSelection(DIRECT, "byok", "direct")
 
 
+async def test_custom_provider_without_model_does_not_hide_magpie_catalog_current(
+    local, monkeypatch
+):
+    from agentcore.db.repositories import UserRepository
+
+    providers, _, _ = local
+    providers[:] = [_provider(vendor="custom")]
+
+    def credentials(row, user_id):
+        assert row.user_id == user_id
+        return LLMCredentials(
+            api_key="fake-only",
+            base_url=row.base_url,
+            default_model="",
+            source="user",
+            provider_id=row.id,
+            vendor_id="custom",
+        )
+
+    monkeypatch.setattr(resolve, "_decrypt_provider", credentials)
+    monkeypatch.setattr(catalog, "_decrypt_provider", credentials)
+    monkeypatch.setattr(catalog, "_discover_provider_models", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        UserRepository,
+        "get_by_id",
+        AsyncMock(return_value=SimpleNamespace(
+            user_id="u1", default_assembly_id=model_profiles.system_profile_default_id()
+        )),
+    )
+
+    result = await catalog.resolve_model_catalog(None, "u1")
+
+    assert result.current.ref == f"@magpie/{OPAQUE}"
+    assert any(
+        entry.id == OPAQUE and entry.origin == "magpie" and entry.available
+        for entry in result.models
+    )
+
+
 async def test_never_selected_account_can_start_from_first_direct(local, service, monkeypatch):
     svc, _ = service
     monkeypatch.setattr(svc, "_default_id", AsyncMock(return_value=None))
@@ -254,6 +293,31 @@ async def test_never_selected_account_can_start_from_magpie(local, service, monk
     monkeypatch.setattr(svc, "_default_id", AsyncMock(return_value=None))
     expanded = await svc.expand("u1", None)
     assert expanded.main == resolve.ModelSelection(OPAQUE, "magpie")
+
+
+async def test_defaultless_account_still_requires_model_for_custom_provider(
+    local, service, monkeypatch
+):
+    svc, _ = service
+    providers, gateway, _ = local
+    providers[:] = [_provider(vendor="custom")]
+    monkeypatch.setattr(svc, "_default_id", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        resolve,
+        "_decrypt_provider",
+        lambda row, user_id: LLMCredentials(
+            api_key="fake-only",
+            base_url=row.base_url,
+            default_model="",
+            source="user",
+            provider_id=row.id,
+            vendor_id="custom",
+        ),
+    )
+
+    with pytest.raises(ValidationError, match="请为直连服务商明确选择模型"):
+        await svc.expand("u1", None)
+    gateway.models.assert_not_awaited()
 
 
 @pytest.mark.parametrize("explicit", [None, "missing-profile"])

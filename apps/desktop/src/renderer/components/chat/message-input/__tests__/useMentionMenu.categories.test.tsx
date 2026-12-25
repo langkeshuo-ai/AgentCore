@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 
+import { useConversationStore } from "@/stores/conversation";
+import { EMPTY_RUNTIME } from "@/stores/conversation/runtime";
+import { execRuntime, useExecutionStore } from "@/stores/execution";
 import { act, renderHook } from "@testing-library/react";
 import { useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
@@ -302,5 +305,53 @@ describe("useMentionMenu 二级目录", () => {
     expect(file?.items.map((i) => "relPath" in i && i.relPath)).toEqual([
       "a.ts",
     ]);
+  });
+
+  it("菜单关闭时不订阅 messages / execution.byId（流式更新不触发重渲染）", () => {
+    const prevConv = useConversationStore.getState();
+    const prevExec = useExecutionStore.getState();
+    try {
+      let renders = 0;
+      const { result } = renderHook(() => {
+        renders += 1;
+        return useMentionHarness("c1", "@");
+      });
+      const before = renders;
+      act(() => {
+        useConversationStore.setState({
+          byId: {
+            c1: {
+              ...EMPTY_RUNTIME,
+              messages: [
+                {
+                  id: "m1",
+                  role: "assistant",
+                  content: "stream",
+                  createdAt: "2026-01-01T00:00:00Z",
+                  executionId: null,
+                  isStreaming: true,
+                },
+              ],
+            },
+          },
+        });
+      });
+      act(() => {
+        useExecutionStore.setState({
+          byId: { m1: { ...execRuntime(useExecutionStore.getState(), null) } },
+        });
+      });
+      expect(renders).toBe(before);
+      act(() => {
+        result.current.mention.syncMention("@", 1);
+      });
+      expect(result.current.mention.menuMode).toBe("mention");
+    } finally {
+      useConversationStore.setState({
+        currentConversationId: prevConv.currentConversationId,
+        byId: prevConv.byId,
+      });
+      useExecutionStore.setState({ byId: prevExec.byId });
+    }
   });
 });

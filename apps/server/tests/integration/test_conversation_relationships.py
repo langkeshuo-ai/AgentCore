@@ -54,6 +54,79 @@ async def test_child_is_an_empty_durable_conversation_and_not_an_execution(clien
         assert persisted.parent_conversation_id == parent["id"]
 
 
+async def test_detach_side_chat_preserves_id_history_config_project_and_fifo(client, session_factory):
+    user_id = await register_and_login(client, "relation-detach")
+    folder = await client.post("/v1/folders", json={
+        "name": "项目", "mode": "local", "local_root_id": "detach-root",
+    })
+    assert folder.status_code == 201, folder.text
+    owner = await _create(client, folder_id=folder.json()["id"])
+    side = await _create(client, title="旁聊", parent_conversation_id=owner["id"],
+                         side_chat_owner_id=owner["id"], delegate_mode=True)
+    async with session_factory() as session:
+        message = Message(conversation_id=side["id"], role="user", content="保留历史")
+        queued = TurnQueueItem(queue_id="detach-queued", conversation_id=side["id"],
+                               user_id=user_id, position=1, content="仍待消费",
+                               engine="sidecar", local_root_id="detach-root",
+                               message_id="fixed-assistant", trace_id="fixed-trace")
+        session.add_all([message, queued])
+        await session.commit()
+        message_id = message.id
+    before = {model: await _count(session_factory, model)
+              for model in (Conversation, Message, TurnJournalRow, TurnQueueItem)}
+    for _ in range(2):
+        response = await client.post(f'/v1/conversations/{side["id"]}/detach-side-chat')
+        assert response.status_code == 200, response.text
+        assert response.json()["id"] == side["id"]
+        assert response.json()["parent_conversation_id"] is None
+        assert response.json()["side_chat_owner_id"] is None
+        assert response.json()["side_chat_saved"] is True
+    async with session_factory() as session:
+        persisted = await session.get(Conversation, side["id"])
+        assert persisted.folder_id == side["folder_id"]
+        assert persisted.local_container_root_id == side["local_container_root_id"]
+        assert persisted.title == "旁聊"
+        assert persisted.delegate_mode is True
+        assert persisted.assembly_id == side["assembly_id"]
+        assert persisted.deleted_at is None
+        assert (await session.get(Message, message_id)).content == "保留历史"
+        queued = await session.get(TurnQueueItem, "detach-queued")
+        assert (queued.conversation_id, queued.engine, queued.position,
+                queued.local_root_id, queued.message_id, queued.trace_id) == (
+                    side["id"], "sidecar", 1, "detach-root", "fixed-assistant", "fixed-trace")
+    for model, count in before.items():
+        assert await _count(session_factory, model) == count
+    grouped = await client.get("/v1/conversations/grouped")
+    assert grouped.status_code == 200, grouped.text
+    rows = grouped.json()["ungrouped"] + [
+        row for folder in grouped.json()["folders"] for row in folder["conversations"]
+    ]
+    assert any(row["id"] == side["id"] and row["side_chat_owner_id"] is None for row in rows)
+
+
+@pytest.mark.parametrize("shared_editor", [False, True])
+async def test_detach_side_chat_is_owner_only(client, new_client, session_factory, shared_editor):
+    await register_and_login(client, "relation-detach-owner")
+    folder = await client.post("/v1/folders", json={
+        "name": "共享项目", "mode": "local", "local_root_id": "detach-shared",
+    })
+    assert folder.status_code == 201, folder.text
+    owner = await _create(client, folder_id=folder.json()["id"])
+    side = await _create(client, side_chat_owner_id=owner["id"])
+    async with new_client() as other:
+        other_id = await register_and_login(other, "relation-detach-other")
+        if shared_editor:
+            async with session_factory() as session:
+                session.add(FolderMember(folder_id=folder.json()["id"], user_id=other_id,
+                                         role="editor", state="accepted"))
+                await session.commit()
+        response = await other.post(f'/v1/conversations/{side["id"]}/detach-side-chat')
+    assert response.status_code == 404, response.text
+    current = await client.get(f'/v1/conversations/{side["id"]}')
+    assert current.json()["side_chat_owner_id"] == owner["id"]
+    assert current.json()["side_chat_saved"] is False
+
+
 async def test_legacy_unrelated_rows_are_never_guessed_from_activity(client):
     await register_and_login(client, "relation-legacy")
     first = await _create(client, title="一")

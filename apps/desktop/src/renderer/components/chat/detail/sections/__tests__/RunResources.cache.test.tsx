@@ -1,8 +1,14 @@
-// @vitest-environment jsdom
 import { ResourceSection } from "@/components/chat/detail/sections/RunResources";
+// @vitest-environment jsdom
+import { TooltipProvider } from "@/components/ui/tooltip";
 import type { AgentState, RunNode } from "@/stores/execution";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render as rtlRender, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+function render(ui: ReactNode) {
+  return rtlRender(ui, { wrapper: TooltipProvider });
+}
 
 vi.mock("@/stores/disclosure", () => ({
   usePersistentDisclosure: (_key: string, initial: boolean) => [

@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
 /**
- * 输入区「统筹」：没这场写草稿；有这场 PATCH 这场。
+ * 输入区「优先委派」：没这场写草稿；有这场 PATCH 这场。
  */
 
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ChatPaneProvider } from "@/lib/chatPane";
 import {
   __resetComposerDelegateModeForTests,
   clearComposerDraftDelegateMode,
   getComposerDraftDelegateMode,
   setComposerDraftDelegateMode,
 } from "@/lib/composerDelegateMode";
+import { notifyError } from "@/lib/toast";
+import { useAuthStore } from "@/stores/auth";
 import { useConversationStore } from "@/stores/conversation";
 import {
   act,
@@ -63,19 +66,80 @@ beforeEach(() => {
   setMode.mockResolvedValue({ id: "c1", delegateMode: true });
   __resetComposerDelegateModeForTests();
   useConversationStore.setState({ currentConversationId: null });
+  useAuthStore.setState({ status: "loading", user: null });
+  vi.mocked(notifyError).mockClear();
 });
 
 afterEach(cleanup);
 
 describe("ComposerDelegateMode", () => {
+  it("ignores late failure after account identity changes", async () => {
+    let reject!: (error: Error) => void;
+    setMode.mockImplementation(
+      () =>
+        new Promise((_, fail) => {
+          reject = fail;
+        }),
+    );
+    conversations.rows = [{ id: "c1", delegateMode: false }];
+    useConversationStore.setState({ currentConversationId: "c1" });
+    renderChip();
+    fireEvent.click(screen.getByRole("switch", { name: "优先委派" }));
+    patch.mockClear();
+    vi.mocked(notifyError).mockClear();
+    await act(async () => {
+      useAuthStore.setState({ status: "unauthenticated", user: null });
+      reject(new Error("old account request"));
+    });
+    expect(patch).not.toHaveBeenCalled();
+    expect(notifyError).not.toHaveBeenCalled();
+  });
+
+  it("still rolls back a failed save after the same account profile refreshes", async () => {
+    const user = {
+      id: "A",
+      username: "a",
+      displayName: "A",
+      email: null,
+      emailVerifiedAt: null,
+      role: "user",
+      avatarUrl: null,
+    };
+    useAuthStore.getState().setAuthenticated(user);
+    let reject!: (error: Error) => void;
+    setMode.mockImplementation(
+      () =>
+        new Promise((_, fail) => {
+          reject = fail;
+        }),
+    );
+    conversations.rows = [{ id: "c1", delegateMode: false }];
+    useConversationStore.setState({ currentConversationId: "c1" });
+    renderChip();
+    fireEvent.click(screen.getByRole("switch", { name: "优先委派" }));
+    await act(async () => {
+      useAuthStore
+        .getState()
+        .setAuthenticated({ ...user, displayName: "Updated" });
+      reject(new Error("save denied"));
+    });
+    expect(patch).toHaveBeenLastCalledWith("c1", { delegateMode: false });
+    expect(notifyError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "切换优先委派失败",
+    );
+  });
+
   it("没这场时拨开关只写草稿", () => {
     renderChip();
-    const btn = screen.getByRole("switch", { name: "统筹" });
+    const btn = screen.getByRole("switch", { name: "优先委派" });
     expect(btn.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(btn);
     expect(getComposerDraftDelegateMode()).toBe(true);
     expect(
-      screen.getByRole("switch", { name: "统筹" }).getAttribute("aria-checked"),
+      screen
+        .getByRole("switch", { name: "优先委派" })
+        .getAttribute("aria-checked"),
     ).toBe("true");
     expect(setMode).not.toHaveBeenCalled();
     expect(patch).not.toHaveBeenCalled();
@@ -89,7 +153,7 @@ describe("ComposerDelegateMode", () => {
         </TooltipProvider>
       </MemoryRouter>,
     );
-    const btn = screen.getByRole("switch", { name: "统筹" });
+    const btn = screen.getByRole("switch", { name: "优先委派" });
     expect((btn as HTMLButtonElement).disabled).toBe(true);
     expect(btn.getAttribute("aria-checked")).toBe("false");
     expect(btn.textContent).not.toContain("关");
@@ -98,9 +162,25 @@ describe("ComposerDelegateMode", () => {
     expect(setMode).not.toHaveBeenCalled();
   });
 
+  it("能力方案未允许委派时禁用，但保留已保存偏好", () => {
+    setComposerDraftDelegateMode(true);
+    render(
+      <MemoryRouter>
+        <TooltipProvider>
+          <ComposerDelegateMode delegateAvailable={false} />
+        </TooltipProvider>
+      </MemoryRouter>,
+    );
+    const btn = screen.getByRole("switch", { name: "优先委派" });
+    expect((btn as HTMLButtonElement).disabled).toBe(true);
+    expect(btn.getAttribute("aria-checked")).toBe("false");
+    expect(getComposerDraftDelegateMode()).toBe(true);
+    expect(btn.getAttribute("title")).toContain("已保存");
+  });
+
   it("关着写出「· 关」，不铺底", () => {
     renderChip();
-    const btn = screen.getByRole("switch", { name: "统筹" });
+    const btn = screen.getByRole("switch", { name: "优先委派" });
     expect(btn.getAttribute("aria-checked")).toBe("false");
     const tokens = btn.className.split(/\s+/);
     expect(tokens).not.toContain("bg-muted");
@@ -111,7 +191,7 @@ describe("ComposerDelegateMode", () => {
   it("开着时用小点标记，不铺底", () => {
     setComposerDraftDelegateMode(true);
     renderChip();
-    const btn = screen.getByRole("switch", { name: "统筹" });
+    const btn = screen.getByRole("switch", { name: "优先委派" });
     expect(btn.getAttribute("aria-checked")).toBe("true");
     const tokens = btn.className.split(/\s+/);
     expect(tokens).not.toContain("bg-muted");
@@ -126,13 +206,15 @@ describe("ComposerDelegateMode", () => {
     conversations.rows = [{ id: "c1", delegateMode: false }];
     useConversationStore.setState({ currentConversationId: "c1" });
     renderChip();
-    fireEvent.click(screen.getByRole("switch", { name: "统筹" }));
+    fireEvent.click(screen.getByRole("switch", { name: "优先委派" }));
     expect(patch).toHaveBeenCalledWith("c1", { delegateMode: true });
     await waitFor(() => {
       expect(setMode).toHaveBeenCalledWith("c1", true);
     });
     expect(
-      screen.getByRole("switch", { name: "统筹" }).getAttribute("aria-checked"),
+      screen
+        .getByRole("switch", { name: "优先委派" })
+        .getAttribute("aria-checked"),
     ).toBe("true");
   });
 
@@ -140,7 +222,7 @@ describe("ComposerDelegateMode", () => {
     conversations.rows = [{ id: "c1", delegateMode: false }];
     useConversationStore.setState({ currentConversationId: "c1" });
     renderChip();
-    fireEvent.click(screen.getByRole("switch", { name: "统筹" }));
+    fireEvent.click(screen.getByRole("switch", { name: "优先委派" }));
     await waitFor(() => {
       expect(setMode).toHaveBeenCalledWith("c1", true);
     });
@@ -149,16 +231,82 @@ describe("ComposerDelegateMode", () => {
     });
     expect(getComposerDraftDelegateMode()).toBe(true);
     expect(
-      screen.getByRole("switch", { name: "统筹" }).getAttribute("aria-checked"),
+      screen
+        .getByRole("switch", { name: "优先委派" })
+        .getAttribute("aria-checked"),
     ).toBe("true");
   });
+
+  it.each(["side", "child"])(
+    "writes only the %s pane, never main focus",
+    async (id) => {
+      conversations.rows = [
+        { id: "main", delegateMode: false },
+        { id, delegateMode: false },
+      ];
+      useConversationStore.setState({ currentConversationId: "main" });
+      render(
+        <MemoryRouter>
+          <TooltipProvider>
+            <ChatPaneProvider id={id}>
+              <ComposerDelegateMode />
+            </ChatPaneProvider>
+          </TooltipProvider>
+        </MemoryRouter>,
+      );
+      fireEvent.click(screen.getByRole("switch", { name: "优先委派" }));
+      await waitFor(() => expect(setMode).toHaveBeenCalledWith(id, true));
+      expect(patch).not.toHaveBeenCalledWith("main", expect.anything());
+    },
+  );
+
+  it("rolls back failed save and reports the error", async () => {
+    conversations.rows = [{ id: "c1", delegateMode: false }];
+    useConversationStore.setState({ currentConversationId: "c1" });
+    setMode.mockRejectedValueOnce(new Error("denied"));
+    renderChip();
+    fireEvent.click(screen.getByRole("switch", { name: "优先委派" }));
+    await waitFor(() => expect(notifyError).toHaveBeenCalled());
+    expect(patch).toHaveBeenLastCalledWith("c1", { delegateMode: false });
+    expect(getComposerDraftDelegateMode()).toBe(false);
+  });
+
+  it.each([false, true])(
+    "unavailable capability preserves stored preference=%s then restores it",
+    (preference) => {
+      setComposerDraftDelegateMode(preference);
+      const view = render(
+        <MemoryRouter>
+          <TooltipProvider>
+            <ComposerDelegateMode delegateAvailable={false} />
+          </TooltipProvider>
+        </MemoryRouter>,
+      );
+      fireEvent.click(screen.getByRole("switch", { name: "优先委派" }));
+      expect(getComposerDraftDelegateMode()).toBe(preference);
+      view.rerender(
+        <MemoryRouter>
+          <TooltipProvider>
+            <ComposerDelegateMode delegateAvailable />
+          </TooltipProvider>
+        </MemoryRouter>,
+      );
+      expect(
+        screen
+          .getByRole("switch", { name: "优先委派" })
+          .getAttribute("aria-checked"),
+      ).toBe(String(preference));
+    },
+  );
 
   it("刷新空草稿仍跟上次选用", () => {
     setComposerDraftDelegateMode(true);
     clearComposerDraftDelegateMode();
     renderChip();
     expect(
-      screen.getByRole("switch", { name: "统筹" }).getAttribute("aria-checked"),
+      screen
+        .getByRole("switch", { name: "优先委派" })
+        .getAttribute("aria-checked"),
     ).toBe("true");
   });
 });

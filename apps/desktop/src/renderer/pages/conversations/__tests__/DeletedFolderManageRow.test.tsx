@@ -1,3 +1,4 @@
+import { TooltipProvider } from "@/components/ui/tooltip";
 // @vitest-environment jsdom
 import { ApiError } from "@/services/api";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -36,9 +37,11 @@ function renderRow() {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   render(
-    <QueryClientProvider client={client}>
-      <DeletedFolderManageRow folder={deleted} />
-    </QueryClientProvider>,
+    <TooltipProvider>
+      <QueryClientProvider client={client}>
+        <DeletedFolderManageRow folder={deleted} />
+      </QueryClientProvider>
+    </TooltipProvider>,
   );
 }
 

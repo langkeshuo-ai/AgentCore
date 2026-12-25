@@ -266,6 +266,7 @@ export interface RunPlanRunEntry {
   group?: string;
   round?: number;
   replaces_run_id?: string;
+  dispatch_batch_id?: string;
 }
 
 export type ActKind = "multi_agent" | "debate";

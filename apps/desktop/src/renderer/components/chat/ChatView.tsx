@@ -136,6 +136,7 @@ function ChatTranscriptPane({
   }, [conversationId]);
 
   const [findOpen, setFindOpen] = useState(false);
+  const closeFind = useCallback(() => setFindOpen(false), []);
   useEffect(() => {
     if (isNarrow || !ownsFind) return;
     const onKey = (e: KeyboardEvent) => {
@@ -175,9 +176,7 @@ function ChatTranscriptPane({
 
   return (
     <div className="relative min-h-0 flex-1">
-      {!isNarrow && (
-        <FindBar open={findOpen} onClose={() => setFindOpen(false)} />
-      )}
+      {!isNarrow && <FindBar open={findOpen} onClose={closeFind} />}
       {!isNarrow && <ConversationOutline />}
       <div ref={scrollRef} className="h-full overflow-y-auto">
         {hasMessages && (

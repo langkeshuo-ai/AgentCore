@@ -106,6 +106,15 @@ export async function saveSideChatToSidebar(id: string): Promise<Conversation> {
   );
 }
 
+/** Detach the existing row, not a clone or a new execution. */
+export async function detachSideChat(id: string): Promise<Conversation> {
+  return toConversation(
+    await api.post<BackendConversation>(
+      `/v1/conversations/${id}/detach-side-chat`,
+    ),
+  );
+}
+
 /** Load the user's conversations, pinned-first then most-recent (server-ordered).
  * `archived` flips to the「已归档」view (归档对话): the live list excludes archived
  * rows, this returns only them. */

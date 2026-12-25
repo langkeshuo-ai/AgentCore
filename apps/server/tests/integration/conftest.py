@@ -30,7 +30,7 @@ from sqlalchemy.pool import NullPool
 import agentcore.db.models  # noqa: F401  (register models on Base.metadata)
 from agentcore.api.dependencies import get_db
 from agentcore.config import settings
-from agentcore.db.base import Base
+from agentcore.db.base import Base, async_session_factory, telemetry_session_factory
 from agentcore.db.base import engine as app_engine
 from agentcore.db.base import probe_engine as app_probe_engine
 from agentcore.db.base import telemetry_engine as app_telemetry_engine
@@ -208,7 +208,7 @@ def _no_postgres(exc: BaseException) -> NoReturn:
 
 
 @pytest_asyncio.fixture
-async def session_factory() -> AsyncIterator[async_sessionmaker]:
+async def session_factory(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[async_sessionmaker]:
     # search_path = our schema only (plus implicit pg_catalog): keeps create_all
     # from seeing dev tables in `public` and skipping table creation.
     engine = create_async_engine(
@@ -243,6 +243,8 @@ async def session_factory() -> AsyncIterator[async_sessionmaker]:
         _no_postgres(exc)
 
     factory = async_sessionmaker(engine, expire_on_commit=False)
+    for background_factory in (async_session_factory, telemetry_session_factory):
+        monkeypatch.setattr(background_factory, "_inner", factory)
 
     async def _override_get_db() -> AsyncIterator:
         async with factory() as session:

@@ -14,6 +14,7 @@ const FONT_SIZE_KEY = "font-size";
 const ZOOM_KEY = "zoom";
 const SEND_ON_ENTER_KEY = "send-on-enter";
 const OS_NOTIFICATIONS_KEY = "os-notifications";
+const INTERJECT_ENABLED_KEY = "interject-enabled";
 
 type Theme = "light" | "dark" | "system";
 
@@ -73,6 +74,8 @@ interface UIState {
   sendOnEnter: boolean;
   /** Desktop OS banners when the window is not in front. Default on. */
   osNotifications: boolean;
+  /** 生成中再发优先插话（steer）；false = 排队（queue）。默认开。 */
+  interjectEnabled: boolean;
 
   openSearch: (initialQuery?: string) => void;
   closeSearch: () => void;
@@ -84,6 +87,7 @@ interface UIState {
   resetZoom: () => void;
   setSendOnEnter: (on: boolean) => void;
   setOsNotifications: (on: boolean) => void;
+  setInterjectEnabled: (on: boolean) => void;
 }
 
 /** Full-screen turn detail view (`#/conversations/:id/turn/:turnId?view=`). */
@@ -111,6 +115,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   zoom: loadZoom(),
   sendOnEnter: loadBool(SEND_ON_ENTER_KEY, true),
   osNotifications: loadBool(OS_NOTIFICATIONS_KEY, true),
+  interjectEnabled: loadBool(INTERJECT_ENABLED_KEY, true),
 
   // Default "" is required: Sidebar SearchTrigger calls openSearch() with no args.
   // Without it, searchInitialQuery becomes undefined and CommandPalette crashes
@@ -154,5 +159,9 @@ export const useUIStore = create<UIState>((set, get) => ({
   setOsNotifications: (osNotifications) => {
     uiSet(OS_NOTIFICATIONS_KEY, osNotifications);
     set({ osNotifications });
+  },
+  setInterjectEnabled: (interjectEnabled) => {
+    uiSet(INTERJECT_ENABLED_KEY, interjectEnabled);
+    set({ interjectEnabled });
   },
 }));

@@ -201,6 +201,9 @@ export function findTexMathSpans(source: string): TexMathSpan[] {
 
 /** Rewrite `\(`/`\[` into `$` / `$$` for remark-math. Idempotent on dollar math. */
 export function texDelimitersToDollars(source: string): string {
+  // 流式性能：绝大多数正文没有 TeX 定界符；原生 indexOf 短路，避免每个 delta
+  // 都对整段累积文本做逐字符扫描（O(n²)）。
+  if (!source.includes("\\(") && !source.includes("\\[")) return source;
   const spans = findTexMathSpans(source);
   if (spans.length === 0) return source;
   let out = "";

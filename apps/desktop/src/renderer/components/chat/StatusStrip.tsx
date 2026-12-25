@@ -1,4 +1,5 @@
 import { PausedContinueSurface } from "@/components/chat/PausedContinueSurface";
+import { OrchestrationRecoveryBar } from "@/components/chat/resume/OrchestrationRecoveryBar";
 import {
   graphProgress,
   workerProgress,
@@ -14,6 +15,7 @@ import { SimpleTooltip } from "@/components/ui/tooltip";
 import { useRunningElapsed } from "@/hooks/useRunningElapsed";
 import { useChatPaneId, useChatPaneSliceKey } from "@/lib/chatPane";
 import { formatDuration, formatLiveElapsed } from "@/lib/format";
+import { precedingUserMessageId } from "@/lib/supportDiagnostics";
 import {
   PARTIAL_STATUS_LABEL,
   arbitrateTurnOutcome,
@@ -53,6 +55,14 @@ export interface StatusStripProps {
   expanded: boolean;
   onToggle: () => void;
   onMaximize: () => void;
+}
+
+/** Orchestration-failure recovery actions handed to the failed / partial strip. */
+interface StripRecovery {
+  conversationId: string;
+  messageId: string;
+  userMessageId: string | null;
+  retryAfterSec: number | null;
 }
 
 /** Workers still in flight while the turn is paused (ask_user / continue).
@@ -132,6 +142,22 @@ export function StatusStrip(props: StatusStripProps) {
       ) ?? null
     );
   });
+  // Recovery is only offered on the latest turn: regenerate truncates the
+  // conversation after its user message, so an older failed turn must not
+  // silently drop later history.
+  const isLatestTurn = useConversationStore((s) => {
+    if (!scopeId) return false;
+    const last = runtimeOf(s, paneKey).messages.at(-1);
+    if (!last || last.role !== "assistant") return false;
+    return last.id === scopeId || last.serverMessageId === scopeId;
+  });
+  const precedingUserId = useConversationStore((s) => {
+    if (!scopedAssistant) return null;
+    return precedingUserMessageId(
+      runtimeOf(s, paneKey).messages,
+      scopedAssistant.id,
+    );
+  });
   const runErr = runs.find((r) => r.errorCode || r.error);
   const sessionError = useActiveError();
   const turnOutcome = arbitrateTurnOutcome({
@@ -161,8 +187,20 @@ export function StatusStrip(props: StatusStripProps) {
     credentialSource:
       scopedAssistant?.error?.context?.credential_source ?? null,
   });
+  const recovery: StripRecovery | null =
+    turnOutcome.showOrchestrationRecovery &&
+    isLatestTurn &&
+    conversationId &&
+    scopeId
+      ? {
+          conversationId,
+          messageId: scopeId,
+          userMessageId: precedingUserId,
+          retryAfterSec: turnOutcome.recovery.retryAfterSec ?? null,
+        }
+      : null;
   if (turnOutcome.kind === "partial") {
-    return <PartialStrip {...props} />;
+    return <PartialStrip {...props} recovery={recovery} />;
   }
   if (turnOutcome.kind === "paused") {
     if (hasActiveRunningRuns(props.execution)) {
@@ -189,7 +227,7 @@ export function StatusStrip(props: StatusStripProps) {
     );
   }
   if (turnOutcome.showStripFailure) {
-    return <FailureStrip {...props} />;
+    return <FailureStrip {...props} recovery={recovery} />;
   }
   if (turnOutcome.showStripStopped) {
     return <CompletedStrip {...props} stopped />;
@@ -512,7 +550,8 @@ function PartialStrip({
   expanded,
   onToggle,
   onMaximize,
-}: StatusStripProps) {
+  recovery,
+}: StatusStripProps & { recovery?: StripRecovery | null }) {
   const frames = useActiveExecField((rt) => rt.frames);
   const { completed, total } = graphProgress(execution);
   const ms = elapsedMs(frames);
@@ -537,6 +576,15 @@ function PartialStrip({
           onMaximize={onMaximize}
         />
       </div>
+      {recovery ? (
+        <OrchestrationRecoveryBar
+          conversationId={recovery.conversationId}
+          messageId={recovery.messageId}
+          userMessageId={recovery.userMessageId}
+          retryAfterSec={recovery.retryAfterSec}
+          variant="partial"
+        />
+      ) : null}
     </div>
   );
 }
@@ -546,7 +594,8 @@ function FailureStrip({
   expanded,
   onToggle,
   onMaximize,
-}: StatusStripProps) {
+  recovery,
+}: StatusStripProps & { recovery?: StripRecovery | null }) {
   const detached = useActiveExecField((rt) => rt.executionDetached);
   const frames = useActiveExecField((rt) => rt.frames);
   const { completed, total } = graphProgress(execution);
@@ -583,6 +632,15 @@ function FailureStrip({
           onMaximize={onMaximize}
         />
       </div>
+      {recovery ? (
+        <OrchestrationRecoveryBar
+          conversationId={recovery.conversationId}
+          messageId={recovery.messageId}
+          userMessageId={recovery.userMessageId}
+          retryAfterSec={recovery.retryAfterSec}
+          variant="error"
+        />
+      ) : null}
     </div>
   );
 }

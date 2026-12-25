@@ -7,7 +7,7 @@ import {
 // @vitest-environment jsdom
 import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   SUBSCRIPTION_ORDER_QQ,
   SubscriptionSettings,
@@ -33,7 +33,18 @@ function renderPage(
   );
 }
 
-afterEach(cleanup);
+beforeEach(() => {
+  // Keep the original seat fixture active without freezing real timers.
+  vi.setSystemTime(new Date("2026-11-16T00:00:00Z"));
+});
+
+afterEach(() => {
+  try {
+    cleanup();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 describe("SubscriptionSettings", () => {
   it("lists three paid seats in a row and the redeem field, without a payment QR", () => {
@@ -103,6 +114,42 @@ describe("SubscriptionSettings", () => {
         ),
       ),
     ).toBeTruthy();
+  });
+
+  it.each([
+    [
+      "2026-11-17T00:00:00.000Z",
+      `至 ${formatSeatUntil("2026-11-17T00:00:00Z")}`,
+    ],
+    [
+      "2026-11-17T00:00:00.001Z",
+      `宽限中，${formatSeatUntil("2026-11-17T00:00:00Z")} 到期`,
+    ],
+  ])("uses the expected expiry caption at %s", (now, caption) => {
+    vi.setSystemTime(new Date(now));
+    renderPage({
+      currentPlanId: "plus",
+      seatUntil: "2026-11-17T00:00:00Z",
+    });
+    expect(screen.getByText(caption)).toBeTruthy();
+    expect(screen.getByText("当前")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "续费" })).toBeTruthy();
+    expect(screen.getAllByRole("link", { name: "去购买" })).toHaveLength(2);
+  });
+
+  it("keeps the queued downgrade caption ahead of grace copy after expiry", () => {
+    vi.setSystemTime(new Date("2026-11-17T00:00:00.001Z"));
+    renderPage({
+      currentPlanId: "flagship",
+      seatUntil: "2026-11-17T00:00:00Z",
+      pendingPlanId: "plus",
+    });
+    expect(
+      screen.getByText(
+        `至 ${formatSeatUntil("2026-11-17T00:00:00Z")}，其后改为高级版`,
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/宽限中/)).toBeNull();
   });
 
   it("still opens the shop when the store URL is empty", () => {

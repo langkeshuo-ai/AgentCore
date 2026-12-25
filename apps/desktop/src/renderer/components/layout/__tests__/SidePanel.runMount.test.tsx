@@ -2,11 +2,20 @@
 import { SidePanel } from "@/components/layout/SidePanel";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useChatPaneId } from "@/lib/chatPane";
+import { queryClient } from "@/lib/queryClient";
+import { workspaceKeys } from "@/lib/queryKeys";
 import { MID, plan, started } from "@/stores/__tests__/execution/fixtures";
 import { useConversationStore } from "@/stores/conversation";
 import { useExecutionStore } from "@/stores/execution";
 import { WORKSPACE_TAB_ID, useSidePanelStore } from "@/stores/sidePanel";
-import { cleanup, render, screen } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -68,13 +77,17 @@ vi.mock("@/lib/toast", () => ({
 
 function renderPanel(): void {
   render(
-    <TooltipProvider>
-      <SidePanel />
-    </TooltipProvider>,
+    <QueryClientProvider client={queryClient}>
+      <TooltipProvider>
+        <SidePanel />
+      </TooltipProvider>
+    </QueryClientProvider>,
   );
 }
 
 beforeEach(() => {
+  queryClient.clear();
+  queryClient.setQueryData(workspaceKeys.list, []);
   window.__NATIVE__ = undefined;
   useConversationStore.setState({ currentConversationId: "c1" });
   useExecutionStore.setState({ byId: {} });
@@ -91,6 +104,8 @@ beforeEach(() => {
     changesOpen: false,
     changesFocusMessageId: null,
     workspaceConversationId: undefined,
+    activityConversationId: undefined,
+    activitySection: "activity",
     changesConversationId: undefined,
     dismissedContexts: new Set(),
     pendingBadge: 0,
@@ -99,11 +114,12 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  queryClient.clear();
   window.__NATIVE__ = undefined;
 });
 
 describe("SidePanel docked run mount", () => {
-  it("renders the docked run under the captured owner, not page focus", () => {
+  it("renders the docked run under the captured owner, not page focus", async () => {
     renderPanel();
     act(() =>
       useSidePanelStore
@@ -111,31 +127,35 @@ describe("SidePanel docked run mount", () => {
         .showRunDetail(MID, "run-1", "Worker", "task-owner"),
     );
     expect(
-      screen.getByTestId("run-body-run-1").getAttribute("data-owner"),
+      (await screen.findByTestId("run-body-run-1")).getAttribute("data-owner"),
     ).toBe("task-owner");
   });
 
-  it("renders fixed workspace and changes bodies under their captured owners", () => {
+  it("renders fixed workspace and changes bodies under their captured owners", async () => {
     renderPanel();
     act(() => useSidePanelStore.getState().showWorkspace("task-owner"));
-    expect(screen.getByTestId("workspace-owner").textContent).toBe(
+    expect((await screen.findByTestId("workspace-owner")).textContent).toBe(
       "task-owner",
     );
     act(() => useSidePanelStore.getState().showChanges(null, "task-owner"));
-    expect(screen.getByTestId("changes-owner").textContent).toBe("task-owner");
+    expect((await screen.findByTestId("changes-owner")).textContent).toBe(
+      "task-owner",
+    );
   });
 
-  it("releases fixed workspace ownership when the page conversation changes", () => {
+  it("releases fixed workspace ownership when the page conversation changes", async () => {
     renderPanel();
     act(() => useSidePanelStore.getState().showWorkspace("task-owner"));
     act(() => useConversationStore.setState({ currentConversationId: "c2" }));
-    expect(screen.getByTestId("workspace-owner").textContent).toBe("c2");
+    expect((await screen.findByTestId("workspace-owner")).textContent).toBe(
+      "c2",
+    );
     expect(
       useSidePanelStore.getState().workspaceConversationId,
     ).toBeUndefined();
   });
 
-  it("reads a docked simple turn from its owner even while another chat is focused", () => {
+  it("reads a docked simple turn from its owner even while another chat is focused", async () => {
     const id = useConversationStore
       .getState()
       .createAssistantMessage("task-owner");
@@ -157,17 +177,78 @@ describe("SidePanel docked run mount", () => {
         .getState()
         .showSimpleTurnDetail(id, "unloaded-prompt", id, "Turn", "task-owner"),
     );
-    expect(screen.getByText("owner answer")).toBeTruthy();
+    expect(await screen.findByText("owner answer")).toBeTruthy();
   });
 
-  it("mounts only the active run tab body", () => {
+  it("opens the activity surface without replacing workspace, changes, or detail tabs", () => {
+    renderPanel();
+    expect(screen.getByRole("button", { name: "活动" })).toBeTruthy();
+    act(() => useSidePanelStore.getState().showChanges(null, "task-owner"));
+    act(() =>
+      useSidePanelStore
+        .getState()
+        .showRunDetail(MID, "run-1", "Worker", "task-owner"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "活动" }));
+    expect(screen.getByTestId("activity-surface")).toBeTruthy();
+    const navigation = within(
+      screen.getByRole("navigation", { name: "活动面板导航" }),
+    );
+    expect(navigation.getByRole("button", { name: "文件" })).toBeTruthy();
+    expect(navigation.getByRole("button", { name: "改动" })).toBeTruthy();
+    expect(
+      useSidePanelStore.getState().tabs.some((tab) => tab.kind === "run"),
+    ).toBe(true);
+    expect(useSidePanelStore.getState().changesOpen).toBe(true);
+  });
+
+  it("keeps the owning environment visible through all four activity destinations", () => {
+    queryClient.setQueryData(workspaceKeys.list, [
+      {
+        wsId: "conv:task-owner",
+        name: "任务项目",
+        location: "cloud",
+        rootId: null,
+        subpath: "fixture/task",
+        hasFiles: true,
+      },
+      {
+        wsId: "conv:c1",
+        name: "焦点项目",
+        location: "cloud",
+        rootId: null,
+        subpath: "fixture/other",
+        hasFiles: true,
+      },
+    ]);
+    renderPanel();
+    act(() =>
+      useSidePanelStore.getState().showActivity("activity", "task-owner"),
+    );
+    const navigation = within(
+      screen.getByRole("navigation", { name: "活动面板导航" }),
+    );
+    expect(navigation.queryByRole("button", { name: "编排队列" })).toBeNull();
+    expect(navigation.queryByRole("button", { name: "统计" })).toBeNull();
+    for (const name of ["活动", "上下文与统计", "文件", "改动"]) {
+      fireEvent.click(navigation.getByRole("button", { name }));
+      expect(
+        within(screen.getByTestId("activity-environment")).getByText(
+          "任务项目",
+        ),
+      ).toBeTruthy();
+      expect(screen.queryByText("焦点项目")).toBeNull();
+    }
+  });
+
+  it("mounts only the active run tab body", async () => {
     renderPanel();
     act(() => {
       const panel = useSidePanelStore.getState();
       panel.showRunDetail(MID, "run-1", "甲");
       panel.showRunDetail(MID, "run-2", "乙");
     });
+    expect(await screen.findByTestId("run-body-run-2")).toBeTruthy();
     expect(screen.queryByTestId("run-body-run-1")).toBeNull();
-    expect(screen.getByTestId("run-body-run-2")).toBeTruthy();
   });
 });

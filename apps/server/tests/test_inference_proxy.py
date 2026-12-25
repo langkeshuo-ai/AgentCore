@@ -60,11 +60,12 @@ async def test_mint_inference_token_includes_resolved_model(monkeypatch):
 
     async def _fake_resolve(_session, user_id):
         assert user_id == "u1"
-        return "deepseek-v4-flash"
+        return SimpleNamespace(
+            model="deepseek-v4-flash", origin="byok", provider_id="prov-1"
+        )
 
     monkeypatch.setattr(
-        inference.token,
-        "resolve_user_chat_model",
+        "agentcore.llm.resolve.resolve_account_default_model",
         _fake_resolve,
     )
 
@@ -81,8 +82,16 @@ async def test_mint_inference_token_includes_resolved_model(monkeypatch):
     assert resp.model == "deepseek-v4-flash"
     assert resp.expires_in_sec > 0
     assert resp.token
-    # JWT must not embed conversation — decode still yields only the user id.
+    # JWT must not embed conversation — decode still yields the user id and
+    # carries the frozen provider/model selection snapshot.
     assert inference.decode_inference_token(resp.token) == "u1"
+    claims = inference.token.inference_token_claims(f"Bearer {resp.token}")
+    assert claims is not None and claims.user_id == "u1"
+    assert claims.selection == (
+        "byok",
+        "prov-1",
+        "deepseek-v4-flash",
+    )
 
 
 async def test_mint_inference_token_uses_conversation_main_model(monkeypatch):
@@ -105,7 +114,9 @@ async def test_mint_inference_token_uses_conversation_main_model(monkeypatch):
             assert cid == "c-pinned"
             return SimpleNamespace(id=cid, assembly_id="pinned")
 
-    monkeypatch.setattr(inference.token, "resolve_user_chat_model", _fake_account)
+    monkeypatch.setattr(
+        "agentcore.llm.resolve.resolve_account_default_model", _fake_account
+    )
     monkeypatch.setattr(
         inference.token,
         "resolve_conversation_model_selection",
@@ -138,7 +149,9 @@ async def test_mint_inference_token_unknown_conversation_falls_back(monkeypatch)
 
     async def _fake_resolve(_session, user_id):
         assert user_id == "u1"
-        return "deepseek-v4-flash"
+        return SimpleNamespace(
+            model="deepseek-v4-flash", origin="byok", provider_id="prov-1"
+        )
 
     class _ConvRepo:
         def __init__(self, _session):
@@ -148,7 +161,9 @@ async def test_mint_inference_token_unknown_conversation_falls_back(monkeypatch)
             assert user_id == "u1"
             return None
 
-    monkeypatch.setattr(inference.token, "resolve_user_chat_model", _fake_resolve)
+    monkeypatch.setattr(
+        "agentcore.llm.resolve.resolve_account_default_model", _fake_resolve
+    )
     monkeypatch.setattr(
         "agentcore.db.repositories.ConversationRepository",
         _ConvRepo,

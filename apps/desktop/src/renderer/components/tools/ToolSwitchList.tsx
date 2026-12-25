@@ -19,8 +19,9 @@ import {
   saveConversationToolSwitches,
   subscribeComposerDraftDisabledTools,
 } from "@/services/toolSwitches";
+import { getAuthGeneration, useAuthStore } from "@/stores/auth";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
 function overlay(
@@ -39,10 +40,10 @@ function bindingCaption(
   title?: string | null,
 ): string {
   if (scope === "draft") {
-    return "还没有这场。改的是下次新建会用的这份能力。";
+    return "还没有这场。改的是账号默认能力方案；所有引用这份方案的会话都会受影响。正在生成的这一轮不换；从后续回合生效。";
   }
   const who = title?.trim() ? `「${title.trim()}」` : "这场";
-  return `改的是${who}这份能力。正在生成的这一轮不换；从下一次进入回合生效。`;
+  return `改的是${who}引用的能力方案；所有引用这份方案的会话都会受影响。正在生成的这一轮不换；从后续回合生效。`;
 }
 
 /**
@@ -87,14 +88,26 @@ export function ToolSwitchList({
     getComposerDraftDisabledTools,
     () => null,
   );
+  const generation = useSyncExternalStore(
+    useAuthStore.subscribe,
+    getAuthGeneration,
+  );
+  const lifetime = useRef(0);
   const [board, setBoard] = useState<ToolSwitchboard | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
+  const [saveState, setSaveState] = useState<
+    "saved" | "failed" | "refresh-failed" | null
+  >(null);
 
   useEffect(() => {
-    let alive = true;
+    const request = ++lifetime.current;
+    const current = () =>
+      request === lifetime.current && generation === getAuthGeneration();
     setError(null);
     setBoard(null);
+    setPendingId(null);
+    setSaveState(null);
     const load =
       scope === "draft"
         ? loadAccountToolSwitches()
@@ -103,7 +116,7 @@ export function ToolSwitchList({
           : Promise.reject(new Error("missing conversation"));
     void load
       .then((next) => {
-        if (!alive) return;
+        if (!current()) return;
         setBoard(next);
         if (scope === "conversation" && conversationId) {
           patchConversationCache(conversationId, {
@@ -112,12 +125,12 @@ export function ToolSwitchList({
         }
       })
       .catch(() => {
-        if (alive) setError("开关没加载上");
+        if (current()) setError("开关没加载上");
       });
     return () => {
-      alive = false;
+      lifetime.current += 1;
     };
-  }, [scope, conversationId]);
+  }, [scope, conversationId, generation]);
 
   const displayed =
     board == null
@@ -128,41 +141,43 @@ export function ToolSwitchList({
 
   const commit = async (disabled: string[], pendingKey: string) => {
     if (!displayed || pendingId || locked) return;
-    if (scope === "draft") {
-      setPendingId(pendingKey);
-      setBoard(overlay(displayed, disabled));
-      try {
-        const saved = await saveAccountToolSwitches(disabled);
-        setBoard(saved);
-        await refreshAssembliesAfterWrite(queryClient);
-      } catch (err) {
-        setBoard(displayed);
-        notifyError(err, "开关没保存上");
-      } finally {
-        setPendingId(null);
-      }
-      return;
-    }
-    const previous = displayed;
+    const request = lifetime.current;
+    const current = () =>
+      request === lifetime.current && generation === getAuthGeneration();
+    setSaveState(null);
     setPendingId(pendingKey);
     setBoard(overlay(displayed, disabled));
     try {
-      const saved = await saveConversationToolSwitches(
-        conversationId ?? "",
-        disabled,
-      );
+      const saved =
+        scope === "draft"
+          ? await saveAccountToolSwitches(disabled)
+          : await saveConversationToolSwitches(conversationId ?? "", disabled);
+      if (!current()) return;
       setBoard(saved);
-      if (conversationId) {
+      if (scope === "conversation" && conversationId) {
         patchConversationCache(conversationId, {
           disabledTools: saved.disabled,
         });
       }
-      await refreshAssembliesAfterWrite(queryClient, conversationId);
+      setSaveState("saved");
+      try {
+        await refreshAssembliesAfterWrite(
+          queryClient,
+          scope === "conversation" ? conversationId : undefined,
+        );
+      } catch (err) {
+        if (current()) {
+          setSaveState("refresh-failed");
+          notifyError(err, "开关已保存，列表没刷新上");
+        }
+      }
     } catch (err) {
-      setBoard(previous);
+      if (!current()) return;
+      setBoard(displayed);
+      setSaveState("failed");
       notifyError(err, "开关没保存上");
     } finally {
-      setPendingId(null);
+      if (current()) setPendingId(null);
     }
   };
 
@@ -289,6 +304,23 @@ export function ToolSwitchList({
           );
         })
       )}
+      {pendingId ? (
+        <output className="mt-2 block text-xs text-muted-foreground">
+          保存中…
+        </output>
+      ) : saveState === "failed" ? (
+        <p role="alert" className="mt-2 text-xs text-muted-foreground">
+          保存失败，已恢复原设置
+        </p>
+      ) : saveState === "refresh-failed" ? (
+        <p role="alert" className="mt-2 text-xs text-muted-foreground">
+          已保存；列表刷新失败，请重新打开工具箱
+        </p>
+      ) : saveState === "saved" ? (
+        <output className="mt-2 block text-xs text-muted-foreground">
+          已保存；从后续回合生效
+        </output>
+      ) : null}
       {showBinding ? (
         <p className="mt-2 text-xs text-muted-foreground">
           {bindingCaption(scope, conversationTitle)}

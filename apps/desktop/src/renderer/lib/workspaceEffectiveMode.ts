@@ -100,19 +100,30 @@ export function localRootNeedsRelocate(ws: EffectiveWorkspace): boolean {
  * - bare local: 「本地对话」
  * - bare cloud: 「云端对话」
  */
-export function formatWorkspaceChipLabel(ws: EffectiveWorkspace): string {
+export function formatWorkspaceChipLabel(
+  ws: EffectiveWorkspace,
+  localDeployment = false,
+): string {
   if (ws.viaFolder && ws.folderName) return ws.folderName;
   if (ws.isLocal) return "本地对话";
-  return "云端对话";
+  return localDeployment ? "应用工作区" : "云端对话";
 }
 
 /**
  * Bound workspace chip `title` / `aria-label`：可见文案无通道后缀时，在此说清工作区绑定
  * （文件夹绑定，≠ 执行路径）。执行路径不在大众 Composer 产品面展示。
  */
-export function formatWorkspaceChipTitle(ws: EffectiveWorkspace): string {
+export function formatWorkspaceChipTitle(
+  ws: EffectiveWorkspace,
+  localDeployment = false,
+): string {
   if (localRootNeedsRelocate(ws)) {
     return "文件夹找不到。请重新选择它所在的位置。";
+  }
+  if (!ws.isLocal && localDeployment) {
+    return ws.viaFolder
+      ? "应用管理的工作文件夹"
+      : "应用工作区（未选择工作文件夹）";
   }
   if (ws.viaFolder) {
     return ws.isLocal

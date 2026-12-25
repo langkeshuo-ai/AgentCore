@@ -7,6 +7,7 @@
  */
 
 import {
+  type FileArtifact,
   type FileOp,
   fileArtifactsFromExecution,
   fileArtifactsFromProcess,
@@ -16,6 +17,17 @@ import { assistantProjectionId } from "@/stores/conversation/runtime";
 import type { Message } from "@/stores/conversation/types";
 import { type ExecutionRuntime, projectRuntime } from "@/stores/execution";
 import { CHANGES_TAB_ID } from "@/stores/sidePanel/types";
+
+const executionArtifactsCache = new WeakMap<ExecutionRuntime, FileArtifact[]>();
+
+/** 按 runtime 槽位身份缓存 execution 产物（流式期间历史回合的 rt 引用不变）。 */
+function executionArtifacts(rt: ExecutionRuntime): FileArtifact[] {
+  const cached = executionArtifactsCache.get(rt);
+  if (cached) return cached;
+  const artifacts = fileArtifactsFromExecution(projectRuntime(rt));
+  executionArtifactsCache.set(rt, artifacts);
+  return artifacts;
+}
 
 /** 当前对话 messages 是否已有至少一条成功的 AI 文件改动。 */
 export type ConversationChangeCounts = {
@@ -37,10 +49,9 @@ export function conversationChangeCounts(
     if (msg.role !== "assistant") continue;
     const messageId = assistantProjectionId(msg);
     const rt = byId[messageId];
-    const execution = rt ? projectRuntime(rt) : null;
     const artifacts = mergeArtifacts(
       fileArtifactsFromProcess(msg.process),
-      fileArtifactsFromExecution(execution),
+      rt ? executionArtifacts(rt) : [],
     );
     for (const artifact of artifacts) {
       if (!artifact.op) continue;
@@ -67,13 +78,9 @@ export function conversationHasFileArtifacts(
   for (const msg of messages) {
     if (msg.role !== "assistant") continue;
     const messageId = assistantProjectionId(msg);
+    if (fileArtifactsFromProcess(msg.process).length > 0) return true;
     const rt = byId[messageId];
-    const execution = rt ? projectRuntime(rt) : null;
-    const artifacts = mergeArtifacts(
-      fileArtifactsFromProcess(msg.process),
-      fileArtifactsFromExecution(execution),
-    );
-    if (artifacts.length > 0) return true;
+    if (rt && executionArtifacts(rt).length > 0) return true;
   }
   return false;
 }

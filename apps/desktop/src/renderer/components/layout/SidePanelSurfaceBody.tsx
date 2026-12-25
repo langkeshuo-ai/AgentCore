@@ -1,9 +1,11 @@
+import { ActivityPanel } from "@/components/activity/ActivityPanel";
 import { FileTabSurface } from "@/components/layout/FileTabSurface";
 import { useChatPaneId } from "@/lib/chatPane";
 import { ChatPaneProvider } from "@/lib/chatPaneContext";
 import { useActiveMessageContent } from "@/stores/conversation";
 import { usePendingApprovals } from "@/stores/interactions";
 import {
+  ACTIVITY_TAB_ID,
   CHANGES_TAB_ID,
   WORKSPACE_TAB_ID,
   sidePanelConversationId,
@@ -85,7 +87,9 @@ function ScopedSurfaceBody({
 
   let body: ReactNode = null;
 
-  if (tabId === WORKSPACE_TAB_ID) {
+  if (tabId === ACTIVITY_TAB_ID) {
+    body = <ActivityPanel />;
+  } else if (tabId === WORKSPACE_TAB_ID) {
     body = (
       <Suspense fallback={null}>
         <WorkspaceMode />

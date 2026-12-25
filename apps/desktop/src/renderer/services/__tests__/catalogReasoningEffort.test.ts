@@ -30,6 +30,20 @@ const gpt: ModelCatalogItem = {
   custom: false,
 };
 
+/** Magpie advertises levels but no documented default (default === ""). */
+const magpie: ModelCatalogItem = {
+  id: "gateway/chat",
+  ref: "@magpie/gateway/chat",
+  origin: "magpie",
+  display_name: "Gateway Chat",
+  vendor: "magpie",
+  provider_id: null,
+  capabilities: ["reasoning"],
+  available: true,
+  custom: false,
+  reasoning_effort: { options: ["low", "high"], default: "" },
+};
+
 describe("catalogReasoningEffort", () => {
   it("returns official tokens for a catalog row that sends reasoning_effort", () => {
     const spec = catalogReasoningEffort(
@@ -39,6 +53,15 @@ describe("catalogReasoningEffort", () => {
     expect(spec?.options).toEqual(["low", "high", "max"]);
     expect(spec?.default).toBe("high");
     expect(spec?.options).not.toContain("medium");
+  });
+
+  it("keeps the control for a model with options but no documented default", () => {
+    const spec = catalogReasoningEffort(
+      { model: "gateway/chat", origin: "magpie", provider_id: null },
+      [magpie],
+    );
+    expect(spec?.options).toEqual(["low", "high"]);
+    expect(spec?.default).toBe("");
   });
 
   it("returns null when the leaf does not send the field", () => {
@@ -112,6 +135,27 @@ describe("resolvedProfileEffort", () => {
         [flash, gpt],
       ),
     ).toBe("high");
+  });
+
+  it("returns the stored Magpie level and null when neither stored nor default", () => {
+    expect(
+      resolvedProfileEffort(
+        {
+          main: { model: "gateway/chat", origin: "magpie", provider_id: null },
+          reasoning_effort: "high",
+        },
+        [magpie],
+      ),
+    ).toBe("high");
+    expect(
+      resolvedProfileEffort(
+        {
+          main: { model: "gateway/chat", origin: "magpie", provider_id: null },
+          reasoning_effort: null,
+        },
+        [magpie],
+      ),
+    ).toBeNull();
   });
 
   it("returns null when the leaf does not send the field", () => {

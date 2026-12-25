@@ -269,6 +269,75 @@ async def test_local_proxy_explicit_byok_loads_enabled_refs(monkeypatch):
     assert validate.await_args.kwargs["enabled_refs"] == enabled
 
 
+@pytest.mark.parametrize(
+    "conversation_id,role,main,worker,want",
+    [
+        ("conversation", None, resolve.ModelSelection(MODEL, "byok", PID), None,
+         (MODEL, "byok", PID)),
+        ("conversation", "member", resolve.ModelSelection(MODEL, "byok", PID),
+         resolve.ModelSelection(MODEL, "byok", "22222222-2222-4222-8222-222222222222"),
+         (MODEL, "byok", "22222222-2222-4222-8222-222222222222")),
+        ("conversation", None, resolve.ModelSelection("opaque/team/model", "magpie"), None,
+         ("opaque/team/model", "magpie", None)),
+        ("conversation", "member", resolve.ModelSelection("opaque/team/model", "magpie"),
+         resolve.ModelSelection(MODEL, "byok", PID), (MODEL, "byok", PID)),
+        (None, None, resolve.ModelSelection(MODEL, "byok", PID), None,
+         (MODEL, "byok", PID)),
+    ],
+)
+async def test_local_mint_echo_keeps_target_slot_identity(
+    monkeypatch, conversation_id, role, main, worker, want
+):
+    """A bare mint echo must not replace the selected payer with Magpie."""
+    from agentcore.api.routes.inference import proxy, token
+    from agentcore.db.repositories import ConversationRepository
+
+    conv = SimpleNamespace(id="conversation")
+    monkeypatch.setattr(ConversationRepository, "get_by_id", AsyncMock(return_value=conv))
+    selection = AsyncMock(return_value=main)
+    monkeypatch.setattr(token, "resolve_conversation_model_selection", selection)
+    monkeypatch.setattr(proxy, "resolve_conversation_model_selection", selection)
+    monkeypatch.setattr(resolve, "resolve_account_default_model", AsyncMock(return_value=main))
+    monkeypatch.setattr(resolve, "resolve_account_worker_selection", AsyncMock(return_value=worker))
+
+    async def owned_credentials(**kw):
+        return LLMCredentials(
+            api_key="synthetic-only", base_url="https://fixture.invalid/v1",
+            default_model=kw["model"], provider_id=kw["provider_id"],
+            source="magpie" if kw["model_origin"] == "magpie" else "user",
+        )
+
+    monkeypatch.setattr(proxy, "preflight_llm_credentials", owned_credentials)
+    # Catalog discovery is external; assert the actual resolved identity below,
+    # not whether the catalog double was called.
+    monkeypatch.setattr("agentcore.llm.catalog.validate_model_choice",
+                        AsyncMock(return_value=True))
+    echoed = await token._resolve_mint_model(None, "owner", conversation_id=conversation_id)
+    cfg = await proxy._resolve_inference_credentials(
+        None, None, SimpleNamespace(user_id="owner"),
+        conversation_id=conversation_id, cost_role=role, requested_model=echoed,
+    )
+    assert (cfg.model, cfg.source, cfg.provider_id) == want
+
+
+async def test_local_proxy_explicit_magpie_keeps_opaque_id():
+    from agentcore.api.routes.inference.proxy import _explicit_selection_from_requested
+
+    selected = _explicit_selection_from_requested("@magpie/opaque/team/model")
+    assert (selected.model, selected.origin, selected.provider_id) == (
+        "opaque/team/model", "magpie", None
+    )
+
+
+@pytest.mark.parametrize("requested", ["@byok/missing", "@unknown/model", "@platform/model"])
+def test_local_proxy_invalid_exact_identity_does_not_fallback(requested):
+    from agentcore.api.routes.inference.proxy import _explicit_selection_from_requested
+    from agentcore.core.errors import ValidationError
+
+    with pytest.raises(ValidationError):
+        _explicit_selection_from_requested(requested)
+
+
 async def test_cross_origin_worker_uses_magpie_route_marker(monkeypatch, creds):
     from agentcore.llm.model_profiles import LlmModelProfileService
     from agentcore.llm.model_selection import select_turn_profiles

@@ -61,6 +61,7 @@ export function planFromRunPlan(p: RunPlanPayload): ExecutionPlan {
       group: s.group,
       round: s.round,
       replacesRunId: s.replaces_run_id ?? null,
+      dispatchBatchId: s.dispatch_batch_id ?? null,
       actId: act.actId,
       // Presentation-only: first run_plan of a turn is 委派 #1. Not on the wire —
       // stamped here so merge / journal replay can tell later same-turn batches apart.
@@ -112,8 +113,12 @@ export function mergePlanInto(
   const nextBatch = maxBatch + 1;
   const runs = [...normalized.runs];
   for (const s of next.runs) {
-    if (!runs.some((x) => x.id === s.id)) {
+    const idx = runs.findIndex((x) => x.id === s.id);
+    if (idx < 0) {
       runs.push({ ...s, delegateBatch: nextBatch });
+    } else if (runs[idx].dispatchBatchId == null && s.dispatchBatchId != null) {
+      // Only fill an unknown attestation; stale/duplicate plans cannot restamp a run.
+      runs[idx] = { ...runs[idx], dispatchBatchId: s.dispatchBatchId };
     }
   }
   return {
