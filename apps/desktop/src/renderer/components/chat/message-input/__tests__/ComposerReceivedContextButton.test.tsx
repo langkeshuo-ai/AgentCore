@@ -150,11 +150,10 @@ describe("ComposerReceivedContextButton", () => {
     ]);
     renderButton();
     expect(screen.getByRole("button", { name: "收到的上下文" })).toBeTruthy();
-    const glyph = screen
-      .getByRole("button", { name: "收到的上下文" })
-      .querySelector("svg");
-    expect(glyph?.getAttribute("width")).toBe("16");
-    expect(glyph?.getAttribute("viewBox")).toBe("0 0 24 24");
+    const progress = screen.getByTestId("composer-received-context");
+    expect(progress.className).toContain("w-full");
+    expect(progress.querySelector("svg")).toBeNull();
+    expect(progress.querySelector("span")?.style.width).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 

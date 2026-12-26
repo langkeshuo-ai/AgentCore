@@ -182,6 +182,7 @@ async def create_conversation(
     user: AuthUser,
     repo: ConversationRepository = Depends(get_conversation_repo),
     folder_repo: FolderRepository = Depends(get_folder_repo),
+    msg_repo: MessageRepository = Depends(get_message_repo),
 ):
     """Create a conversation; optionally idempotent on ``client_request_id``.
 
@@ -289,6 +290,30 @@ async def create_conversation(
                 delegate_mode=body.delegate_mode,
             )
 
+    # Capy-style side chat: start with a snapshot of the owner transcript so the
+    # side pane shows the same conversation and the model no longer needs the
+    # live owner window. Legacy side chats keep the live-window fallback.
+    if conv.side_chat_owner_id and not getattr(conv, "side_chat_context_copied", False):
+        conv_id = conv.id
+        owner_id = conv.side_chat_owner_id
+        try:
+            if await msg_repo.count_by_conversation(conv_id) == 0:
+                conv.side_chat_context_copied = True
+                await msg_repo.copy_side_chat_history(
+                    owner_id, conv_id, commit=False
+                )
+                await repo._session.commit()
+        except Exception:
+            logger.exception(
+                "side_chat.copy_history_failed",
+                conversation_id=conv_id,
+                owner_id=owner_id,
+            )
+            await repo._session.rollback()
+            conv = await repo.get_by_id(conv_id, user_id=user.user_id)
+            if conv is None:
+                raise
+
     # The create itself was invisible in production: the 8 duplicate-conversation
     # reports over 7 days could only be reconstructed from what the chats later
     # did. One line per accepted POST makes「一次发送建出两条」countable, and
@@ -301,6 +326,14 @@ async def create_conversation(
         client_request_id=client_request_id,
         idempotent_hit=not created,
     )
+    if conv.side_chat_owner_id:
+        count = await msg_repo.count_by_conversation(conv.id)
+        previews = await msg_repo.previews_for_conversations([conv.id])
+        return conversation_summary_from_orm(
+            conv,
+            message_count=count,
+            last_message_preview=previews.get(conv.id),
+        )
     return conversation_summary_from_orm(conv)
 
 

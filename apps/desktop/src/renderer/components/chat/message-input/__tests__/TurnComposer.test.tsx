@@ -255,6 +255,11 @@ const handleSendMock = vi.hoisted(() => vi.fn());
 const sendingMock = vi.hoisted(() => ({ value: false }));
 const mentionToggleMock = vi.hoisted(() => vi.fn());
 const openBrowseMock = vi.hoisted(() => vi.fn());
+const steerAllMock = vi.hoisted(() => vi.fn());
+
+vi.mock("@/services/turns/cancelQueuedTurn", () => ({
+  steerAllQueuedTurns: steerAllMock,
+}));
 
 vi.mock("@/components/chat/message-input/useComposerSend", () => ({
   useComposerSend: () => ({
@@ -322,6 +327,8 @@ import {
 import { DRAFT_KEY, EMPTY_RUNTIME } from "@/stores/conversation/runtime";
 import { type ExecutionPlan, useExecutionStore } from "@/stores/execution";
 import { useFoldersStore } from "@/stores/folders";
+import { useInteractionStore } from "@/stores/interactions";
+import { useQueuedTurnsStore } from "@/stores/queuedTurns";
 import { useServerHealthStore } from "@/stores/serverHealth";
 import { useUIStore } from "@/stores/ui";
 import { TurnComposer } from "../TurnComposer";
@@ -565,6 +572,8 @@ beforeEach(async () => {
   genMock.value = false;
   sendingMock.value = false;
   handleSendMock.mockClear();
+  steerAllMock.mockClear();
+  useQueuedTurnsStore.setState({ byConversation: {} });
   mentionToggleMock.mockClear();
   openBrowseMock.mockClear();
   vi.mocked(rewriteSelection).mockReset();
@@ -576,6 +585,7 @@ beforeEach(async () => {
     currentConversationId: null,
     byId: {},
   } as never);
+  useInteractionStore.setState({ byId: new Map() });
   useExecutionStore.setState({ byId: {} });
   useComposerSendErrorStore.setState({ byKey: {} });
   useServerHealthStore.setState({
@@ -927,13 +937,14 @@ describe("TurnComposer variants", () => {
     expect(mentionToggleMock).not.toHaveBeenCalled();
   });
 
-  it("bar: 收到的上下文 sits outside the input card, not in send cluster or ＋ — even while streaming", () => {
+  it("bar: 收到的上下文位于输入框下方，不进入发送簇或＋，流式期间也保持", () => {
     genMock.value = true;
     useConversationStore.setState({
       currentConversationId: OUTCOME_CID,
       byId: {
         [OUTCOME_CID]: {
           ...EMPTY_RUNTIME,
+          ceoWindowTokens: 100_000,
           isGenerating: true,
           messages: [
             {
@@ -961,7 +972,7 @@ describe("TurnComposer variants", () => {
         },
       },
     });
-    renderComposer("bar");
+    renderComposer("bar", OUTCOME_CID);
     const card = document.querySelector('[data-composer-variant="bar"]');
     const endcap = document.querySelector('[data-composer-endcap="bar"]');
     const ctx = screen.getByTestId("composer-received-context");
@@ -971,12 +982,12 @@ describe("TurnComposer variants", () => {
     expect(card?.contains(ctx)).toBe(false);
     expect(card?.contains(stop)).toBe(true);
     expect(endcap?.contains(ctx)).toBe(true);
-    expect(card?.parentElement?.nextElementSibling).toBe(endcap);
-    expect(endcap?.classList.contains("absolute")).toBe(true);
-    expect(endcap?.classList.contains("left-[calc(100%+0.25rem)]")).toBe(true);
-    expect(endcap?.classList.contains("py-1")).toBe(true);
-    expect(endcap?.classList.contains("items-end")).toBe(true);
-    expect(ctx.classList.contains("size-8")).toBe(true);
+    expect(card?.nextElementSibling).toBe(endcap);
+    expect(endcap?.classList.contains("mt-1.5")).toBe(true);
+    expect(endcap?.classList.contains("px-1")).toBe(true);
+    expect(endcap?.classList.contains("absolute")).toBe(false);
+    expect(ctx.classList.contains("size-8")).toBe(false);
+    expect(ctx.className).toContain("w-full");
     const shell = card?.parentElement?.parentElement;
     expect(shell?.getAttribute("data-composer-shell")).toBe("");
     expect(shell?.classList.contains("w-full")).toBe(true);
@@ -1062,6 +1073,76 @@ describe("TurnComposer variants", () => {
     const offline = screen.getByText(/可浏览已缓存的对话与本机文件（只读）/);
     expect(offline.className).toContain("text-muted-foreground");
     expect(offline.className).not.toContain("destructive");
+  });
+
+  it.each([
+    [
+      "offline",
+      () => {
+        useServerHealthStore.setState({
+          status: "offline",
+          reason: "unreachable",
+          justRecovered: false,
+        });
+      },
+    ],
+    [
+      "read-only folder",
+      () => {
+        const folder = cloudDesk("folder-readonly", "只读桌", "viewer");
+        folderLists.accessible = [folder];
+        folderLists.conversations = [listedConv("readonly-conv", folder.id)];
+        seedOpenConversation("readonly-conv");
+        useFoldersStore.setState({
+          draftWorkspaceIntent: { kind: "folder", folderId: folder.id },
+        });
+      },
+    ],
+    [
+      "send in flight",
+      () => {
+        sendingMock.value = true;
+      },
+    ],
+  ] as const)("send button is disabled while %s", async (_label, setup) => {
+    setup();
+    const { useComposerDraftStore } = await import("@/stores/composer");
+    const conversationId =
+      useConversationStore.getState().currentConversationId;
+    useComposerDraftStore
+      .getState()
+      .setValue(conversationId ?? "__draft__", "待发送");
+    renderComposer("bar");
+    expect(
+      (screen.getByRole("button", { name: "发送" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+
+  it("CEO awaiting arbitration keeps send available and invokes send", async () => {
+    seedOpenConversation("ceo-arbitrating");
+    useInteractionStore.setState({
+      byId: new Map([
+        [
+          "esc-ceo",
+          {
+            id: "esc-ceo",
+            kind: "escalation",
+            status: "pending",
+            conversationId: "ceo-arbitrating",
+            messageId: "m-ceo",
+            payload: { awaiting: "ceo" },
+          },
+        ],
+      ]),
+    });
+    const { useComposerDraftStore } = await import("@/stores/composer");
+    useComposerDraftStore.getState().setValue("ceo-arbitrating", "待发送");
+    renderComposer("bar");
+    const send = screen.getByRole("button", { name: "发送" });
+    expect((send as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(send);
+    expect(handleSendMock).toHaveBeenCalledWith();
   });
 
   it("drop failure row is muted, not destructive", () => {
@@ -1231,6 +1312,22 @@ describe("TurnComposer variants", () => {
     expect(dropMock.handlePaste).toHaveBeenCalled();
     fireEvent.drop(root);
     expect(dropMock.handleDrop).toHaveBeenCalled();
+  });
+
+  it("发送按钮右键显示发送、插话、排队；点击分别传递契约参数，注明引导缺失", async () => {
+    genMock.value = true;
+    const { useComposerDraftStore } = await import("@/stores/composer");
+    useComposerDraftStore.getState().setValue("__draft__", "补充任务细节");
+    renderComposer("bar");
+    const send = screen.getByRole("button", { name: "发送" });
+    fireEvent.contextMenu(send);
+    expect(screen.getByRole("menu", { name: "发送方式" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: "排队" }));
+    expect(handleSendMock).toHaveBeenCalledWith({ delivery: "queue" });
+
+    fireEvent.contextMenu(send);
+    fireEvent.click(screen.getByRole("menuitem", { name: "插话" }));
+    expect(handleSendMock).toHaveBeenCalledWith({ delivery: "steer" });
   });
 
   it("generating + draft: centered card also shows 发送 only, no 排队", async () => {
@@ -2190,5 +2287,39 @@ describe("TurnComposer · 提示词增强不覆盖新草稿", () => {
     expect(useComposerDraftStore.getState().drafts[draftKey]?.value).toBe(
       "增强后的内容，再补一句",
     );
+  });
+});
+
+describe("TurnComposer · 空草稿引导全部排队", () => {
+  it("空草稿 + 排队项 + 在跑回合：占位提示，Ctrl/Cmd+Enter 逐条引导", () => {
+    useConversationStore.setState({
+      currentConversationId: OUTCOME_CID,
+      byId: {
+        [OUTCOME_CID]: {
+          ...EMPTY_RUNTIME,
+          isGenerating: true,
+          turnPhase: "streaming",
+        },
+      },
+    });
+    useQueuedTurnsStore.getState().upsert({
+      queueId: "q1",
+      conversationId: OUTCOME_CID,
+      content: "一",
+      position: 1,
+      queueDepth: 1,
+    });
+    renderComposer("bar");
+    expect(
+      screen.getByRole("textbox", {
+        name: "Cmd/Ctrl+Enter 引导全部排队消息",
+      }),
+    ).toBeTruthy();
+    fireEvent.keyDown(screen.getByTestId("composer-body"), {
+      key: "Enter",
+      ctrlKey: true,
+    });
+    expect(steerAllMock).toHaveBeenCalledWith(OUTCOME_CID);
+    expect(handleSendMock).not.toHaveBeenCalled();
   });
 });

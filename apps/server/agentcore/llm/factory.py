@@ -8,7 +8,7 @@ from agentcore.llm.call_fence import observe_provider
 from agentcore.llm.credentials import LLMCredentials
 from agentcore.llm.magpie import MagpieError
 from agentcore.llm.provider.dispatch import build_credential_leaf
-from agentcore.llm.provider.openai_compatible import OpenAICompatibleProvider
+from agentcore.llm.provider.magpie_dispatch import MagpieProtocolDispatchProvider
 from agentcore.llm.provider.platform import PlatformProvider
 from agentcore.llm.provider.protocol import LLMProvider
 from agentcore.llm.provider.router import ProviderRouter
@@ -95,10 +95,9 @@ def build_provider(
     if credentials.source == "platform":
         return build_platform_provider(purpose=purpose)
     if credentials.source == "magpie":
-        # Magpie translates protocols; never infer /messages or /responses from IDs.
+        # 按 Magpie 目录声明的 native_endpoints 分流，不从模型 ID 猜测协议。
         return observe_provider(
-            OpenAICompatibleProvider(
-                name="magpie",
+            MagpieProtocolDispatchProvider(
                 api_key=credentials.api_key,
                 base_url=credentials.base_url,
                 display_name="Magpie",

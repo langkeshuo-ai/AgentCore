@@ -135,7 +135,9 @@ function hydrateFinishReason(
  * renders exactly like its live one did. */
 export function toMessage(m: BackendMessage): Message {
   const events = m.runs?.events ?? [];
-  const executionId = executionIdOf(events);
+  // Only assistant turns own a collaboration canvas. A malformed/copied user row
+  // may carry journal-shaped data, but it must remain a user bubble.
+  const executionId = m.role === "assistant" ? executionIdOf(events) : null;
   const paused = Boolean(m.paused);
   const finishReason = hydrateFinishReason(
     paused,
@@ -211,9 +213,16 @@ export function toMessage(m: BackendMessage): Message {
         }
       : undefined;
   // Classic cold path only: multi-agent keeps hydrate timing on InlineTeamGraph
-  // mount — do not double-fold here when executionId (run_plan) is present.
+  // mount — do not double-fold here when a run_plan is present. User rows never
+  // own execution state even if a copied/malformed row carries journal events.
   // Incomplete list journals must not fold a skeleton graph (full GET on mount).
-  if (!executionId && journal && journal.eventsComplete !== false) {
+  const hasRunPlan = events.some((e) => e.type === "run_plan");
+  if (
+    role === "assistant" &&
+    !hasRunPlan &&
+    journal &&
+    journal.eventsComplete !== false
+  ) {
     useExecutionStore.getState().hydrateFromJournal(m.id, journal);
   }
   const mapped: Message = {

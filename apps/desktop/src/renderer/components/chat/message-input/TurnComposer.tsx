@@ -33,6 +33,7 @@ import {
   turnOutcomeForAssistant,
 } from "@/lib/turnOutcome";
 import { selectVisibleColdResumes } from "@/services/resume";
+import { steerAllQueuedTurns } from "@/services/turns/cancelQueuedTurn";
 import { warmLlmHttpOnComposerFocus } from "@/services/warmLlmHttp";
 import { draftKeyFor, useComposerDraftStore } from "@/stores/composer";
 import {
@@ -60,6 +61,7 @@ import {
   usePendingApprovals,
 } from "@/stores/interactions";
 import { usePausedTurnStore } from "@/stores/pausedTurns";
+import { useQueuedTurns } from "@/stores/queuedTurns";
 import { useServerHealthStore } from "@/stores/serverHealth";
 import { useUIStore } from "@/stores/ui";
 import {
@@ -134,20 +136,11 @@ const MIN_COMPOSER_HEIGHT_CARD = 56;
 const MIN_COMPOSER_HEIGHT_BAR = 36;
 const MAX_COMPOSER_HEIGHT = 200;
 
-/** bar 工具行：宽屏与输入同一行；窄屏单独一行（输入在上）。窗外环用同一 `py-1` 对齐。 */
+/** bar 工具行：宽屏与输入同一行；窄屏单独一行（输入在上）。 */
 const COMPOSER_BAR_ROW = "flex items-end gap-1 py-1";
 const COMPOSER_BAR_CLUSTER = "flex shrink-0 items-center pb-0.5";
 /** 窄屏下行：模型在更多和发送簇之间，空间不够先截名字。 */
 const COMPOSER_BAR_MODEL = "flex min-w-0 max-w-64";
-/** card 底栏：窗外环与工具条同一 `pb-3`，不跟卡片边框底边对齐。 */
-const COMPOSER_CARD_ENDCAP = "flex items-end pb-3";
-/**
- * 窗口环不进输入列的 flex。默认整颗挂在卡片右侧空白（`left: 100% + 4px`）。
- * 聊天列窄于 50.5rem 时，globals.css `@container chat` 把环收回列内留白，
- * 并给 `[data-composer-actions]` 加 end padding，避免压住发送或被裁切。
- */
-const COMPOSER_ENDCAP_PLACE =
-  "absolute bottom-0 z-10 left-[calc(100%+0.25rem)]";
 
 /** Align with backend `MessageCreate.content` max_length. */
 const MESSAGE_CHAR_LIMIT = 32_000;
@@ -202,6 +195,7 @@ export function TurnComposer({
   const { isNarrow } = useNarrowLayoutState();
   const shellRef = useRef<HTMLDivElement>(null);
   const [composerWidth, setComposerWidth] = useState<number | null>(null);
+  const [deliveryMenuOpen, setDeliveryMenuOpen] = useState(false);
   // 旁聊/浮窗也可能很窄，不能只用整窗断点挤压横排编辑区。
   const compactInput =
     isNarrow ||
@@ -244,6 +238,17 @@ export function TurnComposer({
     );
   });
   const pendingApprovals = usePendingApprovals(conversationId);
+  const ceoArbitrating = useInteractionStore((s) =>
+    conversationId
+      ? Array.from(s.byId.values()).some(
+          (entry) =>
+            entry.conversationId === conversationId &&
+            entry.kind === "escalation" &&
+            entry.status === "pending" &&
+            entry.payload.awaiting === "ceo",
+        )
+      : false,
+  );
   const lastMessageRaw = useConversationStore((s) => {
     const rt = runtimeOf(s, paneKey);
     if (rt.isGenerating) return null;
@@ -283,16 +288,6 @@ export function TurnComposer({
   }, [conversationId]);
   const serverStatus = useServerHealthStore((s) => s.status);
   const serverUnhealthy = serverStatus === "offline";
-  const resolvedPlaceholder = useMemo(() => {
-    if (liveDebate) return COMPOSER_DEBATE_STEER_PLACEHOLDER;
-    if (!deskOccupied && isContinuableAssistant(lastMessage)) {
-      return COMPOSER_CONTINUE_PLACEHOLDER;
-    }
-    return placeholder;
-  }, [liveDebate, deskOccupied, lastMessage, placeholder]);
-  // 窄屏只藏默认占位。继续 / 辩论占位仍是当场提示，不跟这句一起删。
-  const hideDefaultPlaceholder =
-    compactInput && resolvedPlaceholder === DEFAULT_COMPOSER_PLACEHOLDER;
   const draftKey = draftKeyFor(conversationId);
   const composerError = useComposerSendError(draftKey);
   const sessionAction = useActiveErrorAction();
@@ -378,6 +373,38 @@ export function TurnComposer({
       useComposerDraftStore.getState().setAgentMentions(draftKey, action),
     [draftKey],
   );
+  const hasDraft = liveDebate
+    ? Boolean(plainText(value).trim())
+    : composerHasSendableDraft(value, attachments, agentMentions);
+  const queuedTurns = useQueuedTurns(conversationId);
+  const liveTurn = turnPhase === "preflight" || turnPhase === "streaming";
+  const canSteerQueue = Boolean(
+    conversationId &&
+      !liveDebate &&
+      !isStopping &&
+      (liveTurn || teamLive) &&
+      queuedTurns.length > 0,
+  );
+  const resolvedPlaceholder = useMemo(() => {
+    if (liveDebate) return COMPOSER_DEBATE_STEER_PLACEHOLDER;
+    if (!hasDraft && canSteerQueue) {
+      return "Cmd/Ctrl+Enter 引导全部排队消息";
+    }
+    if (!deskOccupied && isContinuableAssistant(lastMessage)) {
+      return COMPOSER_CONTINUE_PLACEHOLDER;
+    }
+    return placeholder;
+  }, [
+    liveDebate,
+    deskOccupied,
+    lastMessage,
+    placeholder,
+    hasDraft,
+    canSteerQueue,
+  ]);
+  // 窄屏只藏默认占位。继续 / 辩论占位仍是当场提示，不跟这句一起删。
+  const hideDefaultPlaceholder =
+    compactInput && resolvedPlaceholder === DEFAULT_COMPOSER_PLACEHOLDER;
   // 提示词增强：保存增强前草稿，再点一次恢复；切会话时清掉快照。
   const [enhanceSnapshot, setEnhanceSnapshot] = useState<{
     before: string;
@@ -417,9 +444,20 @@ export function TurnComposer({
                 .messages,
             )
           : "";
+      const main = activeAssembly?.main;
       const next = await enhancePromptDraft(draft, {
         rules: ui.promptEnhanceRules,
         context,
+        ...(conversationId ? { conversationId } : {}),
+        ...(main
+          ? {
+              model: {
+                origin: main.origin,
+                provider_id: main.provider_id ?? null,
+                model: main.model,
+              },
+            }
+          : {}),
       });
       const current =
         useComposerDraftStore.getState().drafts[draftKey]?.value ?? "";
@@ -434,6 +472,7 @@ export function TurnComposer({
       if (enhanceVersion.current === version) setEnhancing(false);
     }
   }, [
+    activeAssembly,
     conversationId,
     draftKey,
     enhancing,
@@ -454,6 +493,7 @@ export function TurnComposer({
     folders,
     draftIntent,
   });
+  // CEO awaiting 不要求用户答仲裁卡，允许输入与发送；普通运行态仍由占用链路门控。
   const sendBlocked = serverUnhealthy || folderReadOnly;
   const sendBlockedTitle = serverUnhealthy
     ? "离线时无法发送"
@@ -598,7 +638,7 @@ export function TurnComposer({
     setAttachments,
     agentMentions,
     setAgentMentions,
-    isGenerating: deskOccupied,
+    isGenerating: deskOccupied && !ceoArbitrating && !teamLive && !isStopping,
     backgroundMode: false,
     isLocal: false,
     closeMenu: mention.closeMenu,
@@ -793,6 +833,9 @@ export function TurnComposer({
       if (sendBlocked) return;
       if (liveDebate) {
         void handleSend();
+      } else if (!hasDraft && canSteerQueue && conversationId && !isSending) {
+        // 空草稿 Ctrl/Cmd+Enter：按 FIFO 把排队项逐条引导进当前回合（DSH 同款手势）。
+        void steerAllQueuedTurns(conversationId);
       } else if (deskOccupied) {
         void handleSend({
           delivery: resolveOccupiedShortcutDelivery(conversationId),
@@ -929,15 +972,17 @@ export function TurnComposer({
       delegateChip,
     ],
   );
+  // 统筹（优先委派）只在新建会话时显示在输入框；已有会话里它在「更多」菜单中。
   const strategyStatus = useMemo(
-    () => (
-      <ComposerDelegateMode
-        statusOnly
-        chatOnly={chatOnly}
-        delegateAvailable={delegateAvailable}
-      />
-    ),
-    [chatOnly, delegateAvailable],
+    () =>
+      conversationId ? null : (
+        <ComposerDelegateMode
+          statusOnly
+          chatOnly={chatOnly}
+          delegateAvailable={delegateAvailable}
+        />
+      ),
+    [conversationId, chatOnly, delegateAvailable],
   );
 
   // 生成中：单主图标。有草稿显示回车（发送 / 排队），无草稿显示转圈圆（停止）。
@@ -945,9 +990,6 @@ export function TurnComposer({
   // 辩论进行中：发送=continue；隐藏排队；收场靠裁判收敛，不在此露出结论。
   // 离线 / 只读协作桌硬禁用发送（按钮 disabled + title；键盘走 handleKeyDown）。
   // 辩论进行中主框是「对这场说话」：发送只看正文。添加行 / @ 入口已藏，mention 芯片不得单独点亮发送。
-  const hasDraft = liveDebate
-    ? Boolean(plainText(value).trim())
-    : composerHasSendableDraft(value, attachments, agentMentions);
   const sendReady = !sendBlocked && (hasDraft || isSending);
   const midFlightHint = occupiedQueueHint(sendOnEnter);
   const stopLabel = isStopping ? "停止中…" : "停止生成";
@@ -965,25 +1007,90 @@ export function TurnComposer({
     </IconButton>
   );
   const sendButton = (readyTitle?: string) => (
-    <IconButton
-      size="md"
-      tone={sendReady ? "inverse" : "muted"}
-      onClick={() => void handleSend()}
-      disabled={!hasDraft || sendBlocked || isSending}
-      aria-label="发送"
-      aria-busy={isSending || undefined}
-      data-sending={isSending ? "true" : undefined}
-      className="touch-target"
-      title={
-        sendBlocked ? sendBlockedTitle : isSending ? "发送中…" : readyTitle
-      }
-    >
-      {isSending ? (
-        <Loader2 size={16} className="animate-spin" aria-hidden />
-      ) : (
-        <CornerDownLeft size={16} aria-hidden />
+    <div className="relative">
+      <IconButton
+        size="md"
+        tone={sendReady ? "inverse" : "muted"}
+        onClick={() => void handleSend()}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          if (hasDraft && !sendBlocked && !isSending && !liveDebate) {
+            setDeliveryMenuOpen(true);
+          }
+        }}
+        disabled={!hasDraft || sendBlocked || isSending}
+        aria-label="发送"
+        aria-haspopup="menu"
+        aria-expanded={deliveryMenuOpen || undefined}
+        aria-busy={isSending || undefined}
+        data-sending={isSending ? "true" : undefined}
+        className="touch-target"
+        title={
+          sendBlocked ? sendBlockedTitle : isSending ? "发送中…" : readyTitle
+        }
+      >
+        {isSending ? (
+          <Loader2 size={16} className="animate-spin" aria-hidden />
+        ) : (
+          <CornerDownLeft size={16} aria-hidden />
+        )}
+      </IconButton>
+      {deliveryMenuOpen && (
+        <>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="关闭发送方式菜单"
+            className="fixed inset-0 z-20 cursor-default"
+            onClick={() => setDeliveryMenuOpen(false)}
+          />
+          <div
+            role="menu"
+            aria-label="发送方式"
+            className="absolute right-0 bottom-full z-30 mb-2 min-w-28 rounded-lg border border-border bg-popover p-1 shadow-lg"
+            onContextMenu={(event) => event.preventDefault()}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              className="block w-full rounded-md px-3 py-2 text-left text-sm hover:bg-accent"
+              onClick={() => {
+                setDeliveryMenuOpen(false);
+                void handleSend();
+              }}
+            >
+              发送
+            </button>
+            {deskOccupied ? (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="block w-full rounded-md px-3 py-2 text-left text-sm hover:bg-accent"
+                  onClick={() => {
+                    setDeliveryMenuOpen(false);
+                    void handleSend({ delivery: "steer" });
+                  }}
+                >
+                  插话
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="block w-full rounded-md px-3 py-2 text-left text-sm hover:bg-accent"
+                  onClick={() => {
+                    setDeliveryMenuOpen(false);
+                    void handleSend({ delivery: "queue" });
+                  }}
+                >
+                  排队
+                </button>
+              </>
+            ) : null}
+          </div>
+        </>
       )}
-    </IconButton>
+    </div>
   );
   const primarySendButton = sendButton();
   const enhanceLabel = enhanceActive ? "撤销提示词增强" : "增强提示词";
@@ -1075,15 +1182,14 @@ export function TurnComposer({
     ),
     [attachments, fileSource, fileSourcePending, removeAttachment, isBar],
   );
+  // 上下文胶囊进度条：输入框正下方一条实时变化的条形进度条，不占输入列、不挪输入框。
   const endcap = useMemo(
     () => (
       <div
         data-composer-endcap={isBar ? "bar" : "card"}
-        className={`${COMPOSER_ENDCAP_PLACE} ${isBar ? COMPOSER_BAR_ROW : COMPOSER_CARD_ENDCAP}`}
+        className="mt-1.5 px-1"
       >
-        <div className={isBar ? COMPOSER_BAR_CLUSTER : "flex items-center"}>
-          <ComposerReceivedContextButton />
-        </div>
+        <ComposerReceivedContextButton />
       </div>
     ),
     [isBar],
@@ -1289,8 +1395,8 @@ export function TurnComposer({
             </>
           )}
         </div>
+        {endcap}
       </div>
-      {endcap}
     </div>
   );
 }

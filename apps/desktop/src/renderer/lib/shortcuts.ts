@@ -1,10 +1,20 @@
 import { focusOtherConversationPane } from "@/lib/conversationSplitActions";
+import {
+  closeActiveConversationTab,
+  restoreClosedConversationTab,
+} from "@/lib/conversationTabActions";
 import { cycleActiveSchemeGroup } from "@/lib/devSchemes";
 import { startNewConversation } from "@/lib/newConversation";
 import { isMac } from "@/lib/platform";
 import { switchRailConversationByDigit } from "@/lib/railHotkeys";
+import { notifyError } from "@/lib/toast";
 import { readNarrowViewport } from "@/lib/useNarrowLayout";
+import { createSideChatForCurrentConversation } from "@/services/sideChats";
 import { openCurrentConversationTerminal } from "@/services/terminalActions";
+import {
+  switchConversationTabByDigit,
+  useConversationTabsStore,
+} from "@/stores/conversationTabs";
 import { useSidebarStore } from "@/stores/sidebar";
 import { useUIStore } from "@/stores/ui";
 import type { NavigateFunction } from "react-router-dom";
@@ -88,8 +98,9 @@ export function resolveShortcutKey(e: KeyboardEvent): string {
  * elsewhere). `key` is the lowercased `e.key` value (e.g. "k", "\\"). Shared by
  * the command palette hints and the shortcuts settings page so the displayed
  * chord never drifts from what the handler actually matches. */
-export function chord(key: string): string {
-  return isMac ? `⌘${keyLabel(key)}` : `Ctrl+${keyLabel(key)}`;
+export function chord(key: string, shift = false): string {
+  if (isMac) return shift ? `⇧⌘${keyLabel(key)}` : `⌘${keyLabel(key)}`;
+  return shift ? `Ctrl+Shift+${keyLabel(key)}` : `Ctrl+${keyLabel(key)}`;
 }
 
 export interface GlobalShortcut {
@@ -109,6 +120,20 @@ export interface GlobalShortcut {
   allowInEditable?: boolean;
   /** Settings page: show first…last as one chord (`Ctrl+1 … Ctrl+9`). */
   compactRange?: boolean;
+  /** When set, the chord only fires with this Shift state. */
+  shift?: boolean;
+}
+
+/** Match a resolved key + Shift state against one shortcut row. */
+export function matchesGlobalShortcut(
+  shortcut: GlobalShortcut,
+  key: string,
+  shiftKey: boolean,
+): boolean {
+  return (
+    shortcut.keys.includes(key) &&
+    (shortcut.shift === undefined || shortcut.shift === shiftKey)
+  );
 }
 
 /**
@@ -133,11 +158,14 @@ export const GLOBAL_SHORTCUTS: GlobalShortcut[] = [
   },
   {
     id: "switch-rail-conversation",
-    label: "切换左侧第 1–9 个对话",
+    label: "切换第 1–9 个标签或左侧对话",
     keys: ["1", "2", "3", "4", "5", "6", "7", "8", "9"],
     allowInEditable: true,
     compactRange: true,
-    run: (navigate, key) => switchRailConversationByDigit(key ?? "", navigate),
+    run: (navigate, key) => {
+      if (switchConversationTabByDigit(key ?? "", navigate)) return undefined;
+      return switchRailConversationByDigit(key ?? "", navigate);
+    },
   },
   {
     id: "new-conversation",
@@ -145,6 +173,61 @@ export const GLOBAL_SHORTCUTS: GlobalShortcut[] = [
     keys: ["n"],
     run: (navigate) => {
       startNewConversation(navigate);
+      return undefined;
+    },
+  },
+  {
+    id: "new-conversation-tab",
+    label: "新建标签",
+    keys: ["t"],
+    shift: false,
+    run: (navigate) => {
+      startNewConversation(navigate);
+      return undefined;
+    },
+  },
+  {
+    id: "new-side-chat",
+    label: "旁聊",
+    keys: ["s"],
+    shift: true,
+    allowInEditable: true,
+    run: () => {
+      void createSideChatForCurrentConversation().catch((error: unknown) => {
+        notifyError(error, "创建旁聊失败");
+      });
+      return undefined;
+    },
+  },
+  {
+    id: "close-conversation-tab",
+    label: "关闭当前标签",
+    keys: ["w"],
+    shift: false,
+    run: (navigate) => {
+      if (!closeActiveConversationTab(navigate)) return false;
+      return undefined;
+    },
+  },
+  {
+    id: "restore-conversation-tab",
+    label: "恢复关闭的标签",
+    keys: ["t"],
+    shift: true,
+    run: (navigate) => {
+      if (!restoreClosedConversationTab(navigate)) return false;
+      return undefined;
+    },
+  },
+  {
+    id: "toggle-pin-tab",
+    label: "固定 / 取消固定标签",
+    keys: ["p"],
+    shift: true,
+    run: () => {
+      const active = useConversationTabsStore.getState().activeTabId;
+      if (!active) return false;
+      useConversationTabsStore.getState().togglePinned(active);
       return undefined;
     },
   },
@@ -228,5 +311,5 @@ export function shortcutChords(s: GlobalShortcut): string[] {
   if (s.compactRange && first && last && s.keys.length >= 2) {
     return [`${chord(first)} … ${chord(last)}`];
   }
-  return s.keys.map(chord);
+  return s.keys.map((key) => chord(key, s.shift === true));
 }

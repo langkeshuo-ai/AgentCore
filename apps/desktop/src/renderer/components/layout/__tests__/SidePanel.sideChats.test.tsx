@@ -365,10 +365,27 @@ describe("SidePanel ordinary side chat wiring", () => {
     fireEvent.keyDown(screen.getByRole("button", { name: "新建标签" }), {
       key: "ArrowDown",
     });
-    expect(
-      await screen.findByRole("menuitem", { name: "新建旁聊" }),
-    ).toBeTruthy();
-    fireEvent.click(screen.getByRole("menuitem", { name: "打开旁聊：旁聊一" }));
+    expect(await screen.findByRole("menuitem", { name: "旁聊" })).toBeTruthy();
+    vi.mocked(api.post).mockResolvedValueOnce({
+      id: side.id,
+      title: side.title,
+      side_chat_owner_id: side.sideChatOwnerId,
+      side_chat_saved: side.sideChatSaved,
+      updated_at: side.updatedAt,
+      message_count: side.messageCount,
+      last_message_preview: side.lastMessagePreview,
+      delegate_mode: side.delegateMode,
+    });
+    fireEvent.click(screen.getByRole("menuitem", { name: "旁聊" }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(
+        "/v1/conversations",
+        expect.objectContaining({
+          side_chat_owner_id: "owner",
+          title: "旁聊",
+        }),
+      ),
+    );
     expect(await screen.findByTestId("ordinary-chat-owner")).toHaveProperty(
       "textContent",
       "side",

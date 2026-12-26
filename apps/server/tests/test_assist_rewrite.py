@@ -147,6 +147,7 @@ async def test_resolve_assist_credentials_platform_fills_key(monkeypatch):
         session=object(),  # unused by fakes
         user=_User(),  # type: ignore[arg-type]
         cost_repo=object(),  # type: ignore[arg-type]
+        data=RewriteInput(selection="原文", instruction="改"),
     )
     assert creds is platform_creds
 
@@ -177,6 +178,7 @@ async def test_resolve_assist_credentials_platform_missing_key_raises(monkeypatc
             session=object(),  # type: ignore[arg-type]
             user=_User(),  # type: ignore[arg-type]
             cost_repo=object(),  # type: ignore[arg-type]
+            data=RewriteInput(selection="原文", instruction="改"),
         )
 
 
@@ -208,6 +210,7 @@ async def test_resolve_assist_credentials_byok_forwards_selected_model(monkeypat
         session=object(),  # unused by fakes
         user=_User(),  # type: ignore[arg-type]
         cost_repo=object(),  # type: ignore[arg-type]
+        data=RewriteInput(selection="原文", instruction="改"),
     )
     assert creds is sentinel
     assert seen["model_origin"] == "byok"

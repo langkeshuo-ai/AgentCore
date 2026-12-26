@@ -1,11 +1,12 @@
 """Forward-only linked-chat delivery at the real local settle boundary.
 
-[INPUT]: Existing main/side API+PG fixture and CloudStore.finalize(local).
+[INPUT]: Existing same-workspace API+PG fixture and CloudStore.finalize(local).
 [OUTPUT]: Regression for automatic accepted delivery; never starts a model.
 [POS]: Automatic conversation delivery only; no history/UI assertions.
 
 Scope: source input plus terminal assistant content, not tool/journal logs.
-Existing tests own manual preview/confirm. This file does not change that contract.
+Default policy keeps background material delivery off; main→side reads the owner
+window directly. Explicitly enabled delivery is covered by the policy tests.
 """
 
 import uuid
@@ -62,12 +63,37 @@ async def _settle(source_id, user_id, *, user_text, content, message_id=None):
     return kwargs
 
 
-@pytest.mark.parametrize("reverse", [False, True], ids=["main-to-side", "side-to-main"])
-async def test_new_linked_terminal_turn_is_delivered_without_selection_or_confirmation(
-    client, session_factory, _isolate_dispatch, reverse,
+async def _linked_fixture(client, session_factory):
+    """main + its side chat (a side chat inherits its owner's workspace)."""
+    user_id, main, _peer, historical_ids = await _fixture(client, session_factory)
+    response = await client.post(
+        "/v1/conversations",
+        json={"title": "旁聊", "side_chat_owner_id": main["id"], "delegate_mode": True},
+    )
+    assert response.status_code == 201, response.text
+    return user_id, main, response.json(), historical_ids
+
+
+async def test_automatic_delivery_state_defaults_to_disabled(client, session_factory):
+    _user_id, main, side, _historical_ids = await _linked_fixture(client, session_factory)
+
+    response = await client.get(f"/v1/conversations/{side['id']}/automatic-delivery")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["enabled"] is False
+    assert response.json()["direction"] == "side-to-main"
+
+
+async def test_explicitly_enabled_linked_terminal_turn_is_delivered_without_selection_or_confirmation(
+    client, session_factory, _isolate_dispatch,
 ):
-    user_id, main, side, historical_ids = await _fixture(client, session_factory)
-    source, target = (side, main) if reverse else (main, side)
+    user_id, main, side, historical_ids = await _linked_fixture(client, session_factory)
+    policy = await client.patch(
+        f"/v1/conversations/{side['id']}",
+        json={"side_chat_auto_delivery": {"enabled": True, "direction": "side-to-main"}},
+    )
+    assert policy.status_code == 200, policy.text
+    source, target = side, main
     async with session_factory() as session:
         assert (await session.execute(select(ConversationDelivery))).scalars().all() == []
     source_message_id = str(uuid.uuid4())
@@ -83,8 +109,8 @@ async def test_new_linked_terminal_turn_is_delivered_without_selection_or_confir
         assert persisted.content == "Completed isolated result"
         deliveries = (await session.execute(select(ConversationDelivery))).scalars().all()
         assert len(deliveries) == 2, (
-            "An existing legal main/side association relays the new input and terminal event "
-            "without selecting messages, previewing, or confirming"
+            "An explicitly enabled policy relays the side chat's new input and terminal "
+            "event to its owner without selecting messages, previewing, or confirming"
         )
         conclusions = [row for row in deliveries if row.automatic_event["kind"] == "conclusion"]
         tasks = [row for row in deliveries if row.automatic_event["kind"] == "task"]
@@ -131,17 +157,39 @@ async def test_unlinked_terminal_turn_does_not_relay_to_unrelated_conversations(
         assert (await session.execute(select(TurnQueueItem))).scalars().all() == []
 
 
+async def test_default_policy_main_turn_does_not_auto_deliver_to_side(
+    client, session_factory, _isolate_dispatch,
+):
+    user_id, main, side, _ = await _linked_fixture(client, session_factory)
+    await _settle(main["id"], user_id, user_text="Main task", content="Main result")
+    async with session_factory() as session:
+        assert (await session.execute(select(ConversationDelivery))).scalars().all() == [], (
+            "Main→side reads the owner window directly; no material rows are queued"
+        )
+
+
 async def test_delivery_generated_reply_is_not_automatically_echoed_to_source(
     client, session_factory, _isolate_dispatch,
 ):
-    user_id, main, side, historical_ids = await _fixture(client, session_factory)
-    selection, preview = await _preview(client, main["id"], side["id"], [historical_ids[0]])
+    user_id, main, peer, historical_ids = await _fixture(client, session_factory)
+    side = (
+        await client.post(
+            "/v1/conversations",
+            json={"title": "旁聊", "side_chat_owner_id": peer["id"], "delegate_mode": True},
+        )
+    ).json()
+    policy = await client.patch(
+        f"/v1/conversations/{side['id']}",
+        json={"side_chat_auto_delivery": {"enabled": True, "direction": "both"}},
+    )
+    assert policy.status_code == 200, policy.text
+    selection, preview = await _preview(client, main["id"], peer["id"], [historical_ids[0]])
     _, response = await _accept(client, main["id"], selection, preview)
     assert response.status_code == 202, response.text
     receipt = response.json()
     await cloud_store.CloudStore().finalize(
         mode="local",
-        conversation_id=side["id"],
+        conversation_id=peer["id"],
         user_id=user_id,
         user_message=receipt["content"],
         assistant_content="Reply to already delivered material",

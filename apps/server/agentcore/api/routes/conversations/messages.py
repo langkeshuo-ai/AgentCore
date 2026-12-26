@@ -173,6 +173,10 @@ def _project_message_detail(
     origin = usage.get("origin")
     if isinstance(origin, str) and origin.strip():
         detail.origin = origin.strip()
+    # 旁聊自动同步资料（usage.side_chat_delivery）是后台同步产物：投影为独立 origin，
+    # 桌面据此不在聊天流里渲染（旁聊直接读取主对话窗口，不再回放这些资料消息）。
+    if isinstance(usage.get("side_chat_delivery"), dict) and not detail.origin:
+        detail.origin = "side_chat_delivery"
     # 曾中断恢复 (usage.recovered): crash redrive finished this turn in place.
     if usage.get("recovered"):
         detail.recovered = True
@@ -715,6 +719,35 @@ async def deliver_queued_turn_to_captain(
         raise NotFoundError("排队项不存在或已开始")
     if result.status == "no_captain":
         raise ConflictError("团队已经不在，这句话还在排队")
+    return StatusResponse()
+
+
+@router.post(
+    "/{conversation_id}/queued-turns/{queue_id}/steer",
+    response_model=StatusResponse,
+)
+async def steer_queued_turn(
+    conversation_id: str,
+    queue_id: str,
+    user: AuthUser,
+    conv_repo: ConversationRepository = Depends(get_conversation_repo),
+):
+    """Steer one queued line into the live turn (DSH-style queue steer).
+
+    Classic live turn → parked for the next ReAct step (``user_interjection``
+    received); coordination live turn → captain interjection. No live turn /
+    closed steer window → 409 and the item stays queued.
+    """
+    await _require_conversation_write(conversation_id, user.user_id, conv_repo._session)
+    from agentcore.runtime.turn.delivery import steer_queued_item
+
+    result = await steer_queued_item(conversation_id, queue_id)
+    if result.status == "missing":
+        raise NotFoundError("排队项不存在或已开始")
+    if result.status == "no_live_turn":
+        raise ConflictError("当前没有在跑的回合，无法引导")
+    if result.status == "no_steer_window":
+        raise ConflictError("当前回合已收口，无法引导；这句话仍在排队")
     return StatusResponse()
 
 

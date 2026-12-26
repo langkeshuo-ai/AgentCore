@@ -28,6 +28,7 @@ from agentcore.db.models import (
 
 logger = get_logger(__name__)
 MAX_MATERIAL_CHARS = 12000
+DEFAULT_POLICY = {"enabled": False, "direction": "side-to-main"}
 
 
 def _utc(value):
@@ -40,7 +41,15 @@ def _utc(value):
 
 def _policy(side):
     policy = side.side_chat_auto_delivery or {}
-    return policy.get("enabled", True), policy.get("direction", "both")
+    # Capy-style 旁聊：新建时复制主对话快照，默认不回传主会话；用户显式开启
+    # 自动传递后才把旁聊结论作为被动资料同步回主对话。旧旁聊仍由主对话窗口
+    # 直读上下文；复制快照的旁聊跳过主对话→旁聊自动资料，避免重复上下文。
+    # 资料永远只作被动上下文，consume_passive_delivery 不启动模型或工具，
+    # 因此不会伪装成主会话交办任务。
+    return (
+        policy.get("enabled", DEFAULT_POLICY["enabled"]),
+        policy.get("direction", DEFAULT_POLICY["direction"]),
+    )
 
 
 async def set_policy(session, side, user_id, policy):
@@ -126,6 +135,10 @@ async def _produce(session, source_id, message_id, kind, *, user_id=None,
         return None
     enabled, direction = _policy(side)
     route = "side-to-main" if source.id == side.id else "main-to-side"
+    # A copied side chat already owns the owner transcript snapshot; live
+    # main-to-side material would duplicate that context.
+    if route == "main-to-side" and getattr(side, "side_chat_context_copied", False):
+        return None
     epoch = _utc(side.side_chat_auto_delivery_started_at)
     # Host/input birth is durable and has subsecond precision; SSE timestamps
     # are only second-granular and cannot prove that an old host is post-epoch.

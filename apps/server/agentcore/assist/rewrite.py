@@ -57,6 +57,11 @@ class RewriteInput:
     instruction: str
     context_before: str = ""
     context_after: str = ""
+    # 提示词增强跟随当前会话/输入框所选模型；缺省走账号默认模型。
+    conversation_id: str | None = None
+    model_origin: str | None = None
+    provider_id: str | None = None
+    model: str | None = None
 
 
 def _render_prompt(data: RewriteInput) -> str:
@@ -99,11 +104,36 @@ async def rewrite_selection(
     return response.content
 
 
+async def _resolve_assist_selection(
+    session: AsyncSession, user: User, data: RewriteInput
+):
+    """提示词增强跟随当前会话/输入框所选模型；缺省走账号默认模型。"""
+    if data.conversation_id:
+        from agentcore.llm.model_profiles import LlmModelProfileService
+
+        expanded = await LlmModelProfileService(session).expand_for_conversation_id(
+            user.user_id, data.conversation_id
+        )
+        return expanded.main
+    if data.model:
+        from agentcore.llm.resolve import ModelSelection
+
+        return ModelSelection(
+            model=data.model,
+            origin=data.model_origin or "platform",
+            provider_id=data.provider_id,
+        )
+    from agentcore.llm.resolve import resolve_account_default_model
+
+    return await resolve_account_default_model(session, user.user_id)
+
+
 async def _resolve_assist_credentials(
     *,
     session: AsyncSession,
     user: User,
     cost_repo: CostEventRepository,
+    data: RewriteInput,
 ):
     """一次性文件辅助调用的计费门禁，与回合 preflight 同决策。
 
@@ -113,12 +143,9 @@ async def _resolve_assist_credentials(
     ``ValidationError``, but assist must still resolve platform creds explicitly).
     """
     from agentcore.core.errors import PlatformBillingUnavailableError
-    from agentcore.llm.resolve import (
-        platform_llm_credentials,
-        resolve_account_default_model,
-    )
+    from agentcore.llm.resolve import platform_llm_credentials
 
-    selection = await resolve_account_default_model(session, user.user_id)
+    selection = await _resolve_assist_selection(session, user, data)
     credentials = await preflight_llm_credentials(
         session=session,
         user=user,
@@ -163,7 +190,7 @@ async def rewrite_selection_for_user(
         user_id=user.user_id, cost_role=ROLE_ASSIST, persona=PERSONA_REWRITE
     ):
         credentials = await _resolve_assist_credentials(
-            session=session, user=user, cost_repo=cost_repo
+            session=session, user=user, cost_repo=cost_repo, data=data
         )
         await session.close()
         provider = build_provider(credentials)

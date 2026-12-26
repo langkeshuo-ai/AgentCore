@@ -38,8 +38,10 @@ vi.mock("../UserMenu", () => ({
   UserMenu: () => <div data-testid="user-menu" />,
 }));
 
+let webClient = false;
+
 vi.mock("@/lib/capabilities", () => ({
-  isWebClient: () => false,
+  isWebClient: () => webClient,
   hasLocalCliSessions: () => true,
 }));
 
@@ -62,6 +64,7 @@ function renderSidebar() {
 }
 
 beforeEach(() => {
+  webClient = false;
   useSidebarStore.setState({ collapsed: false });
   useUIStore.setState({ searchOpen: false, searchInitialQuery: "" });
 });
@@ -76,13 +79,15 @@ describe("Sidebar · 折叠导航可达性", () => {
     renderSidebar();
 
     expect(screen.getByRole("button", { name: "新对话" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "文件" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "仓库项目" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "文件" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "仓库项目" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "本机文件" })).toBeNull();
     expect(screen.queryByRole("button", { name: "消息" })).toBeNull();
-    expect(screen.getByRole("button", { name: "工具箱" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "工具箱" })).toBeNull();
   });
 
-  it("折叠态搜索假入口带 aria-label（桌面无顶栏搜索）", () => {
+  it("web 端折叠态搜索假入口带 aria-label", () => {
+    webClient = true;
     useSidebarStore.setState({ collapsed: true });
     renderSidebar();
 
@@ -90,9 +95,15 @@ describe("Sidebar · 折叠导航可达性", () => {
   });
 });
 
-describe("Sidebar · 桌面搜索假入口", () => {
-  // isWebClient mocked false — desktop Electron path; search must live here, not TitleBar.
-  it("展开态渲染搜索假入口并打开命令面板", () => {
+describe("Sidebar · 搜索假入口（web / 窄屏）", () => {
+  it("桌面端搜索在顶栏，侧栏不重复渲染搜索假入口", () => {
+    renderSidebar();
+
+    expect(screen.queryByRole("button", { name: /搜索或运行命令/ })).toBeNull();
+  });
+
+  it("web 端展开态渲染搜索假入口并打开命令面板", () => {
+    webClient = true;
     renderSidebar();
 
     const trigger = screen.getByRole("button", { name: /搜索或运行命令/ });
@@ -100,7 +111,8 @@ describe("Sidebar · 桌面搜索假入口", () => {
     expect(useUIStore.getState().searchOpen).toBe(true);
   });
 
-  it("搜索假入口和主导航同在一个 nav 栈", () => {
+  it("web 端搜索假入口和主导航同在一个 nav 栈", () => {
+    webClient = true;
     renderSidebar();
 
     const nav = screen.getByRole("navigation");
@@ -110,17 +122,12 @@ describe("Sidebar · 桌面搜索假入口", () => {
     expect(within(nav).getByRole("button", { name: "新对话" })).toBeTruthy();
   });
 
-  it("展开态把仓库项目收在文件子菜单里", () => {
+  it("展开态主导航只留新对话，文件与工具箱收进用户区", () => {
     renderSidebar();
-    const files = screen.getByRole("button", { name: "文件" });
-    expect(files.getAttribute("aria-expanded")).toBe("true");
-    const submenu = screen.getByRole("group", { name: "文件子菜单" });
-    expect(
-      within(submenu).getByRole("button", { name: "本机文件" }),
-    ).toBeTruthy();
-    expect(
-      within(submenu).getByRole("button", { name: "仓库项目" }),
-    ).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: "仓库项目" })).toHaveLength(1);
+    const nav = screen.getByRole("navigation");
+    expect(within(nav).getByRole("button", { name: "新对话" })).toBeTruthy();
+    expect(within(nav).queryByRole("button", { name: "文件" })).toBeNull();
+    expect(within(nav).queryByRole("button", { name: "仓库项目" })).toBeNull();
+    expect(within(nav).queryByRole("button", { name: "工具箱" })).toBeNull();
   });
 });

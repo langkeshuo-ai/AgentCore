@@ -48,6 +48,10 @@ async def rewrite_file_selection(
             instruction=body.instruction,
             context_before=body.context_before,
             context_after=body.context_after,
+            conversation_id=body.conversation_id,
+            model_origin=body.model.origin if body.model else None,
+            provider_id=body.model.provider_id if body.model else None,
+            model=body.model.model if body.model else None,
         ),
     )
     return RewriteResponse(rewritten=rewritten)

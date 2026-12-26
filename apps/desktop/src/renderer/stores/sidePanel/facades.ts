@@ -43,12 +43,6 @@ function messageOwner(
   );
 }
 
-let untitledFileSeq = 0;
-function nextUntitledFileId(): string {
-  untitledFileSeq += 1;
-  return `u${untitledFileSeq}`;
-}
-
 type FacadeActions = Pick<
   SidePanelState,
   | "showRunDetail"
@@ -259,31 +253,21 @@ export function createFacadeActions(
     },
 
     openFileTab: (path, name, workspaceId, explicitConversationId) => {
+      // 只打开具体文件；空路径不再创建占位空 tab。
+      if (!path || !name) return;
       const conversationId =
         explicitConversationId === undefined
           ? useConversationStore.getState().currentConversationId
           : explicitConversationId;
-      if (path && name) {
-        const desk = workspaceId?.trim() || undefined;
-        get().openTab({
-          kind: "file",
-          id: fileTabId(path, desk, undefined, explicitConversationId),
-          title: name,
-          path,
-          name,
-          conversationId,
-          ...(desk ? { workspaceId: desk } : {}),
-        });
-        return;
-      }
-      // `+` → 文件无路径：占位空态 tab（可多开；不与真实路径 file: 冲突）。
-      const instanceId = nextUntitledFileId();
+      const desk = workspaceId?.trim() || undefined;
       get().openTab({
         kind: "file",
-        id: `file:untitled:${instanceId}`,
-        title: "文件",
-        path: "",
-        name: "",
+        id: fileTabId(path, desk, undefined, explicitConversationId),
+        title: name,
+        path,
+        name,
+        conversationId,
+        ...(desk ? { workspaceId: desk } : {}),
       });
     },
 

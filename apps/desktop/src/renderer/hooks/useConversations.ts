@@ -10,6 +10,7 @@ import { conversationKeys, workspaceKeys } from "@/lib/queryKeys";
 import { notifyError } from "@/lib/toast";
 import {
   type ConversationTrash,
+  copyTurnArchive as apiCopyTurnArchive,
   deleteConversation as apiDeleteConversation,
   duplicateConversation as apiDuplicateConversation,
   moveConversation as apiMoveConversation,
@@ -331,6 +332,20 @@ export function useDuplicateConversation() {
       id: string;
       untilMessageId: string;
     }) => apiDuplicateConversation(id, untilMessageId),
+    onSuccess: (conv) => upsertConversationFront(conv),
+  });
+}
+
+/** Copy the newest archived rerun tail into an independent conversation. */
+export function useCopyLatestTurnArchive() {
+  return useMutation({
+    mutationFn: async ({ id, title }: { id: string; title?: string }) => {
+      const { listTurnArchives } = await import("@/services/conversations");
+      const archives = await listTurnArchives(id);
+      const latest = archives[0];
+      if (!latest) throw new Error("没有可复制的历史轮次");
+      return apiCopyTurnArchive(id, latest.id, title);
+    },
     onSuccess: (conv) => upsertConversationFront(conv),
   });
 }

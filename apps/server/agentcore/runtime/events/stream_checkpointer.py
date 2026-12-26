@@ -4,11 +4,17 @@ Accumulates four channel families (captain content/reasoning, per-run output/rea
 and flushes via ``ConversationStore.upsert_stream_segments`` on 3s / 4KB / semantic
 boundaries. Segment write failures degrade to memory + log — never interrupt the
 pipeline (流式回复持久化 §3.2).
+
+[INPUT]: SSE events and ConversationStore snapshot UPSERT.
+[OUTPUT]: Serialized, revision-acknowledged stream snapshots.
+[POS]: Per-turn EventSink persistence boundary; no schema ownership.
+[PROTOCOL]: 变更时更新此头部，然后检查 AGENTS.md
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from dataclasses import dataclass, field
 
 from agentcore.core.logging import get_logger
@@ -49,6 +55,8 @@ class _ChannelAcc:
     text: str = ""
     generation: int = 0
     dirty: bool = False
+    revision: int = 0
+    dirty_bytes: int = 0
 
 
 @dataclass
@@ -61,6 +69,8 @@ class StreamCheckpointer:
     _task: asyncio.Task[None] | None = field(default=None, repr=False)
     _flush_inflight: asyncio.Task[None] | None = field(default=None, repr=False)
     _closed: bool = False
+    _flush_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
+    _flush_requested: bool = False
     # run_id → agent_id (from run_started) for overlay attribution
     _run_agent_ids: dict[str, str] = field(default_factory=dict)
     _captain_run_id: str | None = None
@@ -140,13 +150,17 @@ class StreamCheckpointer:
         acc = self._acc(channel)
         acc.text += delta
         acc.dirty = True
-        self._dirty_bytes += len(delta.encode("utf-8"))
+        acc.revision += 1
+        size = len(delta.encode("utf-8"))
+        acc.dirty_bytes += size
+        self._dirty_bytes += size
         if self._dirty_bytes >= FLUSH_BYTES:
             self.flush_now()
 
     def _reset(self, channel: str) -> None:
         acc = self._acc(channel)
         acc.generation += 1
+        acc.revision += 1
         acc.text = ""
         acc.dirty = True
         # Reset does not add dirty bytes; still force a flush so the empty gen lands.
@@ -166,38 +180,48 @@ class StreamCheckpointer:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return
+        self._flush_requested = True
         if self._flush_inflight is not None and not self._flush_inflight.done():
             return
-        self._flush_inflight = loop.create_task(self.flush())
+        self._flush_inflight = loop.create_task(self._flush_pending())
+
+    async def _flush_pending(self) -> None:
+        # A boundary observed during I/O gets a fresh snapshot, not a dropped wakeup.
+        while self._flush_requested:
+            self._flush_requested = False
+            await self.flush()
 
     async def flush(self) -> None:
         """UPSERT all dirty channels in one store call (best-effort)."""
-        dirty = [
-            (ch, acc.text, acc.generation)
-            for ch, acc in self._channels.items()
-            if acc.dirty
-        ]
-        if not dirty:
-            return
-        try:
-            from agentcore.runtime.conversation_store import get_conversation_store
+        async with self._flush_lock:
+            dirty = [
+                (ch, acc.text, acc.generation, acc.revision, acc.dirty_bytes)
+                for ch, acc in self._channels.items()
+                if acc.dirty
+            ]
+            if not dirty:
+                return
+            try:
+                from agentcore.runtime.conversation_store import get_conversation_store
 
-            await get_conversation_store().upsert_stream_segments(
-                turn_id=self.turn_id,
-                segments=dirty,
-            )
-            for ch, _, _ in dirty:
-                acc = self._channels.get(ch)
-                if acc is not None:
-                    acc.dirty = False
-            self._dirty_bytes = 0
-        except Exception as e:
-            logger.warning(
-                "chat.stream_segment_flush_failed",
-                turn_id=self.turn_id,
-                channels=len(dirty),
-                error=str(e),
-            )
+                await get_conversation_store().upsert_stream_segments(
+                    turn_id=self.turn_id,
+                    segments=[(ch, text, generation) for ch, text, generation, _, _ in dirty],
+                )
+                for ch, _, _, revision, size in dirty:
+                    acc = self._channels[ch]
+                    # Only acknowledge bytes and state included in this snapshot.
+                    acc.dirty_bytes -= size
+                    self._dirty_bytes -= size
+                    if acc.revision == revision:
+                        acc.dirty = False
+            except Exception as e:
+                logger.warning(
+                    "chat.stream_segment_flush_failed",
+                    turn_id=self.turn_id,
+                    channels=len(dirty),
+                    error=str(e),
+                )
 
     async def _flush_loop(self) -> None:
         try:
@@ -205,7 +229,7 @@ class StreamCheckpointer:
                 await asyncio.sleep(FLUSH_INTERVAL_S)
                 if self._closed:
                     break
-                await self.flush()
+                self.flush_now()
         except asyncio.CancelledError:
             pass
 
@@ -213,6 +237,13 @@ class StreamCheckpointer:
         """Final flush then stop the timer (call before turn teardown)."""
         self._closed = True
         if self._task is not None:
-            self._task.cancel()
-            self._task = None
+            task, self._task = self._task, None
+            task.cancel()
+            # The timer may be cancelled before its coroutine first runs.
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        if self._flush_inflight is not None:
+            # An externally cancelled in-flight flush must not skip the final snapshot below.
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.shield(self._flush_inflight)
         await self.flush()

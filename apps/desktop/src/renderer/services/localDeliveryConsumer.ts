@@ -2,6 +2,7 @@
 import type { GroupedConversations } from "@/hooks/useConversations";
 import { queryClient } from "@/lib/queryClient";
 import { conversationKeys } from "@/lib/queryKeys";
+import { SIDE_CHAT_DELIVERY_ORIGIN } from "@/lib/sideChatMaterial";
 import { notifyError } from "@/lib/toast";
 import { useAuthStore } from "@/stores/auth";
 import { useConversationStore } from "@/stores/conversation";
@@ -180,6 +181,7 @@ async function consumePending(
           createdAt: new Date().toISOString(),
           executionId: null,
           isStreaming: false,
+          origin: SIDE_CHAT_DELIVERY_ORIGIN,
         },
         row.target_conversation_id,
       );

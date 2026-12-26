@@ -1,6 +1,7 @@
 import { useConversations } from "@/hooks/useConversations";
 import { useChatPaneId } from "@/lib/chatPane";
 import { heldUserMessageIds } from "@/lib/pendingUserMessage";
+import { filterTimelineMessages } from "@/lib/sideChatMaterial";
 import {
   useBackgroundTasks,
   useBackgroundTasksSync,
@@ -58,10 +59,7 @@ export function MessageList() {
         .filter((id): id is string => Boolean(id)),
       receivedUserMessageIds,
     );
-    if (held.size === 0) return messages;
-    return messages.filter(
-      (message) => message.role !== "user" || !held.has(message.id),
-    );
+    return filterTimelineMessages(messages, held);
   }, [messages, queued, receivedInterjectionKey]);
   // 后台云端任务（交接「方案 B」）：本地模式对话才同步，按时间戳并入时间线，故卡片
   // 与消息一同**原位**渲染、随对话重开重放（数据源是后端持久化的 handoff jobs）。

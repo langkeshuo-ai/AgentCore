@@ -33,6 +33,7 @@ class OpenAIResponsesProvider(NativeLeafBase):
     _logger = logger
     path = RESPONSES_PATH
     sse_assembler = ResponsesSseAssembler
+    _allow_local_magpie = True
 
     def _check_vendor_status(self, status_code: int, body: bytes | None) -> None:
         if self._name == "magpie" and status_code >= 300:
@@ -44,6 +45,7 @@ class OpenAIResponsesProvider(NativeLeafBase):
             stream=stream,
             base_url=self._base_url,
             vendor_id=self._vendor_id,
+            gateway_owned=self._gateway_owned,
         )
 
     def _parse_unary(self, data: dict) -> ParsedUnaryResponse:

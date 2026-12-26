@@ -33,6 +33,7 @@ from . import (
     snapshots,
     trace_view,
     trash,
+    turn_archives,
     turn_files_diff,
     turns,
 )
@@ -55,6 +56,7 @@ router.include_router(binding.router)
 router.include_router(external_grants.router)
 router.include_router(handoff.router)
 router.include_router(turns.router)
+router.include_router(turn_archives.router)
 router.include_router(snapshots.router)
 router.include_router(trash.router)
 router.include_router(files.router)

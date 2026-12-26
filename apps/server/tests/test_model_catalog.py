@@ -1459,6 +1459,8 @@ async def test_create_conversation_snapshots_account_default(monkeypatch):
         permission_axes={"boundary": "folder"},
         deep_research_auto=False,
         assembly_id="sys-default",
+        side_chat_owner_id=None,
+        side_chat_context_copied=False,
         compaction_summary=None,
         compacted_through=None,
     )

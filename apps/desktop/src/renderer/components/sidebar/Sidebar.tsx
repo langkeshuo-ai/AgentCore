@@ -13,23 +13,15 @@ import { cn } from "@/lib/utils";
 import { SIDEBAR_COLLAPSED_WIDTH, useSidebarStore } from "@/stores/sidebar";
 import { useUIStore } from "@/stores/ui";
 import {
-  ChevronDown,
-  Files,
-  FolderGit2,
   ListTodo,
   MessageSquare,
   PanelLeft,
   PanelLeftClose,
   Terminal,
   Users,
-  Wrench,
   X,
 } from "lucide-react";
-import {
-  Fragment,
-  type ReactNode,
-  type PointerEvent as ReactPointerEvent,
-} from "react";
+import type { ReactNode, PointerEvent as ReactPointerEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { PinnedConversations } from "./PinnedConversations";
 import {
@@ -41,19 +33,9 @@ import { WorkspaceGroups } from "./WorkspaceGroups";
 
 const NAV_ITEMS = [
   { icon: MessageSquare, label: "新对话", route: "/" },
-  {
-    icon: Files,
-    label: "文件",
-    route: "/files",
-    children: [
-      { icon: Files, label: "本机文件", route: "/files" },
-      { icon: FolderGit2, label: "仓库项目", route: "/repos" },
-    ],
-  },
   { icon: Terminal, label: "本地 CLI", route: "/local-cli" },
   { icon: ListTodo, label: "事项", route: "/local-cli/items" },
   { icon: Users, label: "助手", route: "/local-cli/assistants" },
-  { icon: Wrench, label: "工具箱", route: "/toolbox" },
 ] as const;
 
 /** 折叠侧栏图标按钮：右侧 tip，与 UserMenu 习惯一致。 */
@@ -95,9 +77,7 @@ export function Sidebar({
   const webClient = isWebClient();
   const navItems = NAV_ITEMS.filter(
     (item) =>
-      (!overlay || item.route !== "/toolbox") &&
-      (!item.route.startsWith("/local-cli") ||
-        hasLocalCliSessions?.() === true),
+      !item.route.startsWith("/local-cli") || hasLocalCliSessions?.() === true,
   );
 
   // 顶栏区段跟路由；对话行选中态也跟路由（`conversationLocationId`），避免非对话页
@@ -200,77 +180,47 @@ export function Sidebar({
         </div>
       )}
 
-      {/* 搜索假入口与主导航同一栈（字段感靠浅底 + ⌘K，不是单独成块/分隔线）。 */}
+      {/* 搜索假入口与主导航同一栈（字段感靠浅底 + ⌘K，不是单独成块/分隔线）。
+          桌面 Electron 的搜索在顶栏工具条，侧栏不再重复渲染；web / 窄屏抽屉仍放这里。 */}
       <nav className="space-y-0.5 px-2 pt-2 pb-2">
-        <SearchTrigger
-          collapsed={collapsed}
-          onClick={() => {
-            openSearch();
-            onDismiss?.();
-          }}
-        />
+        {(webClient || overlay) && (
+          <SearchTrigger
+            collapsed={collapsed}
+            onClick={() => {
+              openSearch();
+              onDismiss?.();
+            }}
+          />
+        )}
         {navItems.map((item) => {
           const active = isNavActive(item.route);
           // 折叠仅图标：补 aria-label + SimpleTooltip，与用户区习惯一致。
           if (collapsed) {
-            const entries =
-              "children" in item
-                ? [
-                    item,
-                    ...item.children.filter(
-                      (child) => child.route !== item.route,
-                    ),
-                  ]
-                : [item];
-            return entries.map((entry) => (
-              <CollapsedNavTip key={entry.label} label={entry.label}>
+            return (
+              <CollapsedNavTip key={item.label} label={item.label}>
                 <SurfaceRowButton
-                  active={isNavActive(entry.route)}
-                  aria-label={entry.label}
-                  onClick={() => goNav(entry.route)}
+                  active={active}
+                  aria-label={item.label}
+                  onClick={() => goNav(item.route)}
                   className="touch-row relative h-8 justify-center px-0 font-medium"
                 >
-                  <entry.icon size={16} className="shrink-0" />
+                  <item.icon size={16} className="shrink-0" />
                 </SurfaceRowButton>
               </CollapsedNavTip>
-            ));
+            );
           }
-          const children = "children" in item ? item.children : undefined;
           return (
-            <Fragment key={item.route}>
-              <SurfaceRowButton
-                active={children ? false : active}
-                aria-expanded={children ? true : undefined}
-                onClick={() => goNav(item.route)}
-                // 宽屏与对话行同高（h-8）。窄屏 / 粗指针用 touch-row 抬到 44px，
-                // 与对话行同一热区；层级仍靠分隔线 + font-medium + 图标。
-                className="touch-row relative h-8 font-medium"
-              >
-                <item.icon size={16} className="shrink-0" />
-                <span className="flex-1 text-left">{item.label}</span>
-                {children ? (
-                  <ChevronDown size={13} className="shrink-0 opacity-60" />
-                ) : null}
-              </SurfaceRowButton>
-              {children ? (
-                <fieldset
-                  aria-label={`${item.label}子菜单`}
-                  className="m-0 ml-3 min-w-0 space-y-0.5 border-0 border-l border-sidebar-border p-0 pl-2"
-                >
-                  {children.map((child) => (
-                    <SurfaceRowButton
-                      key={child.route}
-                      active={isNavActive(child.route)}
-                      onClick={() => goNav(child.route)}
-                      className="touch-row relative h-8 text-sm font-medium"
-                    >
-                      <child.icon size={14} className="shrink-0" />
-                      <span>{child.label}</span>
-                    </SurfaceRowButton>
-                  ))}
-                </fieldset>
-              ) : null}
-            </Fragment>
+            <SurfaceRowButton
+              key={item.route}
+              active={active}
+              onClick={() => goNav(item.route)}
+              // 宽屏与对话行同高（h-8）。窄屏 / 粗指针用 touch-row 抬到 44px，
+              // 与对话行同一热区；层级仍靠分隔线 + font-medium + 图标。
+              className="touch-row relative h-8 font-medium"
+            >
+              <item.icon size={16} className="shrink-0" />
+              <span className="flex-1 text-left">{item.label}</span>
+            </SurfaceRowButton>
           );
         })}
       </nav>
@@ -292,7 +242,7 @@ export function Sidebar({
       </div>
 
       {/* Footer: User menu */}
-      <UserMenu />
+      <UserMenu overlay={overlay} />
     </aside>
   );
 }

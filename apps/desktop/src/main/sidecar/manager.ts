@@ -37,6 +37,8 @@ import {
   type SidecarRunStopRequest,
   type SidecarStartTurnRequest,
   type SidecarStatusPush,
+  type SidecarSteerQueuedTurnAck,
+  type SidecarSteerQueuedTurnRequest,
   type SidecarTurnFilesDiffRequest,
   type SidecarTurnFilesDiffResult,
   type SidecarTurnResult,
@@ -361,6 +363,16 @@ function parseDeliverQueuedToCaptainAck(
   if (!isRecord(reply)) throw new Error("本地引擎回执无效");
   const status = String(reply.status ?? "").trim();
   if (status === "no_captain") return { status: "no_captain" };
+  if (status === "not_found") return { status: "not_found" };
+  if (status === "delivered") return { status: "delivered" };
+  throw new Error("本地引擎回执无效");
+}
+
+function parseSteerQueuedTurnAck(reply: unknown): SidecarSteerQueuedTurnAck {
+  if (!isRecord(reply)) throw new Error("本地引擎回执无效");
+  const status = String(reply.status ?? "").trim();
+  if (status === "no_live_turn") return { status: "no_live_turn" };
+  if (status === "no_steer_window") return { status: "no_steer_window" };
   if (status === "not_found") return { status: "not_found" };
   if (status === "delivered") return { status: "delivered" };
   throw new Error("本地引擎回执无效");
@@ -1660,6 +1672,24 @@ export class SidecarManager {
         queueId: req.queueId,
       });
       return parseDeliverQueuedToCaptainAck(reply);
+    } catch (err) {
+      if (isQueuedTurnNotFound(err)) return { status: "not_found" };
+      throw err;
+    }
+  }
+
+  /** 把已排队的话引导进当前回合。无进程抛错；已不在队 → ``not_found``。 */
+  async steerQueuedTurn(
+    req: SidecarSteerQueuedTurnRequest,
+  ): Promise<SidecarSteerQueuedTurnAck> {
+    const entry = this.entries.get(entryKey(req.rootId, req.subpath));
+    if (!entry) throw new Error("本地引擎未运行，无法引导排队");
+    try {
+      const reply = await entry.client.request("steerQueuedTurn", {
+        conversationId: req.conversationId,
+        queueId: req.queueId,
+      });
+      return parseSteerQueuedTurnAck(reply);
     } catch (err) {
       if (isQueuedTurnNotFound(err)) return { status: "not_found" };
       throw err;

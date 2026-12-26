@@ -1,5 +1,21 @@
 # 会话表面开发交接
 
+## 2026-12-23 Magpie 原生协议分流修复
+
+- **真实根因**：Magpie `/v1/models` 行带 `native_endpoints`；部分模型仅声明 `/v1/responses`，但 `factory.build_provider` 对 `source=magpie` 固定构造 `OpenAICompatibleProvider`，请求硬编码 `/chat/completions`，上游 404 被误报为 `MagpieError("incompatible")`。
+- **修复**：`magpie.py` 新增 `native_endpoints()` 与只读缓存的 `cached_native_endpoints()`，`MagpieError` 支持透传 `upstream_status`；新增 `provider/magpie_dispatch.py` 按目录端点懒分流 `/v1/responses` 与 `/v1/chat/completions`；`responses.py` 允许本地 Magpie 构造，状态 401/403 → `auth_required`、408/429/5xx → `unavailable`、其余 3xx/4xx → `incompatible`（均携带 `upstream_status`），传输错误映射 `unavailable` 且 gateway-owned 不重试；`openai_responses.py` 对 Magpie 使用 `WireDialect()` 干净形态（保留 temperature、不注入 reasoning）；`openai_compatible.py` 408 归入 `unavailable` 并携带 `upstream_status`；`factory.py` 改用分流 provider。不从模型 ID 猜测协议，Magpie 状态/传输错误均不自动重试。
+- **复审修复（F1-F4）**：F1 responses-only 传输错误只发 1 次并抛 `MagpieError("unavailable")`；F2 opaque 模型 ID 的 Responses payload 不再推断方言；F3 状态测试同时隔离两叶并新增 probe/probe_tools/stream/close 与传输错误回归；F4 3xx 映射与文档对齐、`NEW_FILES.txt` 文本清理。
+- **验证**：`test_magpie_protocol_dispatch.py + test_magpie_protocol_boundary.py` RED 7 failed/42 passed exit1 → GREEN 49 passed exit0；扩展回归 211 passed exit0；`ruff check` exit0。日志与备份在 `tmp/magpie-protocol-20261223/`（`red-fix.log`/`green-fix.log`/`regression-fix.log`/`ruff-fix.log`，`backup-fix/`）。
+- **状态/下一步**：仅源码、测试与文档；未 commit/push/安装/重启活动实例，未调用真实 provider。下一步由独立复审复核 F1-F4；后续如需生效需按既有流程构建并切换本机包。
+
+## 2026-12-20 旁聊通讯改为后台（参考 Claude Code side chat）
+
+- **目标**：旁聊与主对话的通讯默认在后台完成，不再把「[自动同步资料…]」当用户消息刷进两边聊天；只有用户在旁聊里明确发起的任务消息才是可见真实回合。
+- **后端上下文**（`apps/server/agentcore/conversation/history.py`）：`load_chat_context` 对 `side_chat_owner_id` 非空的旁聊返回「主对话只读窗口 + 旁聊自身窗口」（assistant 边界注记分隔）；`_fold_history_messages` 跳过 `usage.side_chat_delivery` 自动同步资料行；主对话/已脱离/主对话缺失时保持原窗口。
+- **自动同步默认关闭**（`auto_delivery.py::_policy`、`api/routes/conversations/deliveries.py` 状态默认）：缺省 `enabled=False`，旁聊菜单显式开启仍可投递；`messages.py::_project_message_detail` 把资料行投影为 `origin=side_chat_delivery`，桌面 `lib/sideChatMaterial.ts` 在聊天流隐藏（`MessageList` 使用 `filterTimelineMessages`）。
+- **验证**：`tests/test_side_chat_context.py` 7 passed（旁聊窗口含主对话、资料行被跳过、主对话不变、owner 缺失/删除回退、origin 投影）；`test_side_chat_auto_delivery_unit.py` 35 passed（含默认关闭新用例）；`test_side_chat_auto_delivery_migration.py` + `test_sidecar_chat_history.py` 共 21 passed；`test_compaction.py` 91 passed；`tsc --noEmit` exit0、Biome 3 文件 exit0；前端 `sideChatMaterial.test.ts` 2 passed、`messages.toMessage/loadLatestWindow` 36 passed；Ruff check 通过。
+- **未做/下一步**：主会话 AI 主动「开旁聊交代任务」的工具（主会话 → 旁聊建会话+发任务+起回合）尚未新增；当前例外路径是用户在旁聊里亲手发的任务消息（可见并启动回合）与显式投递。新包尚未构建/切换。
+
 ## 2026-12-20 本机新包切换完成 + 工作树提交推送
 
 - **切换结果**：`tmp/current-validation/switch-to-new-build.ps1` 在 17:37:05 收到本轮结束事件后执行：17:37:22 旧 app 停止、17:37:24 PostgreSQL 停止；profile 冷备 `C:\Users\C\AgentCore-profile-backup-20261220-161500`（749,255,480 bytes，hasPostgres=True、hasLocalEnv=True）；旧安装目录改名 `E:\AgentCore-local-dev\20261219-nsis-verify.before-sidechat-20261220`；新包 `apps/desktop/release/current-validation-20261220-160523/win-unpacked` 复制到原路径（`COPY_NEW_EXIT 1`，robocopy 1=成功），17:39:55 启动新 exe，17:40:35 日志 `SWITCH_DONE`（`tmp/current-validation/switch-20261220.log`）。脚本 15s 监听检查 `api18474Listen=False`（API 尚未起）；随后 18474/18475 正常监听，18:56 复核 `/readyz` 200（database=true）。

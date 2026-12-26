@@ -60,6 +60,9 @@ class Conversation(Base):
     )
     # Saving exposes this same row in the sidebar, never a clone or an archive.
     side_chat_saved: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    # True when creation copied the owner's transcript into this side chat (snapshot).
+    # Legacy side chats keep reading the owner window live.
+    side_chat_context_copied: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     agent_id: Mapped[str] = mapped_column(
         PG_UUID(as_uuid=False),
         default="00000000-0000-0000-0000-000000000000",

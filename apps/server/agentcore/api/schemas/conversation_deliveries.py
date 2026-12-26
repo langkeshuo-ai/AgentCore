@@ -1,5 +1,6 @@
 """Explicit user confirmation and its persistent receipt."""
 
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
@@ -11,6 +12,22 @@ class DeliverySelection(BaseModel):
     target_conversation_id: UUID
     source_message_ids: list[UUID] = Field(min_length=1, max_length=20)
     summary: str | None = Field(default=None, min_length=1, max_length=30000)
+
+
+class SendDeliveryRequest(BaseModel):
+    """One-call send: the client picks the target conversation and the message."""
+
+    model_config = ConfigDict(extra="forbid")
+    request_id: UUID
+    target_conversation_id: UUID
+    source_message_ids: list[UUID] = Field(min_length=1, max_length=20)
+
+
+class DeliveryTarget(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    title: str
+    updated_at: datetime
 
 
 class ConfirmDeliveryRequest(DeliverySelection):

@@ -2,9 +2,14 @@ import {
   TREE_WRITE_TOOLS,
   notifyConversationWorkspaceTree,
 } from "@/components/files/notifyConversationWorkspaceTree";
+import { getConversations } from "@/hooks/useConversations";
 import { EXECUTION_RECORD_TOOLS } from "@/lib/executionRecords";
+import { queryClient } from "@/lib/queryClient";
+import { conversationKeys } from "@/lib/queryKeys";
 import type { BrowserHostKind } from "@/services/browserSessions";
+import { openSideChatView } from "@/services/sideChats";
 import { insertUserRowOnce } from "@/services/turns/queuedTurnLocal";
+import { useAuthStore } from "@/stores/auth";
 import { useBrowserSessionsStore } from "@/stores/browserSessions";
 import { useConversationStore } from "@/stores/conversation";
 import {
@@ -380,6 +385,7 @@ export function handleExecutionEvent(
             host_kind?: unknown;
             url?: unknown;
             title?: unknown;
+            conversation_id?: unknown;
           }
         | null
         | undefined;
@@ -399,6 +405,30 @@ export function handleExecutionEvent(
           url: typeof display?.url === "string" ? display.url : null,
           title: typeof display?.title === "string" ? display.title : null,
         });
+      }
+      if (
+        endPayload.status === "success" &&
+        endPayload.tool_name === "side_chat_task" &&
+        conversationId
+      ) {
+        const sideId =
+          typeof display?.conversation_id === "string"
+            ? display.conversation_id.trim()
+            : "";
+        if (sideId) {
+          void queryClient
+            .invalidateQueries({ queryKey: conversationKeys.grouped })
+            .then(() => {
+              const accountId = useAuthStore.getState().user?.id;
+              const side = getConversations().find((row) => row.id === sideId);
+              if (accountId && side) {
+                openSideChatView(accountId, conversationId, side, {
+                  activate: true,
+                  reveal: true,
+                });
+              }
+            });
+        }
       }
       useConversationStore
         .getState()

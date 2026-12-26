@@ -310,6 +310,8 @@ async def _create_with_tools(monkeypatch, *, account: list[str], body=None):
         permission_axes={"boundary": "folder"},
         deep_research_auto=False,
         assembly_id="sys-default",
+        side_chat_owner_id=None,
+        side_chat_context_copied=False,
         compaction_summary=None,
         compacted_through=None,
     )

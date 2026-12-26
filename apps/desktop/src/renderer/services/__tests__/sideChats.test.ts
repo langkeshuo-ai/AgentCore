@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 vi.mock("@/services/api", () => ({
-  api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
+  api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }));
 import {
   getConversations,
@@ -221,6 +221,53 @@ describe("side chat commands", () => {
     expect(vi.mocked(api.post).mock.calls[0][1]).toMatchObject({
       client_request_id: "persisted-create-id",
     });
+  });
+
+  it("keeps the copied transcript count from the create receipt", async () => {
+    upsertConversationFront({
+      ...side,
+      id: "owner",
+      title: "主聊",
+      sideChatOwnerId: null,
+    });
+    vi.mocked(api.post).mockResolvedValueOnce({
+      ...response,
+      message_count: 2,
+      last_message_preview: "主回答",
+    });
+    const created = await sideChats.createSideChat("a", "owner");
+    expect(created.messageCount).toBe(2);
+    expect(getConversations().find((row) => row.id === "side")).toMatchObject({
+      messageCount: 2,
+      lastMessagePreview: "主回答",
+    });
+  });
+
+  it("creates a side chat for the focused conversation and rejects nested side chats", async () => {
+    upsertConversationFront({
+      ...side,
+      id: "owner",
+      title: "主聊",
+      sideChatOwnerId: null,
+    });
+    vi.mocked(api.post).mockResolvedValueOnce(response);
+    const created = await sideChats.createSideChatForCurrentConversation();
+    expect(created.id).toBe("side");
+    expect(api.post).toHaveBeenCalledWith(
+      "/v1/conversations",
+      expect.objectContaining({ side_chat_owner_id: "owner" }),
+    );
+    expect(api.patch).not.toHaveBeenCalled();
+
+    upsertConversationFront({
+      ...side,
+      id: "owner",
+      title: "旁聊",
+      sideChatOwnerId: "main",
+    });
+    await expect(
+      sideChats.createSideChatForCurrentConversation(),
+    ).rejects.toThrow("旁聊内不能再开旁聊");
   });
 
   it("does not insert a late create response into a different account's cache or dock", async () => {

@@ -60,7 +60,7 @@ describe("WorkspaceModeMenu · local traditional status", () => {
     render(<WorkspaceModeMenu state={state} conversationId="c1" />);
 
     expect(screen.getByText("文件夹 · 本机项目")).toBeTruthy();
-    expect(screen.getByText("本机路径 · my-app")).toBeTruthy();
+    expect(screen.getByText("本机工作区")).toBeTruthy();
     expect(screen.queryByText("从 Git 克隆")).toBeNull();
     expect(screen.queryByText("迁移到云")).toBeNull();
     expect(screen.queryByText("遗留：先改云拷贝再合回")).toBeNull();

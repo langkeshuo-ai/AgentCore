@@ -190,8 +190,8 @@ class Harness:
         # Reuse the existing local-store unit fixture for metrics/derived work;
         # no title, compaction, orphan sweep, spend or inference can run.
         _patch_persistence(monkeypatch, self.persistence, existing_title="Already named")
-        self.add_conversation(self.main_id)
-        self.add_conversation(self.side_id, owner=self.main_id)
+        self.add_conversation(self.main_id, folder_id="ws")
+        self.add_conversation(self.side_id, owner=self.main_id, folder_id="ws")
         old = self.add_message(self.main_id, "assistant", "DO_NOT_BACKFILL")
         old.created_at = self.linked_at - timedelta(days=1)
         self.historical_id = old.id
@@ -275,7 +275,8 @@ class Harness:
         # Capture actual admission invocations without replacing the production function.
         self.admit = AsyncMock(wraps=deliveries.accept_delivery)
         monkeypatch.setattr(deliveries, "accept_delivery", self.admit)
-        monkeypatch.setattr(deliveries, "arm_cloud_delivery", AsyncMock())
+        self.arm_delivery = AsyncMock()
+        monkeypatch.setattr(deliveries, "arm_cloud_delivery", self.arm_delivery)
         # Disable only the background stream-storage adapter before constructing a sink.
         # Real EventSink.emit and its durable journal selection remain in use.
         monkeypatch.setattr(EventSink, "_try_start_stream_checkpointer", lambda _self: None)
@@ -285,13 +286,14 @@ class Harness:
     def session(self):
         return MemorySession(self)
 
-    def add_conversation(self, key, owner=None):
+    def add_conversation(self, key, owner=None, folder_id=None):
         self.conversations[key] = SimpleNamespace(
             id=key, user_id=self.user_id, title="Already named", side_chat_owner_id=owner,
-            folder_id=None, auto_desk_folder_id=None, deleted_at=None,
+            folder_id=folder_id, auto_desk_folder_id=None, deleted_at=None,
             archived_by_folder_delete=False, created_at=self.linked_at,
-            # Real policy surface; default omission means enabled, forward-only.
-            side_chat_auto_delivery=None, side_chat_auto_delivery_started_at=self.linked_at,
+            # 显式开启自动传递（默认：side-to-main 全自动）。
+            side_chat_auto_delivery={"enabled": True, "direction": "both"},
+            side_chat_auto_delivery_started_at=self.linked_at,
             side_chat_auto_delivery_error=None,
         )
 
@@ -469,12 +471,15 @@ async def test_unlinked_private_task_never_relays(h):
 
 
 async def test_delivery_generated_input_and_reply_never_echo_or_rebroadcast(h):
+    peer = uid()
+    h.add_conversation(peer, folder_id="ws")
+    h.add_conversation(uid(), owner=peer, folder_id="ws")
     original = h.add_message(h.main_id, "user", "Original task")
-    receipt, _ = await h.explicit(h.main_id, h.side_id, original.id)
+    receipt, _ = await h.explicit(h.main_id, peer, original.id)
     h.admit.reset_mock()
-    await h.task(h.side_id, message_id=receipt.user_message_id, text=receipt.content)
+    await h.task(peer, message_id=receipt.user_message_id, text=receipt.content)
     await h.conclusion(
-        h.side_id, message_id=receipt.message_id, user_id=receipt.user_message_id,
+        peer, message_id=receipt.message_id, user_id=receipt.user_message_id,
         text="Reply to relayed material",
     )
     assert list(h.receipts) == [receipt.request_id]
@@ -482,8 +487,10 @@ async def test_delivery_generated_input_and_reply_never_echo_or_rebroadcast(h):
 
 
 async def test_real_delivery_admission_keeps_permissions_and_idempotent_receipt(h):
+    peer = uid()
+    h.add_conversation(peer, folder_id="ws")
     message = h.add_message(h.main_id, "user", "Task")
-    receipt, body = await h.explicit(h.main_id, h.side_id, message.id)
+    receipt, body = await h.explicit(h.main_id, peer, message.id)
     again = await deliveries.accept_delivery(h.session(), h.user, h.main_id, body, None)
     assert again is receipt
     assert len(h.receipts) == len(h.queue) == 1
@@ -491,9 +498,9 @@ async def test_real_delivery_admission_keeps_permissions_and_idempotent_receipt(
     altered = body.model_copy(update={"summary": "Different intent"})
     with pytest.raises(ConflictError):
         await deliveries.accept_delivery(h.session(), h.user, h.main_id, altered, None)
-    h.denied.add(h.side_id)
+    h.denied.add(peer)
     with pytest.raises(AuthorizationError):
-        await h.explicit(h.main_id, h.side_id, message.id)
+        await h.explicit(h.main_id, peer, message.id)
     assert len(h.receipts) == len(h.queue) == 1
 
 
@@ -545,7 +552,10 @@ async def test_claim_revalidates_policy_account_and_relationship_after_restart(h
     elif change == "account":
         h.conversations[h.main_id].user_id = uid()
     else:
-        h.conversations[h.side_id].side_chat_auto_delivery_started_at = datetime.now(UTC)
+        # Windows 时钟粒度约 15.6ms；显式推进 epoch，避免与事件 epoch 落在同一刻度。
+        h.conversations[h.side_id].side_chat_auto_delivery_started_at = (
+            datetime.now(UTC) + timedelta(seconds=1)
+        )
     assert await deliveries.claim_cloud_delivery(h.session(), restored) is False
     assert row.status == "failed"
     assert row.detail
@@ -683,6 +693,9 @@ async def test_real_patch_route_persists_pause_then_resumes_only_fresh_events(h,
     await crud.update_conversation(h.side_id, pause, h.user, repo, SimpleNamespace())
     paused_epoch = side.side_chat_auto_delivery_started_at
     paused_mid = await h.task(h.side_id)
+    # Windows 时钟粒度约 15.6ms；把暂停期间的消息钉在暂停 epoch 之前，
+    # 确保恢复后的新 epoch 严格晚于它（Linux 微秒时钟下天然成立）。
+    h.messages[paused_mid].created_at = paused_epoch - timedelta(seconds=1)
     assert not h.receipts
     resume = UpdateConversationRequest.model_validate({
         "side_chat_auto_delivery": {"enabled": True, "direction": "side-to-main"},
@@ -767,3 +780,39 @@ async def test_real_queue_delete_fake_reports_affected_rows_and_removes_exact_re
     assert untouched in h.queue
     assert await repo.delete(key, commit=False) == 0
     assert untouched in h.queue
+
+
+async def test_copied_side_chat_skips_main_to_side_material(h):
+    h.conversations[h.side_id].side_chat_context_copied = True
+    h.policy(enabled=True, direction="both")
+    h.conversations[h.side_id].side_chat_auto_delivery_started_at = datetime.now(UTC)
+    main_mid = await h.task(h.main_id, text="Main follow-up")
+    assert main_mid in h.messages
+    assert not h.receipts, "复制快照的旁聊不再接收主对话→旁聊自动资料"
+    side_mid = await h.task(h.side_id)
+    assert len(h.receipts) == 1, "旁聊→主聊仍按显式策略同步"
+    receipt = next(iter(h.receipts.values()))
+    assert side_mid in receipt.source_message_ids
+
+
+async def test_default_policy_does_not_deliver_until_enabled(h):
+    """自动同步默认关闭；显式开启后才把旁聊结果同步为被动资料。"""
+    h.conversations[h.side_id].side_chat_auto_delivery = None
+    source_mid = await h.task(h.side_id)
+    assert source_mid in h.messages, "用户输入本身仍正常落库"
+    assert not h.receipts, "默认关闭时不产生自动同步回执"
+    h.policy(enabled=True, direction="side-to-main")
+    h.conversations[h.side_id].side_chat_auto_delivery_started_at = datetime.now(UTC)
+    enabled_mid = await h.task(h.side_id)
+    assert len(h.receipts) == 1, "显式开启后旁聊→主聊被动资料自动同步"
+    receipt = next(iter(h.receipts.values()))
+    assert enabled_mid in receipt.source_message_ids
+    assert receipt.target_conversation_id == h.main_id
+    assert receipt.status == "queued"
+    assert h.arm_delivery.await_count == 1, "必须交给既有 FIFO consumer 消费被动资料"
+    assert h.admit.call_count == 0, "midflight 真实输入持久化不经 delivery admission"
+    main_mid = await h.task(h.main_id, text="Main follow-up")
+    assert main_mid in h.messages
+    assert len(h.receipts) == 1, "主对话→旁聊由 load_chat_context 只读获取"
+    assert h.admit.call_count == 0, "资料同步不启动主对话模型/工具回合"
+    assert h.conversations[h.side_id].side_chat_auto_delivery_error is None

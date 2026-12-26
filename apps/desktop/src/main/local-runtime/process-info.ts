@@ -59,9 +59,9 @@ async function inspectPortPosix(port: number): Promise<PortOwner | null> {
 export async function inspectPort(port: number): Promise<PortOwner | null> {
   if (process.platform !== "win32") return inspectPortPosix(port);
   const script = [
-    `$pids = @(Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue`,
-    "  | Select-Object -ExpandProperty OwningProcess -Unique",
-    "  | Where-Object { $_ -gt 0 });",
+    `$pids = @(Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue |`,
+    "  Select-Object -ExpandProperty OwningProcess -Unique |",
+    "  Where-Object { $_ -gt 0 });",
     "foreach ($p in $pids) {",
     '  $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$p" -ErrorAction SilentlyContinue;',
     "  if ($proc) {",

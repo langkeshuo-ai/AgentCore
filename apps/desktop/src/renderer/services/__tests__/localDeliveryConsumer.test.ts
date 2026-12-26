@@ -1,5 +1,6 @@
 import { queryClient } from "@/lib/queryClient";
 import { conversationKeys } from "@/lib/queryKeys";
+import { filterTimelineMessages } from "@/lib/sideChatMaterial";
 import { api } from "@/services/api";
 import * as deliveryConsumer from "@/services/localDeliveryConsumer";
 import {
@@ -111,9 +112,14 @@ it("claims once and uses the target's normal send with the accepted identity, ne
       },
     }),
   );
-  expect(
-    getRuntime("side").messages.find((m) => m.id === "fixed-user")?.content,
-  ).toBe(accepted.content);
+  const inserted = getRuntime("side").messages.find(
+    (m) => m.id === "fixed-user",
+  );
+  expect(inserted?.content).toBe(accepted.content);
+  expect(inserted).toBeDefined();
+  expect(filterTimelineMessages(inserted ? [inserted] : [], new Set())).toEqual(
+    [],
+  );
   expect(useConversationStore.getState().currentConversationId).toBe(
     "unrelated-focus",
   );

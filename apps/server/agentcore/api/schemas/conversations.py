@@ -77,11 +77,20 @@ class CreateConversationRequest(BaseModel):
     client_request_id: str | None = Field(None, min_length=1, max_length=100)
 
 
+class SideChatAutoDeliveryPolicy(BaseModel):
+    """One direct peer, forward-only material sharing; never a model trigger."""
+
+    model_config = {"extra": "forbid"}
+    enabled: bool = True
+    direction: Literal["both", "main-to-side", "side-to-main"] = "both"
+
+
 class ConversationSummary(BaseModel):
     id: str
     parent_conversation_id: str | None = None
     side_chat_owner_id: str | None = None
     side_chat_saved: bool = False
+    side_chat_auto_delivery: SideChatAutoDeliveryPolicy | None = None
     title: str | None = Field(
         description=(
             "会话标题。可能是服务端从首条用户消息算出的兜底展示值，不代表已铸出真标题。"
@@ -259,14 +268,6 @@ class ConversationListResponse(BaseModel):
     total: int
     page: int
     page_size: int
-
-
-class SideChatAutoDeliveryPolicy(BaseModel):
-    """One direct peer, forward-only material sharing; never a model trigger."""
-
-    model_config = {"extra": "forbid"}
-    enabled: bool = True
-    direction: Literal["both", "main-to-side", "side-to-main"] = "both"
 
 
 class UpdateConversationRequest(BaseModel):

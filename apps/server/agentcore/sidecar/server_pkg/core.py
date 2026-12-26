@@ -475,6 +475,8 @@ class SidecarServer(HandlerMixin, DeliveryMixin, TurnExecutionMixin):
             await self._on_reorder_queued_turns(request_id, params)
         elif method == "deliverQueuedTurnToCaptain":
             await self._on_deliver_queued_turn_to_captain(request_id, params)
+        elif method == "steerQueuedTurn":
+            await self._on_steer_queued_turn(request_id, params)
         elif method == "editQueuedTurn":
             await self._on_edit_queued_turn(request_id, params)
         elif method == "runRedirect":

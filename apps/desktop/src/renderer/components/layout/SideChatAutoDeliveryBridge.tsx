@@ -1,7 +1,7 @@
 /**
  * [INPUT]: Owner-scoped material revision; existing guarded message-window reader.
  * [OUTPUT]: Refreshes only visible idle panes after passive material commits.
- * [POS]: Linked-chat display observer, not a sender or execution controller.
+ * [POS]: Explicit auto-delivery observer (agent task / legacy policy), not a sender.
  */
 import { api } from "@/services/api";
 import { loadLatestWindow } from "@/services/messages";

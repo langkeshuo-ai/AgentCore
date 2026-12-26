@@ -32,7 +32,7 @@ from agentcore.llm.provider.protocol import (
     llm_content_text,
     responses_echo_items,
 )
-from agentcore.llm.provider.wire_dialect import resolve_wire_dialect
+from agentcore.llm.provider.wire_dialect import WireDialect, resolve_wire_dialect
 from agentcore.llm.tool_arguments import coerce_openai_tool_arguments
 
 RESPONSES_PATH = "/responses"
@@ -186,13 +186,17 @@ def fold_input(messages: list[LLMMessage]) -> tuple[str, list[dict]]:
     return "\n\n".join(system_parts), items
 
 
-def reasoning_payload(request: LLMRequest, *, base_url: str | None = None) -> dict | None:
+def reasoning_payload(
+    request: LLMRequest, *, base_url: str | None = None, gateway_owned: bool = False
+) -> dict | None:
     """Responses ``reasoning`` object. Omit when the leaf has no effort table.
 
     Background one-shots (``thinking=False``) send the lowest listed token —
     GPT-6 Astra has no ``none`` — and omit ``summary``. Chat/CEO/worker send
     the stored token or the vendor default, with ``summary: auto``.
     """
+    if gateway_owned:
+        return None
     dialect = resolve_wire_dialect(request.model, base_url=base_url)
     options = dialect.reasoning_effort_options
     if not options:
@@ -211,6 +215,7 @@ def build_responses_payload(
     stream: bool,
     base_url: str | None = None,
     vendor_id: str = "",
+    gateway_owned: bool = False,
 ) -> dict[str, Any]:
     instructions, items = fold_input(request.messages)
     payload: dict[str, Any] = {
@@ -222,12 +227,18 @@ def build_responses_payload(
     }
     if instructions:
         payload["instructions"] = instructions
-    dialect = resolve_wire_dialect(request.model, base_url=base_url)
+    dialect = (
+        WireDialect()
+        if gateway_owned
+        else resolve_wire_dialect(request.model, base_url=base_url)
+    )
     if not dialect.omit_temperature:
         payload["temperature"] = request.temperature
     if request.max_tokens:
         payload["max_output_tokens"] = int(request.max_tokens)
-    reasoning = reasoning_payload(request, base_url=base_url)
+    reasoning = reasoning_payload(
+        request, base_url=base_url, gateway_owned=gateway_owned
+    )
     if reasoning is not None:
         payload["reasoning"] = reasoning
     from agentcore.tools.defer_loading import should_stamp_vendor_defer_loading

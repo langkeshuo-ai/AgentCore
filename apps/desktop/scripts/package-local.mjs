@@ -46,7 +46,7 @@ require(${JSON.stringify(corepack)});
     "--config", "electron-builder.config.mjs", "--win", "--x64", "--publish", "never",
     ...(args.includes("--dir") ? ["--dir"] : []),
     ...(output ? [`--config.directories.output=${output.slice(9)}`] : []),
-  ], { cwd: desktop, env, stdio: "inherit", windowsHide: true, timeout: 600000 });
+  ], { cwd: desktop, env, stdio: "inherit", windowsHide: true, timeout: 1800000 });
   const collectorCalls = readFileSync(calls, "utf8").trim().split("\n").map(line => JSON.parse(line));
   assert(collectorCalls.some(argv => argv[0] === "list" && argv.includes("--prod") && argv.includes("--json")), "The real production collector must use project-pinned pnpm");
   console.log(`LOCAL_COLLECTOR_PNPM=${version} production_list_observed=true`);

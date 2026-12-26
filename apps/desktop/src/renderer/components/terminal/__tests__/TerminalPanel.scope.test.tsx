@@ -130,36 +130,24 @@ async function renderPane(owner: string | null) {
 }
 
 describe("TerminalPanel owner", () => {
-  it("hides a completed local target while another pane target is resolving", async () => {
-    let resolveNext!: (
-      target: { rootId: string; subpath: string } | null,
-    ) => void;
-    vi.mocked(resolveConversationLocalTarget)
-      .mockResolvedValueOnce({ rootId: "root-a", subpath: "repo-a" })
-      .mockReturnValueOnce(
-        new Promise((resolve) => {
-          resolveNext = resolve;
-        }),
-      );
-    let view!: ReturnType<typeof render>;
-    await act(async () => {
-      view = render(
-        <ChatPaneProvider id="task-owner">
-          <TerminalPanelBody />
-        </ChatPaneProvider>,
-      );
+  it("does not offer PTY creation when switching between locally authorized panes", async () => {
+    vi.mocked(resolveConversationLocalTarget).mockResolvedValue({
+      rootId: "root",
+      subpath: "",
     });
-    expect(screen.queryByRole("button", { name: "新开终端" })).not.toBeNull();
+    const view = render(
+      <ChatPaneProvider id="task-owner">
+        <TerminalPanelBody />
+      </ChatPaneProvider>,
+    );
+    expect(screen.queryByRole("button", { name: "新开终端" })).toBeNull();
     view.rerender(
       <ChatPaneProvider id="other">
         <TerminalPanelBody />
       </ChatPaneProvider>,
     );
     expect(screen.queryByRole("button", { name: "新开终端" })).toBeNull();
-    await act(async () => {
-      resolveNext({ rootId: "root-b", subpath: "repo-b" });
-    });
-    expect(screen.queryByRole("button", { name: "新开终端" })).not.toBeNull();
+    expect(resolveConversationLocalTarget).not.toHaveBeenCalled();
   });
 
   it("shows only the owning pane's records, processes and shells", async () => {

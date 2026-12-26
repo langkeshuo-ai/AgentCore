@@ -47,6 +47,7 @@ import {
   resolveDefaultPermissionAxes,
   setComposerDraftAxes,
 } from "@/services/permissionAxes";
+import { createSideChatForCurrentConversation } from "@/services/sideChats";
 import {
   getLastSidecarTarget,
   resolveSidecarRoot,
@@ -76,6 +77,7 @@ import {
   useConversationStore,
 } from "@/stores/conversation";
 import { restoreWritingFromOccupancy } from "@/stores/conversation/turnPhaseActions";
+import { useConversationTabsStore } from "@/stores/conversationTabs";
 import { useFoldersStore } from "@/stores/folders";
 import { type Dispatch, type SetStateAction, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
@@ -337,6 +339,42 @@ export function useComposerSend({
       }
 
       const draftKey = draftKeyFor(activeConvId);
+
+      // /side：为当前对话开一个旁聊；命令后的文字预填到旁聊输入框。
+      const sideCommand = /^\/side(?:\s+([\s\S]*))?$/i.exec(content);
+      if (sideCommand) {
+        if (attachments.length > 0 || agentMentions.length > 0) {
+          notifyError("使用 /side 时不能带附件或点名");
+          return;
+        }
+        if (!activeConvId) {
+          notifyError("请先打开一个对话，再用 /side 打开旁聊");
+          return;
+        }
+        if (!acquireComposerSendLatch(draftKey, "sending")) return;
+        clearComposerSendError(draftKey);
+        try {
+          const side = await createSideChatForCurrentConversation(activeConvId);
+          const rest = (sideCommand[1] ?? "").trim();
+          if (rest) {
+            restoreComposerDraft(side.id, {
+              value: rest,
+              attachments: [],
+              agentMentions: [],
+            });
+          }
+          clearComposerIfUnchanged(draftKey, {
+            value,
+            attachments,
+            agentMentions,
+          });
+        } catch (err) {
+          notifyError(err, "创建旁聊失败");
+        } finally {
+          releaseComposerSendLatch(draftKey);
+        }
+        return;
+      }
 
       // 辩论进行中：主框对这场说话，走 debate-steer continue（轮边界非阻塞）。
       // 禁止 sendTurn / mid-flight——那会进 CEO 插话或排队，主持人捞不到。
@@ -650,6 +688,9 @@ export function useComposerSend({
         if (createdNew) {
           // 先占住这一栏的草稿位，再改路由。否则路由会把新 id 写进当时的焦点栏。
           promoteDraftConversationPane(conversationId);
+          useConversationTabsStore
+            .getState()
+            .adoptDraft(conversationId, provisionalConversationTitle(preview));
           navigate(`/conversations/${conversationId}`);
         }
 

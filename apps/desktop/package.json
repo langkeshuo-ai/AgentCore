@@ -38,6 +38,7 @@
     "verify:local-api": "node scripts/bundle-local-api.mjs --verify",
     "build:win:local": "node scripts/bundle-local-api.mjs --build",
     "build:unpack:local": "node scripts/bundle-local-api.mjs --build --dir",
+    "package:renderer-local": "node scripts/package-renderer-local.mjs",
     "fetch:rg": "node scripts/fetch-rg.mjs",
     "build:unpack": "node scripts/bundle-local-api.mjs --build --dir",
     "build:win": "node scripts/bundle-local-api.mjs --build",

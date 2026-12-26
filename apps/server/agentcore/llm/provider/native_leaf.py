@@ -69,6 +69,7 @@ class NativeLeafBase(ABC):
     path: ClassVar[str]
     sse_assembler: ClassVar[type[Any]]
     _logger: ClassVar[Any] = logger
+    _allow_local_magpie: ClassVar[bool] = False
 
     def __init__(
         self,
@@ -84,10 +85,15 @@ class NativeLeafBase(ABC):
         from agentcore.config.local import is_local_mode
         from agentcore.llm.magpie import MagpieError, require_local_egress
 
-        if is_local_mode() and (name != "user" or not provider_id):
+        if (
+            is_local_mode()
+            and not (self._allow_local_magpie and name == "magpie")
+            and (name != "user" or not provider_id)
+        ):
             raise MagpieError("policy_blocked", "原生协议需要明确选择自建服务商。")
         require_local_egress(name=name, base_url=base_url, api_key=api_key, provider_id=provider_id)
         self._provider_id = provider_id
+        self._gateway_owned = name == "magpie" or (is_local_mode() and provider_id is None)
         self._name = name
         shown = (display_name or "").strip()
         if shown:
@@ -131,6 +137,21 @@ class NativeLeafBase(ABC):
     def _ensure_client_open(self) -> None:
         if self._closed:
             raise LLMClientClosedError()
+
+    def _can_retry_attempt(self, attempt: int, *, max_attempts: int | None = None) -> bool:
+        if self._gateway_owned:
+            return False
+        limit = _MAX_RETRIES if max_attempts is None else max_attempts
+        return attempt < limit - 1
+
+    def _network_error_to_llm(self, exc: httpx.HTTPError) -> LLMError:
+        if self._name == "magpie":
+            from agentcore.llm.magpie import MagpieError
+
+            return MagpieError("unavailable")
+        if isinstance(exc, httpx.TimeoutException):
+            return LLMTimeoutError(f"连接 {self._display_name} 超时，请检查网络后重试")
+        return LLMError(f"{self._display_name} 网络错误，请检查网络后重试")
 
     def _call_headers(self) -> dict[str, str]:
         return {
@@ -322,7 +343,7 @@ class NativeLeafBase(ABC):
                 raise
             except LLMUpstreamError as e:
                 last_error = e
-                if yielded or not e.retryable or attempt + 1 >= _MAX_RETRIES:
+                if yielded or not e.retryable or not self._can_retry_attempt(attempt):
                     raise
                 self._logger.info(
                     "llm.call_retried",
@@ -342,7 +363,11 @@ class NativeLeafBase(ABC):
                     max_attempts = _MAX_RETRIES
                 else:
                     raise
-                if yielded or not e.retryable or attempt + 1 >= max_attempts:
+                if (
+                    yielded
+                    or not e.retryable
+                    or not self._can_retry_attempt(attempt, max_attempts=max_attempts)
+                ):
                     raise
                 wait = (
                     _retry_wait(e.retry_after, backoff, ceiling=ceiling)
@@ -361,10 +386,10 @@ class NativeLeafBase(ABC):
                 backoff *= BACKOFF_MULTIPLIER
             except httpx.TimeoutException as e:
                 raise_if_task_cancelled(e)
-                last_error = LLMTimeoutError(f"连接 {self._display_name} 超时，请检查网络后重试")
+                last_error = self._network_error_to_llm(e)
                 is_connect = isinstance(e, httpx.ConnectTimeout)
                 max_attempts = connect_max if is_connect else _MAX_RETRIES
-                if yielded or attempt + 1 >= max_attempts:
+                if yielded or not self._can_retry_attempt(attempt, max_attempts=max_attempts):
                     raise last_error from e
                 wait = connect_backoff if is_connect else backoff
                 await asyncio.sleep(wait)
@@ -376,8 +401,8 @@ class NativeLeafBase(ABC):
                 raise_if_task_cancelled(e)
                 if is_llm_client_closed_error(e):
                     raise LLMClientClosedError() from e
-                last_error = LLMError(f"{self._display_name} 网络错误，请检查网络后重试")
-                if yielded or attempt + 1 >= _MAX_RETRIES:
+                last_error = self._network_error_to_llm(e)
+                if yielded or not self._can_retry_attempt(attempt):
                     raise last_error from e
                 await asyncio.sleep(backoff)
                 backoff *= BACKOFF_MULTIPLIER
@@ -425,7 +450,7 @@ class NativeLeafBase(ABC):
                 return data
             except LLMUpstreamError as e:
                 last_error = e
-                if not e.retryable or attempt + 1 >= _MAX_RETRIES:
+                if not e.retryable or not self._can_retry_attempt(attempt):
                     raise
                 await asyncio.sleep(backoff)
                 backoff *= BACKOFF_MULTIPLIER
@@ -437,7 +462,9 @@ class NativeLeafBase(ABC):
                     max_attempts = _MAX_RETRIES
                 else:
                     raise
-                if not e.retryable or attempt + 1 >= max_attempts:
+                if not e.retryable or not self._can_retry_attempt(
+                    attempt, max_attempts=max_attempts
+                ):
                     raise
                 wait = (
                     _retry_wait(e.retry_after, backoff, ceiling=ceiling)
@@ -456,15 +483,15 @@ class NativeLeafBase(ABC):
                 backoff *= BACKOFF_MULTIPLIER
             except httpx.TimeoutException as e:
                 raise_if_task_cancelled(e)
-                last_error = LLMTimeoutError(f"连接 {self._display_name} 超时，请检查网络后重试")
-                if attempt + 1 >= _MAX_RETRIES:
+                last_error = self._network_error_to_llm(e)
+                if not self._can_retry_attempt(attempt):
                     raise last_error from e
                 await asyncio.sleep(backoff)
                 backoff *= BACKOFF_MULTIPLIER
             except httpx.HTTPError as e:
                 raise_if_task_cancelled(e)
-                last_error = LLMError(f"{self._display_name} 网络错误，请检查网络后重试")
-                if attempt + 1 >= _MAX_RETRIES:
+                last_error = self._network_error_to_llm(e)
+                if not self._can_retry_attempt(attempt):
                     raise last_error from e
                 await asyncio.sleep(backoff)
                 backoff *= BACKOFF_MULTIPLIER

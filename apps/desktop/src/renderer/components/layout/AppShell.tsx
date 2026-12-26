@@ -14,6 +14,7 @@ import { startShellPresence } from "@/lib/nativeNotification";
 import { isRailHotkeyHintModifier } from "@/lib/railHotkeys";
 import {
   GLOBAL_SHORTCUTS,
+  matchesGlobalShortcut,
   resolveShortcutKey,
   shouldRunGlobalShortcut,
 } from "@/lib/shortcuts";
@@ -44,6 +45,7 @@ import { useUsageStore } from "@/stores/usage";
 import { Suspense, lazy, useEffect, useRef } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { Sidebar } from "../sidebar/Sidebar";
+import { ConversationTabBar } from "./ConversationTabBar";
 import { recallFloatingTabs } from "./DesktopFloatWindowBridge";
 import { DevSchemeGate } from "./DevSchemeGate";
 import { ForceUpdateGate } from "./ForceUpdateGate";
@@ -234,7 +236,9 @@ function AppShellFrame() {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const key = resolveShortcutKey(e);
-      const match = GLOBAL_SHORTCUTS.find((s) => s.keys.includes(key));
+      const match = GLOBAL_SHORTCUTS.find((s) =>
+        matchesGlobalShortcut(s, key, e.shiftKey),
+      );
       if (!match) return;
       if (!shouldRunGlobalShortcut(match.id, e.target)) return;
       // Rail 1–9 uses the same platform-mod as the digit hint (Win Ctrl / Mac Cmd).
@@ -254,7 +258,9 @@ function AppShellFrame() {
 
   return (
     <div className="relative flex h-screen w-screen flex-col overflow-hidden">
-      {!webClient && !isNarrow && <TitleBar />}
+      {!webClient && !isNarrow && (
+        <TitleBar tabBar={<ConversationTabBar embedded />} />
+      )}
       <AssemblyMcpBridge />
       <WorkspaceChannelBanner />
       <OutdatedAndroidBanner />

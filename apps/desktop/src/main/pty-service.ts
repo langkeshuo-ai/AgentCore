@@ -548,28 +548,18 @@ export async function resolvePtyCwd(
 let quitHooked = false;
 
 export function registerPtyIpc(): void {
-  ipcMain.handle(PTY_CHANNELS.spawn, async (_e, p: unknown) => {
-    const args = requireStringFields(p, ["conversation_id", "root_id"]);
-    if (!args) {
-      return {
+  // Creation is disabled at the IPC boundary; existing-session operations remain available.
+  ipcMain.handle(
+    PTY_CHANNELS.spawn,
+    () =>
+      ({
         ok: false,
-        error: { kind: "WorkspaceIOError", detail: "无效参数" },
-      } satisfies PtyResult<PtySpawnValue>;
-    }
-    const subpath =
-      isRecord(p) && typeof p.subpath === "string" ? p.subpath : "";
-    const cwdRes = await resolvePtyCwd(args.root_id, subpath);
-    if (!cwdRes.ok) {
-      return {
-        ok: false,
-        error: { kind: "WorkspaceIOError", detail: cwdRes.detail },
-      } satisfies PtyResult<PtySpawnValue>;
-    }
-    return ptyService.spawn({
-      conversation_id: args.conversation_id,
-      cwd: cwdRes.cwd,
-    });
-  });
+        error: {
+          kind: "WorkspaceIOError",
+          detail: "用户终端已停用，无法新建 PTY 会话",
+        },
+      }) satisfies PtyResult<PtySpawnValue>,
+  );
 
   ipcMain.handle(PTY_CHANNELS.input, (_e, p: unknown) => {
     const args = requireStringFields(p, ["session_id"]);

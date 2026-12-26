@@ -137,6 +137,15 @@ async def clone_repo(
         return target.relative_to(root.resolve()).as_posix()
 
 
+def _git_clone_url(repo_url: str) -> str:
+    """Git for Windows treats ``file:///C:/...`` as ``/C:/...``; drop one slash."""
+    if os.name == "nt" and repo_url.startswith("file:///"):
+        rest = repo_url[len("file:///") :]
+        if len(rest) >= 2 and rest[0].isalpha() and rest[1] == ":":
+            return f"file://{rest}"
+    return repo_url
+
+
 async def _git_clone(repo_url: str, dest: Path, *, depth: int, timeout: int) -> None:
     """Run ``git clone`` into ``dest`` via argv (no shell); raise on failure.
 
@@ -148,7 +157,7 @@ async def _git_clone(repo_url: str, dest: Path, *, depth: int, timeout: int) -> 
     args = ["git", "clone", "--single-branch"]
     if depth and depth > 0:
         args += ["--depth", str(depth)]
-    args += [repo_url, str(dest)]
+    args += [_git_clone_url(repo_url), str(dest)]
 
     # Never prompt for credentials: a private/auth-required repo should fail fast,
     # not hang the request waiting on stdin that will never come.

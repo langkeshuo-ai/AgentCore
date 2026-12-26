@@ -309,6 +309,8 @@ const sidecarApi: SidecarApi = {
     ipcRenderer.invoke(SIDECAR_CHANNELS.reorderQueuedTurns, req),
   deliverQueuedTurnToCaptain: (req) =>
     ipcRenderer.invoke(SIDECAR_CHANNELS.deliverQueuedTurnToCaptain, req),
+  steerQueuedTurn: (req) =>
+    ipcRenderer.invoke(SIDECAR_CHANNELS.steerQueuedTurn, req),
   editQueuedTurn: (req) =>
     ipcRenderer.invoke(SIDECAR_CHANNELS.editQueuedTurn, req),
   occupancy: (req) => ipcRenderer.invoke(SIDECAR_CHANNELS.occupancy, req),

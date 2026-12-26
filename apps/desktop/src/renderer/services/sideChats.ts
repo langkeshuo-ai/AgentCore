@@ -124,3 +124,21 @@ export function createSideChat(
   creating.set(key, request);
   return request;
 }
+
+/** Shortcut / slash-command entry: create a side chat for the focused conversation. */
+export function createSideChatForCurrentConversation(
+  ownerId?: string,
+): Promise<Conversation> {
+  const auth = useAuthStore.getState();
+  if (auth.status !== "authenticated" || !auth.user?.id) {
+    return Promise.reject(new Error("请先连接服务并打开一个已保存的对话"));
+  }
+  const targetId =
+    ownerId ?? useConversationStore.getState().currentConversationId;
+  if (!targetId) return Promise.reject(new Error("请先打开一个对话"));
+  const owner = getConversations().find((row) => row.id === targetId);
+  if (owner?.sideChatOwnerId) {
+    return Promise.reject(new Error("旁聊内不能再开旁聊"));
+  }
+  return createSideChat(auth.user.id, targetId);
+}

@@ -102,6 +102,20 @@ export async function cancelGitHubSignIn(): Promise<void> {
 export const GITHUB_SIGN_IN_TIMEOUT_MS = 180_000;
 export const GITHUB_AUTO_REFRESH_MS = 60_000;
 
+/**
+ * GitHub 头像 URL 固定（`avatars.githubusercontent.com/u/<id>?v=4`），Chromium 会
+ * 缓存旧图：用户换了头像后同一 src 不会重新请求。用查询数据刷新时刻做 cache-buster，
+ * 每次重新读取账户（打开页面 / 点刷新 / 自动刷新）都会拿到新图。
+ */
+export function githubAvatarSrc(
+  avatarUrl: string | null | undefined,
+  updatedAt: number,
+): string | null {
+  if (!avatarUrl) return null;
+  const sep = avatarUrl.includes("?") ? "&" : "?";
+  return `${avatarUrl}${sep}cb=${updatedAt}`;
+}
+
 export function useGitHubAccount(poll = false, autoRefresh = false) {
   return useQuery({
     queryKey: githubKeys.account,

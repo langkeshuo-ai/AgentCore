@@ -12,6 +12,8 @@ import {
   cancelQueuedTurn,
   clearQueuedTurnLocally,
   editQueuedTurn,
+  steerAllQueuedTurns,
+  steerQueuedTurn,
 } from "@/services/turns/cancelQueuedTurn";
 import { useConversationStore } from "@/stores/conversation";
 import { EMPTY_RUNTIME } from "@/stores/conversation/runtime";
@@ -260,5 +262,127 @@ describe("editQueuedTurn", () => {
     expect(useQueuedTurnsStore.getState().list(CID)[0]?.content).not.toBe(
       "改过",
     );
+  });
+});
+
+describe("steerQueuedTurn", () => {
+  it("HTTP 成功 → POST /steer，清条但保留用户行", async () => {
+    seedQueuedWithBubble();
+    post.mockResolvedValueOnce({});
+    await expect(steerQueuedTurn(CID, "q1")).resolves.toEqual({
+      status: "delivered",
+    });
+    expect(post).toHaveBeenCalledWith(
+      `/v1/conversations/${CID}/queued-turns/q1/steer`,
+      {},
+    );
+    expect(useQueuedTurnsStore.getState().list(CID)).toEqual([]);
+    expect(
+      useConversationStore
+        .getState()
+        .byId[CID]?.messages.find((m) => m.id === "user-q"),
+    ).toBeTruthy();
+  });
+
+  it("409 → unavailable 且条目仍在队", async () => {
+    seedQueuedBarOnly();
+    post.mockRejectedValueOnce(
+      new ApiError(
+        409,
+        JSON.stringify({
+          error: {
+            code: "conflict",
+            message: "当前回合已收口，无法引导；这句话仍在排队",
+          },
+        }),
+      ),
+    );
+    await expect(steerQueuedTurn(CID, "q1")).resolves.toEqual({
+      status: "unavailable",
+      message: "当前回合已收口，无法引导；这句话仍在排队",
+    });
+    expect(useQueuedTurnsStore.getState().list(CID)).toHaveLength(1);
+  });
+
+  it("404 排队项不存在 → already_gone 并清条", async () => {
+    seedQueuedBarOnly();
+    post.mockRejectedValueOnce(
+      new ApiError(
+        404,
+        JSON.stringify({
+          error: { code: "not_found", message: "排队项不存在或已开始" },
+        }),
+      ),
+    );
+    await expect(steerQueuedTurn(CID, "q1")).resolves.toEqual({
+      status: "already_gone",
+    });
+    expect(useQueuedTurnsStore.getState().list(CID)).toEqual([]);
+  });
+
+  it("sidecar 路由 → 调 steerQueuedTurn RPC", async () => {
+    seedQueuedBarOnly();
+    setActiveSidecarTurn(CID, "root-1", "", "turn-1");
+    const steerRpc = vi.fn().mockResolvedValue({ status: "delivered" });
+    vi.stubGlobal("window", { sidecarApi: { steerQueuedTurn: steerRpc } });
+    await expect(steerQueuedTurn(CID, "q1")).resolves.toEqual({
+      status: "delivered",
+    });
+    expect(steerRpc).toHaveBeenCalledWith({
+      rootId: "root-1",
+      subpath: "",
+      conversationId: CID,
+      queueId: "q1",
+    });
+    expect(useQueuedTurnsStore.getState().list(CID)).toEqual([]);
+  });
+});
+
+describe("steerAllQueuedTurns", () => {
+  it("按 FIFO 逐条引导；遇到 unavailable 静默收敛", async () => {
+    useConversationStore.getState().switchConversation(CID);
+    useQueuedTurnsStore.getState().upsert({
+      queueId: "q1",
+      conversationId: CID,
+      content: "一",
+      position: 1,
+      queueDepth: 2,
+    });
+    useQueuedTurnsStore.getState().upsert({
+      queueId: "q2",
+      conversationId: CID,
+      content: "二",
+      position: 2,
+      queueDepth: 2,
+    });
+    post.mockResolvedValueOnce({});
+    post.mockRejectedValueOnce(
+      new ApiError(
+        409,
+        JSON.stringify({
+          error: {
+            code: "conflict",
+            message: "当前回合已收口，无法引导；这句话仍在排队",
+          },
+        }),
+      ),
+    );
+    await steerAllQueuedTurns(CID);
+    expect(post).toHaveBeenNthCalledWith(
+      1,
+      `/v1/conversations/${CID}/queued-turns/q1/steer`,
+      {},
+    );
+    expect(post).toHaveBeenNthCalledWith(
+      2,
+      `/v1/conversations/${CID}/queued-turns/q2/steer`,
+      {},
+    );
+    expect(
+      useQueuedTurnsStore
+        .getState()
+        .list(CID)
+        .map((e) => e.queueId),
+    ).toEqual(["q2"]);
   });
 });

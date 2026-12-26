@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import httpx
 import pytest
 
-from agentcore.llm import factory
+from agentcore.llm import factory, magpie
 from agentcore.llm.credentials import LLMCredentials
 from agentcore.llm.magpie import MagpieError
 from agentcore.llm.provider import anthropic, native_leaf, openai_compatible, responses
@@ -20,17 +20,28 @@ def local_mode(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "provider_type",
+    ("provider_type", "name", "base_url"),
     [
-        anthropic.AnthropicMessagesProvider,
-        responses.OpenAIResponsesProvider,
-    ],
-)
-@pytest.mark.parametrize(
-    "name,base_url",
-    [
-        ("user", "https://supplier.invalid/v1"),
-        ("magpie", "http://127.0.0.1:3456/v1"),
+        (
+            anthropic.AnthropicMessagesProvider,
+            "user",
+            "https://supplier.invalid/v1",
+        ),
+        (
+            anthropic.AnthropicMessagesProvider,
+            "magpie",
+            "http://127.0.0.1:3456/v1",
+        ),
+        (
+            responses.OpenAIResponsesProvider,
+            "user",
+            "https://supplier.invalid/v1",
+        ),
+        (
+            responses.OpenAIResponsesProvider,
+            "magpie",
+            "http://192.168.1.2:3456/v1",
+        ),
     ],
 )
 def test_native_protocol_constructors_fail_before_http_client(
@@ -94,6 +105,73 @@ async def test_opaque_gateway_ids_do_not_select_vendor_payloads(monkeypatch, mod
         assert payload["max_tokens"] == 512
         assert payload["temperature"] == 0.4
         assert "max_completion_tokens" not in payload
+        assert "thinking" not in payload
+        assert "reasoning_effort" not in payload
+        await provider.close()
+
+
+@pytest.mark.parametrize("model", ["route/deepseek-v4", "team/o3", "group/kimi-test"])
+async def test_responses_only_opaque_gateway_ids_use_clean_wire_payload(monkeypatch, model):
+    connection = magpie.MagpieConnection()
+    connection._rows = [{"id": model, "native_endpoints": ["/v1/responses"]}]
+    monkeypatch.setattr(magpie, "magpie_connection", connection)
+    payloads = []
+    paths = []
+
+    def capture(request):
+        paths.append(request.url.path)
+        payloads.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={
+                "id": "resp_fixture",
+                "model": model,
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": "ok"}],
+                    }
+                ],
+                "usage": {"input_tokens": 1, "output_tokens": 1},
+            },
+        )
+
+    async with httpx.AsyncClient(
+        base_url="http://127.0.0.1:3456/v1",
+        transport=httpx.MockTransport(capture),
+        trust_env=False,
+    ) as client:
+        monkeypatch.setattr(openai_compatible, "acquire_llm_http_client", lambda _: client)
+        monkeypatch.setattr(native_leaf, "acquire_llm_http_client", lambda _: client)
+        provider = factory.build_provider(
+            LLMCredentials(
+                source="magpie",
+                vendor_id="magpie",
+                api_key="magpie-agentcore",
+                base_url="http://127.0.0.1:3456/v1",
+                default_model=model,
+            )
+        )
+        await provider.complete(
+            LLMRequest(
+                model=model,
+                messages=[LLMMessage(role="user", content="fixture")],
+                max_tokens=512,
+                temperature=0.4,
+                thinking=True,
+                stream=False,
+            )
+        )
+        assert paths == ["/v1/responses"]
+        assert len(payloads) == 1
+        payload = payloads[0]
+        assert payload["model"] == model
+        assert payload["temperature"] == 0.4
+        assert "reasoning" not in payload
+        assert payload["max_output_tokens"] == 512
+        assert "max_tokens" not in payload
         assert "thinking" not in payload
         assert "reasoning_effort" not in payload
         await provider.close()

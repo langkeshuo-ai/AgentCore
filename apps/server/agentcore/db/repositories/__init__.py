@@ -65,6 +65,7 @@ if TYPE_CHECKING:
     )
     from .skill_store import SkillStoreRepository
     from .stream_state import TurnStreamStateRepository
+    from .turn_archives import TurnArchiveRepository
     from .users import (
         UserBlockRepository,
         UserDirectoryRepository,
@@ -102,6 +103,7 @@ _EXPORTS: dict[str, str] = {
     "TurnJournalRepository": ".runs",
     "TurnMetricsRepository": ".runs",
     "TurnStreamStateRepository": ".stream_state",
+    "TurnArchiveRepository": ".turn_archives",
     "UserBlockRepository": ".users",
     "UserDirectoryRepository": ".users",
     "UserLlmProviderRepository": ".auth",
@@ -141,6 +143,7 @@ __all__ = [
     "RefreshTokenRepository",
     "RunSessionRepository",
     "SkillStoreRepository",
+    "TurnArchiveRepository",
     "TurnJournalRepository",
     "TurnMetricsRepository",
     "TurnStreamStateRepository",

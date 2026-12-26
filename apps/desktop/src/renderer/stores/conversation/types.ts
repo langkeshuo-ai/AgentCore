@@ -37,6 +37,11 @@ export interface Conversation {
   sideChatOwnerId?: string | null;
   /** Same persisted side chat, explicitly exposed in the left conversation index. */
   sideChatSaved?: boolean;
+  /** Explicit auto-delivery policy; normal side chats leave this null. */
+  sideChatAutoDelivery?: {
+    enabled: boolean;
+    direction: "both" | "main-to-side" | "side-to-main";
+  } | null;
   localContainerRootId?: string | null;
   /**
    * Optimistic: folder bound via delivery/ask bind card (列表 API 暂无此字段).

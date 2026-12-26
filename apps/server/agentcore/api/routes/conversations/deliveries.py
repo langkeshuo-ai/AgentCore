@@ -13,13 +13,18 @@ from agentcore.api.schemas.conversation_deliveries import (
     DeliveryPreview,
     DeliveryReceipt,
     DeliverySelection,
+    DeliveryTarget,
+    SendDeliveryRequest,
 )
+from agentcore.conversation.auto_delivery import DEFAULT_POLICY
 from agentcore.conversation.deliveries import (
     accept_delivery,
     arm_cloud_delivery,
     claim_local_delivery,
+    delivery_targets,
     get_delivery,
     preview_delivery,
+    send_delivery,
 )
 from agentcore.db.models import Conversation
 from agentcore.db.models.conversation_deliveries import ConversationDelivery
@@ -64,7 +69,7 @@ async def automatic_delivery_state(
     owner = await session.get(Conversation, side.side_chat_owner_id)
     if owner is None or owner.user_id != user.user_id or owner.deleted_at is not None:
         raise NotFoundError("主会话不存在")
-    policy = side.side_chat_auto_delivery or {"enabled": True, "direction": "both"}
+    policy = side.side_chat_auto_delivery or DEFAULT_POLICY
     latest = (await session.execute(
         select(ConversationDelivery).where(
             ConversationDelivery.user_id == user.user_id,
@@ -125,6 +130,16 @@ async def pending_deliveries(
     )
 
 
+@router.get("/{source_id}/delivery-targets", response_model=list[DeliveryTarget])
+async def targets(
+    source_id: UUID,
+    user: AuthUser,
+    session: AsyncSession = Depends(get_db),
+):
+    """Main conversations in the source's workspace; cross-workspace stays manual copy."""
+    return await delivery_targets(session, user.user_id, str(source_id))
+
+
 @router.post("/{source_id}/deliveries/preview", response_model=DeliveryPreview)
 async def preview(
     source_id: UUID,
@@ -135,15 +150,7 @@ async def preview(
     return await preview_delivery(session, user.user_id, str(source_id), body)
 
 
-@router.post("/{source_id}/deliveries", response_model=DeliveryReceipt, status_code=202)
-async def accept(
-    source_id: UUID,
-    body: ConfirmDeliveryRequest,
-    user: AuthUser,
-    session: AsyncSession = Depends(get_db),
-    x_client_device: str | None = Header(default=None, max_length=64),
-):
-    row = await accept_delivery(session, user, str(source_id), body, x_client_device)
+async def _after_accept(session: AsyncSession, row) -> DeliveryReceipt:
     await arm_cloud_delivery(session, row)
     if row.engine == "sidecar" and row.status == "accepted" and row.target_device_id:
         from agentcore.fulfill.hub import default_fulfiller_hub
@@ -155,6 +162,31 @@ async def accept(
         if owner is not None:
             hub.deliver(owner, {"type": "conversation_delivery_pending"})
     return row
+
+
+@router.post("/{source_id}/deliveries", response_model=DeliveryReceipt, status_code=202)
+async def accept(
+    source_id: UUID,
+    body: ConfirmDeliveryRequest,
+    user: AuthUser,
+    session: AsyncSession = Depends(get_db),
+    x_client_device: str | None = Header(default=None, max_length=64),
+):
+    row = await accept_delivery(session, user, str(source_id), body, x_client_device)
+    return await _after_accept(session, row)
+
+
+@router.post("/{source_id}/deliveries/send", response_model=DeliveryReceipt, status_code=202)
+async def send(
+    source_id: UUID,
+    body: SendDeliveryRequest,
+    user: AuthUser,
+    session: AsyncSession = Depends(get_db),
+    x_client_device: str | None = Header(default=None, max_length=64),
+):
+    """One-call send to another main conversation in the same workspace."""
+    row = await send_delivery(session, user, str(source_id), body, x_client_device)
+    return await _after_accept(session, row)
 
 
 @router.post("/{source_id}/deliveries/{request_id}/claim", response_model=DeliveryReceipt)

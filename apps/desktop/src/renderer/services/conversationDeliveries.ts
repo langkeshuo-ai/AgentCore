@@ -2,7 +2,13 @@ import { conversationUiGet, conversationUiSet } from "@/lib/uiStorage";
 import { useAuthStore } from "@/stores/auth";
 import { ApiError, api } from "./api";
 
-export interface DeliveryPreview {
+export interface DeliveryTarget {
+  id: string;
+  title: string;
+  updated_at: string;
+}
+
+export interface DeliveryReceipt {
   source_conversation_id: string;
   target_conversation_id: string;
   target_title: string;
@@ -14,8 +20,6 @@ export interface DeliveryPreview {
   local_root_id: string | null;
   local_subpath: string | null;
   target_device_id: string | null;
-}
-export interface DeliveryReceipt extends DeliveryPreview {
   request_id: string;
   status:
     | "accepted"
@@ -27,11 +31,10 @@ export interface DeliveryReceipt extends DeliveryPreview {
   user_message_id: string;
   message_id: string;
   trace_id: string;
-  target_device_id: string | null;
   detail?: string | null;
 }
 
-const confirming = new Map<string, Promise<DeliveryReceipt>>();
+const sending = new Map<string, Promise<DeliveryReceipt>>();
 function requireAccount(accountId: string): void {
   const auth = useAuthStore.getState();
   if (
@@ -39,20 +42,14 @@ function requireAccount(accountId: string): void {
     auth.user?.id !== accountId ||
     !auth.sessionVerified
   )
-    throw new Error("账号已改变，请重新预览投递目标");
+    throw new Error("账号已改变，请重新选择发送目标");
 }
 
-export function previewDelivery(
+/** Same-workspace main conversations that accept an explicit send. */
+export function listDeliveryTargets(
   sourceId: string,
-  targetId: string,
-  messageIds: string[],
-  summary: string | null,
-): Promise<DeliveryPreview> {
-  return api.post(`/v1/conversations/${sourceId}/deliveries/preview`, {
-    target_conversation_id: targetId,
-    source_message_ids: messageIds,
-    summary,
-  });
+): Promise<DeliveryTarget[]> {
+  return api.get(`/v1/conversations/${sourceId}/delivery-targets`);
 }
 
 export function readDelivery(
@@ -62,62 +59,63 @@ export function readDelivery(
   return api.get(`/v1/conversations/${sourceId}/deliveries/${requestId}`);
 }
 
-/** Durable *client intent*, not a server acceptance receipt. Query before every retry. */
-export function confirmDelivery(
+/**
+ * One-call send: the backend owns content, admission and the receipt.
+ * The client only picks the target conversation; the stored request id keeps a
+ * retried call idempotent and is queried before any repost.
+ */
+export function sendDelivery(
   accountId: string,
-  preview: DeliveryPreview,
+  sourceId: string,
+  targetId: string,
+  messageIds: string[],
 ): Promise<DeliveryReceipt> {
   try {
     requireAccount(accountId);
   } catch (error) {
     return Promise.reject(error);
   }
-  const source = preview.source_conversation_id;
-  const key = JSON.stringify([
-    accountId,
-    source,
-    preview.target_conversation_id,
-    preview.payload_hash,
-  ]);
-  const existing = confirming.get(key);
+  const key = JSON.stringify([accountId, sourceId, targetId, messageIds]);
+  const existing = sending.get(key);
   if (existing) return existing;
-  const leaf = `delivery-intent:${encodeURIComponent(key)}`;
-  const stored = conversationUiGet<unknown>(source, leaf);
-  const requestId =
-    typeof stored === "string" && stored ? stored : crypto.randomUUID();
-  conversationUiSet(source, leaf, requestId);
+  const leaf = `delivery-send:${encodeURIComponent(key)}`;
+  const stored = conversationUiGet<unknown>(sourceId, leaf);
+  const retrying = typeof stored === "string" && stored.length > 0;
+  const requestId = retrying ? stored : crypto.randomUUID();
+  conversationUiSet(sourceId, leaf, requestId);
   const request = (async () => {
-    let result: DeliveryReceipt;
-    try {
-      result = await readDelivery(source, requestId);
-    } catch (error) {
-      // Network/auth/5xx does not prove that the old request was not accepted.
-      if (!(error instanceof ApiError) || error.status !== 404) throw error;
+    let result: DeliveryReceipt | null = null;
+    if (retrying) {
+      try {
+        result = await readDelivery(sourceId, requestId);
+      } catch (error) {
+        // Network/auth/5xx does not prove that the old request was not accepted.
+        if (!(error instanceof ApiError) || error.status !== 404) throw error;
+      }
+    }
+    if (result === null) {
       requireAccount(accountId);
       result = await api.post<DeliveryReceipt>(
-        `/v1/conversations/${source}/deliveries`,
+        `/v1/conversations/${sourceId}/deliveries/send`,
         {
           request_id: requestId,
-          target_conversation_id: preview.target_conversation_id,
-          source_message_ids: preview.source_message_ids,
-          summary: preview.summary,
-          preview_hash: preview.payload_hash,
-          confirmed: true,
+          target_conversation_id: targetId,
+          source_message_ids: messageIds,
         },
       );
     }
     requireAccount(accountId);
     if (
       result.request_id !== requestId ||
-      result.source_conversation_id !== source ||
-      result.target_conversation_id !== preview.target_conversation_id ||
-      result.payload_hash !== preview.payload_hash
+      result.source_conversation_id !== sourceId ||
+      result.target_conversation_id !== targetId
     )
-      throw new Error("投递回执与确认的来源、目标或内容不符");
+      throw new Error("投递回执与来源或目标不符");
+    if (result.status === "failed") conversationUiSet(sourceId, leaf, "");
     return result;
   })().finally(() => {
-    if (confirming.get(key) === request) confirming.delete(key);
+    if (sending.get(key) === request) sending.delete(key);
   });
-  confirming.set(key, request);
+  sending.set(key, request);
   return request;
 }
