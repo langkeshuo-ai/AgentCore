@@ -15,6 +15,7 @@ import type {
 } from "@/types/events";
 import { turnStatusFromFinish } from "@agentcore/protocol-fold-kit";
 import { create } from "zustand";
+import { subscribeWithSelector } from "zustand/middleware";
 import { upsertDebateRound } from "./debate";
 import { type RunFrame, frameFromEvent } from "./frames";
 import {
@@ -447,468 +448,475 @@ function maybeCompleteIfWorkersSettled(
   }
 }
 
-export const useExecutionStore = create<ExecutionState>((set, get) => {
-  /** Patch one message's runtime slice, lazily created from empty. */
-  const patchExec = (
-    messageId: string,
-    update: (cur: ExecutionRuntime) => Partial<ExecutionRuntime> | null,
-  ) =>
-    set((state) => {
-      const cur = state.byId[messageId] ?? EMPTY_EXEC;
-      const patch = update(cur);
-      if (patch === null) return {};
-      return { byId: { ...state.byId, [messageId]: { ...cur, ...patch } } };
-    });
-
-  return {
-    byId: {},
-
-    startExecution: (plan, messageId) =>
-      patchExec(messageId, (cur) => ({
-        plan: ensureDelegateBatchStamps(plan),
-        frames: [],
-        playhead: null,
-        status: "running",
-        debate: null,
-        debateRounds: [],
-        crossExamEnabled: false,
-        debateOpening: null,
-        evidenceLedger: [],
-        workerToolPhases: {},
-        runProcesses: null,
-        coordinationWait: null,
-        executionDetached: null,
-        deliveryStatus: null,
-        userInterjections: cur.userInterjections,
-        attestedOutcome: null,
-      })),
-
-    ingestPlan: (plan, messageId) => {
-      const cur = execRuntime(get(), messageId).plan;
-      // Different turn / first batch → fresh start (resets frames).
-      if (!cur || cur.id !== plan.id) {
-        get().startExecution(plan, messageId);
-        return;
-      }
-      // Same execution → an incremental delegate batch: merge in unseen
-      // agents/runs while keeping the existing frame stream and playhead.
-      patchExec(messageId, (slice) => ({
-        plan: mergePlanInto(cur, plan),
-        status:
-          slice.status === "cancelled" || slice.status === "failed"
-            ? slice.status
-            : "running",
-        runProcesses: null,
-      }));
-    },
-
-    clearExecution: (messageId) =>
-      patchExec(messageId, () => ({ ...EMPTY_EXEC })),
-
-    // Frames only carry meaning inside an execution; ignore stray run/tool facts
-    // from the single-agent path (no plan declared).
-    recordFrame: (frame, messageId) => {
-      patchExec(messageId, (cur) =>
-        cur.plan ? { frames: [...cur.frames, frame] } : null,
-      );
-      // 跨回合同图追加：宿主卡不靠追加回合 message_end 收口，按 run 终态 reconcile。
-      // 只在结构帧路径上全量投影判收口；delta 合批走 recordFrames，禁止每 rAF 重折。
-      maybeCompleteIfWorkersSettled(get, messageId);
-    },
-
-    recordFrames: (frames, messageId) => {
-      const perfOn = isGraphPerfEnabled();
-      const t0 = perfOn ? performance.now() : 0;
-      patchExec(messageId, (cur) =>
-        cur.plan && frames.length
-          ? { frames: [...cur.frames, ...frames] }
-          : null,
-      );
-      if (frames.length === 0) return;
-      const rt = execRuntime(get(), messageId);
-      if (perfOn) {
-        markGraphPerf("flush", performance.now() - t0, {
-          batch: frames.length,
-          frames: rt.frames.length,
-          mid: messageId.slice(0, 8),
-        });
-      }
-    },
-
-    recordDebateResult: (debate, messageId) =>
-      patchExec(messageId, (cur) =>
-        cur.plan
-          ? {
-              debate,
-              // 收场全量权威；缺字段（老 journal）保留 live 累积。
-              ...(Array.isArray(debate.evidence_ledger)
-                ? { evidenceLedger: debate.evidence_ledger }
-                : {}),
-            }
-          : null,
-      ),
-
-    recordDebateRound: (round, messageId) =>
-      patchExec(messageId, (cur) =>
-        cur.plan
-          ? { debateRounds: upsertDebateRound(cur.debateRounds, round) }
-          : null,
-      ),
-
-    recordEvidenceLedgerDelta: (delta, messageId) =>
-      patchExec(messageId, (cur) =>
-        cur.plan && delta.length
-          ? {
-              evidenceLedger: mergeEvidenceLedger(cur.evidenceLedger, delta),
-            }
-          : null,
-      ),
-
-    /** Sticky-OR the场级质询开关（来自 debate_round_started.cross_exam_enabled）。 */
-    recordCrossExamEnabled: (enabled, messageId) =>
-      patchExec(messageId, (cur) =>
-        cur.plan && enabled && !cur.crossExamEnabled
-          ? { crossExamEnabled: true }
-          : null,
-      ),
-
-    /** Sticky 首个非空主持人开场白（来自 debate_round_started.opening）；后续空串不覆盖。 */
-    recordDebateOpening: (opening, messageId) =>
-      patchExec(messageId, (cur) => {
-        const trimmed = opening.trim();
-        if (!cur.plan || !trimmed || cur.debateOpening) return null;
-        return { debateOpening: trimmed };
-      }),
-
-    setWorkerToolPhase: (payload, messageId) => {
-      if (!payload.run_id) return;
-      patchExec(messageId, (cur) => ({
-        workerToolPhases: {
-          ...cur.workerToolPhases,
-          [payload.run_id as string]: {
-            phase: payload.phase,
-            toolName: payload.tool_name,
-          },
-        },
-      }));
-    },
-
-    clearWorkerToolPhase: (runId, messageId) =>
-      patchExec(messageId, (cur) => {
-        if (!cur.workerToolPhases[runId]) return null;
-        const { [runId]: _, ...rest } = cur.workerToolPhases;
-        return { workerToolPhases: rest };
-      }),
-
-    setCoordinationWait: (wait, messageId) =>
-      patchExec(messageId, (cur) => {
-        if (!cur.plan) return null;
-        // Detached: n/m follows live execution.progress (run_*). Wait is
-        // CEO-foreground chrome; late heartbeats must not revive a frozen stamp.
-        if (cur.executionDetached != null) {
-          return cur.coordinationWait == null
-            ? null
-            : { coordinationWait: null };
-        }
-        if (wait == null || wait.waiting === false) {
-          return cur.coordinationWait == null
-            ? null
-            : { coordinationWait: null };
-        }
-        const prev = cur.coordinationWait;
-        if (
-          prev &&
-          prev.waiting === wait.waiting &&
-          prev.completed === wait.completed &&
-          prev.total === wait.total &&
-          prev.execution_id === wait.execution_id
-        ) {
-          return null;
-        }
-        return { coordinationWait: wait };
-      }),
-
-    setExecutionDetached: (detached, messageId) =>
-      patchExec(messageId, (cur) => {
-        if (!cur.plan) return null;
-        if (detached == null) {
-          return cur.executionDetached == null
-            ? null
-            : { executionDetached: null };
-        }
-        // Keep live worker tool chrome: the detached window is the longest
-        // stretch of worker activity. Clearing phases here froze nodes/strip
-        // at the stamp snapshot until execution_completed.
-        // Drop coordinationWait: terminal/stopping no longer apply wait
-        // heartbeats, so keeping the stamp froze the strip at wait n/m.
-        return {
-          executionDetached: detached,
-          coordinationWait: null,
-        };
-      }),
-
-    setDeliveryStatus: (status, messageId) =>
-      // 可用性短问可在无 plan 的 CEO 回合复用对账发卡——勿再要求 cur.plan。
-      patchExec(messageId, () => ({
-        deliveryStatus: status,
-      })),
-
-    upsertUserInterjection: (item, messageId) =>
-      // 经典 steer 无 run_plan；协调有 plan。二者都须可写 DURABLE 插话。
-      patchExec(messageId, (cur) => {
-        const list = [...cur.userInterjections];
-        const idx = list.findIndex(
-          (x) => x.interjectionId === item.interjectionId,
-        );
-        if (idx < 0) list.push(item);
-        else list[idx] = item;
-        return { userInterjections: list };
-      }),
-
-    setStatus: (status, messageId) =>
-      patchExec(messageId, (cur) => {
-        // Terminal / paused turns clear live wait chrome.
-        // failed 保留 executionDetached：对话失败收口与「团队后台运行中」并陈
-        // （前提是队员还在跑）。活体问队员，不靠这枚章保活；齐了由
-        // maybeCompleteIfWorkersSettled 摘章。
-        if (
-          status === "completed" ||
-          status === "cancelled" ||
-          status === "paused"
-        ) {
-          return {
-            status,
-            coordinationWait: null,
-            executionDetached: null,
-          };
-        }
-        if (status === "failed") {
-          return {
-            status,
-            coordinationWait: null,
-          };
-        }
-        return cur.status === status
-          ? null
-          : { status, ...(status === "running" ? { runProcesses: null } : {}) };
-      }),
-
-    setAttestedOutcome: (outcome, messageId) =>
-      patchExec(messageId, (cur) =>
-        cur.attestedOutcome === outcome ? null : { attestedOutcome: outcome },
-      ),
-
-    setPlayhead: (index, messageId) =>
-      patchExec(messageId, () => ({ playhead: index })),
-
-    goLive: (messageId) => patchExec(messageId, () => ({ playhead: null })),
-
-    hydrateFromJournal: (messageId, journal) =>
+export const useExecutionStore = create<ExecutionState>()(
+  subscribeWithSelector((set, get) => {
+    /** Patch one message's runtime slice, lazily created from empty. */
+    const patchExec = (
+      messageId: string,
+      update: (cur: ExecutionRuntime) => Partial<ExecutionRuntime> | null,
+    ) =>
       set((state) => {
-        let plan: ExecutionPlan | null = null;
-        const frames: RunFrame[] = [];
-        let debate: DebateResultPayload | null = null;
-        let debateRounds: DebateNarrativeRound[] = [];
-        let crossExamEnabled = false;
-        let debateOpening: string | null = null;
-        let evidenceLedger: EvidenceLedgerEntry[] = [];
-        let deliveryStatus: DeliveryStatusPayload | null = null;
-        /** journal 内 `execution_completed.status`（若有）→ 覆盖 finishReason 投影。 */
-        let fromExecutionCompleted: ExecutionStatus | null = null;
-        let attestedOutcome: ExecutionRuntime["attestedOutcome"] = null;
-        const userInterjections: UserInterjection[] = [];
-        const interjectionIndex = new Map<string, number>();
-        for (const event of journal.events) {
-          if (event.type === "run_plan") {
-            const next = planFromRunPlan(event.payload as RunPlanPayload);
-            plan = plan
-              ? mergePlanInto(plan, next)
-              : ensureDelegateBatchStamps(next);
-          } else if (event.type === "debate_result") {
-            // 回合级单事件（非 frame）：直接捕获，回放与直播经同一 slot 渲染辩论视图。
-            debate = event.payload as DebateResultPayload;
-            if (Array.isArray(debate.evidence_ledger)) {
-              evidenceLedger = debate.evidence_ledger;
-            }
-          } else if (event.type === "user_interjection") {
-            const leaf = userInterjectionFromPayload(event.payload);
-            if (!leaf) continue;
-            const idx = interjectionIndex.get(leaf.interjectionId);
-            if (idx === undefined) {
-              interjectionIndex.set(
-                leaf.interjectionId,
-                userInterjections.length,
-              );
-              userInterjections.push(leaf);
-            } else {
-              userInterjections[idx] = leaf;
-            }
-          } else if (event.type === "debate_round_started") {
-            // P2 DURABLE：刷新后从 journal 重建辩论进行态（与 live recordDebateRound 同 fold）。
-            const p = event.payload as DebateRoundStartedPayload;
-            if (p.cross_exam_enabled === true) crossExamEnabled = true;
-            const rawOpening = (p.opening ?? "").trim();
-            if (rawOpening && !debateOpening) debateOpening = rawOpening;
-            debateRounds = upsertDebateRound(debateRounds, {
-              round_no: p.round_no,
-              focus: p.focus,
-              summary: "",
-              verdict: null,
-              sides: [],
-              clashes: [],
-              cross_exam: [],
-              witness_exam: [],
-            });
-          } else if (event.type === "debate_round") {
-            const p = event.payload as DebateRoundPayload;
-            debateRounds = upsertDebateRound(debateRounds, {
-              round_no: p.round_no,
-              focus: p.focus,
-              summary: p.summary,
-              verdict: p.verdict,
-              sides: p.sides,
-              clashes: p.clashes,
-              cross_exam: p.cross_exam ?? [],
-              witness_exam: p.witness_exam ?? [],
-            });
-            if (p.evidence_ledger_delta?.length) {
-              evidenceLedger = mergeEvidenceLedger(
-                evidenceLedger,
-                p.evidence_ledger_delta,
-              );
-            }
-          } else if (event.type === "delivery_status") {
-            // DURABLE：同 execution_id 保最新（后写覆盖）；刷新后交付卡可读。
-            deliveryStatus = event.payload as DeliveryStatusPayload;
-          } else if (event.type === "execution_completed") {
-            // DURABLE：execution 终态权威；缺省 completed（与 live handler 同口径）。
-            const raw = (event.payload as { status?: string }).status;
-            fromExecutionCompleted =
-              raw === "cancelled" || raw === "failed" || raw === "completed"
-                ? raw
-                : "completed";
-          } else if (event.type === "message_end") {
-            const raw = (event.payload as { outcome?: unknown }).outcome;
-            if (
-              raw === "ok" ||
-              raw === "partial" ||
-              raw === "paused" ||
-              raw === "error"
-            ) {
-              attestedOutcome = raw;
-            }
-          } else {
-            const frame = frameFromEvent(event);
-            if (frame) frames.push(frame);
-          }
+        const cur = state.byId[messageId] ?? EMPTY_EXEC;
+        const patch = update(cur);
+        if (patch === null) return {};
+        return { byId: { ...state.byId, [messageId]: { ...cur, ...patch } } };
+      });
+
+    return {
+      byId: {},
+
+      startExecution: (plan, messageId) =>
+        patchExec(messageId, (cur) => ({
+          plan: ensureDelegateBatchStamps(plan),
+          frames: [],
+          playhead: null,
+          status: "running",
+          debate: null,
+          debateRounds: [],
+          crossExamEnabled: false,
+          debateOpening: null,
+          evidenceLedger: [],
+          workerToolPhases: {},
+          runProcesses: null,
+          coordinationWait: null,
+          executionDetached: null,
+          deliveryStatus: null,
+          userInterjections: cur.userInterjections,
+          attestedOutcome: null,
+        })),
+
+      ingestPlan: (plan, messageId) => {
+        const cur = execRuntime(get(), messageId).plan;
+        // Different turn / first batch → fresh start (resets frames).
+        if (!cur || cur.id !== plan.id) {
+          get().startExecution(plan, messageId);
+          return;
         }
-        // No run_plan：经典单聊 / 可用性短问——无协作图骨架，仍恢复 DURABLE 插话
-        // 与 deliveryStatus（刷新后 InterjectionTimeline / 交付卡可读）。
-        if (!plan) {
+        // Same execution → an incremental delegate batch: merge in unseen
+        // agents/runs while keeping the existing frame stream and playhead.
+        patchExec(messageId, (slice) => ({
+          plan: mergePlanInto(cur, plan),
+          status:
+            slice.status === "cancelled" || slice.status === "failed"
+              ? slice.status
+              : "running",
+          runProcesses: null,
+        }));
+      },
+
+      clearExecution: (messageId) =>
+        patchExec(messageId, () => ({ ...EMPTY_EXEC })),
+
+      // Frames only carry meaning inside an execution; ignore stray run/tool facts
+      // from the single-agent path (no plan declared).
+      recordFrame: (frame, messageId) => {
+        patchExec(messageId, (cur) =>
+          cur.plan ? { frames: [...cur.frames, frame] } : null,
+        );
+        // 跨回合同图追加：宿主卡不靠追加回合 message_end 收口，按 run 终态 reconcile。
+        // 只在结构帧路径上全量投影判收口；delta 合批走 recordFrames，禁止每 rAF 重折。
+        maybeCompleteIfWorkersSettled(get, messageId);
+      },
+
+      recordFrames: (frames, messageId) => {
+        const perfOn = isGraphPerfEnabled();
+        const t0 = perfOn ? performance.now() : 0;
+        patchExec(messageId, (cur) =>
+          cur.plan && frames.length
+            ? { frames: [...cur.frames, ...frames] }
+            : null,
+        );
+        if (frames.length === 0) return;
+        const rt = execRuntime(get(), messageId);
+        if (perfOn) {
+          markGraphPerf("flush", performance.now() - t0, {
+            batch: frames.length,
+            frames: rt.frames.length,
+            mid: messageId.slice(0, 8),
+          });
+        }
+      },
+
+      recordDebateResult: (debate, messageId) =>
+        patchExec(messageId, (cur) =>
+          cur.plan
+            ? {
+                debate,
+                // 收场全量权威；缺字段（老 journal）保留 live 累积。
+                ...(Array.isArray(debate.evidence_ledger)
+                  ? { evidenceLedger: debate.evidence_ledger }
+                  : {}),
+              }
+            : null,
+        ),
+
+      recordDebateRound: (round, messageId) =>
+        patchExec(messageId, (cur) =>
+          cur.plan
+            ? { debateRounds: upsertDebateRound(cur.debateRounds, round) }
+            : null,
+        ),
+
+      recordEvidenceLedgerDelta: (delta, messageId) =>
+        patchExec(messageId, (cur) =>
+          cur.plan && delta.length
+            ? {
+                evidenceLedger: mergeEvidenceLedger(cur.evidenceLedger, delta),
+              }
+            : null,
+        ),
+
+      /** Sticky-OR the场级质询开关（来自 debate_round_started.cross_exam_enabled）。 */
+      recordCrossExamEnabled: (enabled, messageId) =>
+        patchExec(messageId, (cur) =>
+          cur.plan && enabled && !cur.crossExamEnabled
+            ? { crossExamEnabled: true }
+            : null,
+        ),
+
+      /** Sticky 首个非空主持人开场白（来自 debate_round_started.opening）；后续空串不覆盖。 */
+      recordDebateOpening: (opening, messageId) =>
+        patchExec(messageId, (cur) => {
+          const trimmed = opening.trim();
+          if (!cur.plan || !trimmed || cur.debateOpening) return null;
+          return { debateOpening: trimmed };
+        }),
+
+      setWorkerToolPhase: (payload, messageId) => {
+        if (!payload.run_id) return;
+        patchExec(messageId, (cur) => ({
+          workerToolPhases: {
+            ...cur.workerToolPhases,
+            [payload.run_id as string]: {
+              phase: payload.phase,
+              toolName: payload.tool_name,
+            },
+          },
+        }));
+      },
+
+      clearWorkerToolPhase: (runId, messageId) =>
+        patchExec(messageId, (cur) => {
+          if (!cur.workerToolPhases[runId]) return null;
+          const { [runId]: _, ...rest } = cur.workerToolPhases;
+          return { workerToolPhases: rest };
+        }),
+
+      setCoordinationWait: (wait, messageId) =>
+        patchExec(messageId, (cur) => {
+          if (!cur.plan) return null;
+          // Detached: n/m follows live execution.progress (run_*). Wait is
+          // CEO-foreground chrome; late heartbeats must not revive a frozen stamp.
+          if (cur.executionDetached != null) {
+            return cur.coordinationWait == null
+              ? null
+              : { coordinationWait: null };
+          }
+          if (wait == null || wait.waiting === false) {
+            return cur.coordinationWait == null
+              ? null
+              : { coordinationWait: null };
+          }
+          const prev = cur.coordinationWait;
           if (
-            !deliveryStatus &&
-            userInterjections.length === 0 &&
-            attestedOutcome == null
-          )
-            return {};
+            prev &&
+            prev.waiting === wait.waiting &&
+            prev.completed === wait.completed &&
+            prev.total === wait.total &&
+            prev.execution_id === wait.execution_id
+          ) {
+            return null;
+          }
+          return { coordinationWait: wait };
+        }),
+
+      setExecutionDetached: (detached, messageId) =>
+        patchExec(messageId, (cur) => {
+          if (!cur.plan) return null;
+          if (detached == null) {
+            return cur.executionDetached == null
+              ? null
+              : { executionDetached: null };
+          }
+          // Keep live worker tool chrome: the detached window is the longest
+          // stretch of worker activity. Clearing phases here froze nodes/strip
+          // at the stamp snapshot until execution_completed.
+          // Drop coordinationWait: terminal/stopping no longer apply wait
+          // heartbeats, so keeping the stamp froze the strip at wait n/m.
+          return {
+            executionDetached: detached,
+            coordinationWait: null,
+          };
+        }),
+
+      setDeliveryStatus: (status, messageId) =>
+        // 可用性短问可在无 plan 的 CEO 回合复用对账发卡——勿再要求 cur.plan。
+        patchExec(messageId, () => ({
+          deliveryStatus: status,
+        })),
+
+      upsertUserInterjection: (item, messageId) =>
+        // 经典 steer 无 run_plan；协调有 plan。二者都须可写 DURABLE 插话。
+        patchExec(messageId, (cur) => {
+          const list = [...cur.userInterjections];
+          const idx = list.findIndex(
+            (x) => x.interjectionId === item.interjectionId,
+          );
+          if (idx < 0) list.push(item);
+          else list[idx] = item;
+          return { userInterjections: list };
+        }),
+
+      setStatus: (status, messageId) =>
+        patchExec(messageId, (cur) => {
+          // Terminal / paused turns clear live wait chrome.
+          // failed 保留 executionDetached：对话失败收口与「团队后台运行中」并陈
+          // （前提是队员还在跑）。活体问队员，不靠这枚章保活；齐了由
+          // maybeCompleteIfWorkersSettled 摘章。
+          if (
+            status === "completed" ||
+            status === "cancelled" ||
+            status === "paused"
+          ) {
+            return {
+              status,
+              coordinationWait: null,
+              executionDetached: null,
+            };
+          }
+          if (status === "failed") {
+            return {
+              status,
+              coordinationWait: null,
+            };
+          }
+          return cur.status === status
+            ? null
+            : {
+                status,
+                ...(status === "running" ? { runProcesses: null } : {}),
+              };
+        }),
+
+      setAttestedOutcome: (outcome, messageId) =>
+        patchExec(messageId, (cur) =>
+          cur.attestedOutcome === outcome ? null : { attestedOutcome: outcome },
+        ),
+
+      setPlayhead: (index, messageId) =>
+        patchExec(messageId, () => ({ playhead: index })),
+
+      goLive: (messageId) => patchExec(messageId, () => ({ playhead: null })),
+
+      hydrateFromJournal: (messageId, journal) =>
+        set((state) => {
+          let plan: ExecutionPlan | null = null;
+          const frames: RunFrame[] = [];
+          let debate: DebateResultPayload | null = null;
+          let debateRounds: DebateNarrativeRound[] = [];
+          let crossExamEnabled = false;
+          let debateOpening: string | null = null;
+          let evidenceLedger: EvidenceLedgerEntry[] = [];
+          let deliveryStatus: DeliveryStatusPayload | null = null;
+          /** journal 内 `execution_completed.status`（若有）→ 覆盖 finishReason 投影。 */
+          let fromExecutionCompleted: ExecutionStatus | null = null;
+          let attestedOutcome: ExecutionRuntime["attestedOutcome"] = null;
+          const userInterjections: UserInterjection[] = [];
+          const interjectionIndex = new Map<string, number>();
+          for (const event of journal.events) {
+            if (event.type === "run_plan") {
+              const next = planFromRunPlan(event.payload as RunPlanPayload);
+              plan = plan
+                ? mergePlanInto(plan, next)
+                : ensureDelegateBatchStamps(next);
+            } else if (event.type === "debate_result") {
+              // 回合级单事件（非 frame）：直接捕获，回放与直播经同一 slot 渲染辩论视图。
+              debate = event.payload as DebateResultPayload;
+              if (Array.isArray(debate.evidence_ledger)) {
+                evidenceLedger = debate.evidence_ledger;
+              }
+            } else if (event.type === "user_interjection") {
+              const leaf = userInterjectionFromPayload(event.payload);
+              if (!leaf) continue;
+              const idx = interjectionIndex.get(leaf.interjectionId);
+              if (idx === undefined) {
+                interjectionIndex.set(
+                  leaf.interjectionId,
+                  userInterjections.length,
+                );
+                userInterjections.push(leaf);
+              } else {
+                userInterjections[idx] = leaf;
+              }
+            } else if (event.type === "debate_round_started") {
+              // P2 DURABLE：刷新后从 journal 重建辩论进行态（与 live recordDebateRound 同 fold）。
+              const p = event.payload as DebateRoundStartedPayload;
+              if (p.cross_exam_enabled === true) crossExamEnabled = true;
+              const rawOpening = (p.opening ?? "").trim();
+              if (rawOpening && !debateOpening) debateOpening = rawOpening;
+              debateRounds = upsertDebateRound(debateRounds, {
+                round_no: p.round_no,
+                focus: p.focus,
+                summary: "",
+                verdict: null,
+                sides: [],
+                clashes: [],
+                cross_exam: [],
+                witness_exam: [],
+              });
+            } else if (event.type === "debate_round") {
+              const p = event.payload as DebateRoundPayload;
+              debateRounds = upsertDebateRound(debateRounds, {
+                round_no: p.round_no,
+                focus: p.focus,
+                summary: p.summary,
+                verdict: p.verdict,
+                sides: p.sides,
+                clashes: p.clashes,
+                cross_exam: p.cross_exam ?? [],
+                witness_exam: p.witness_exam ?? [],
+              });
+              if (p.evidence_ledger_delta?.length) {
+                evidenceLedger = mergeEvidenceLedger(
+                  evidenceLedger,
+                  p.evidence_ledger_delta,
+                );
+              }
+            } else if (event.type === "delivery_status") {
+              // DURABLE：同 execution_id 保最新（后写覆盖）；刷新后交付卡可读。
+              deliveryStatus = event.payload as DeliveryStatusPayload;
+            } else if (event.type === "execution_completed") {
+              // DURABLE：execution 终态权威；缺省 completed（与 live handler 同口径）。
+              const raw = (event.payload as { status?: string }).status;
+              fromExecutionCompleted =
+                raw === "cancelled" || raw === "failed" || raw === "completed"
+                  ? raw
+                  : "completed";
+            } else if (event.type === "message_end") {
+              const raw = (event.payload as { outcome?: unknown }).outcome;
+              if (
+                raw === "ok" ||
+                raw === "partial" ||
+                raw === "paused" ||
+                raw === "error"
+              ) {
+                attestedOutcome = raw;
+              }
+            } else {
+              const frame = frameFromEvent(event);
+              if (frame) frames.push(frame);
+            }
+          }
+          // No run_plan：经典单聊 / 可用性短问——无协作图骨架，仍恢复 DURABLE 插话
+          // 与 deliveryStatus（刷新后 InterjectionTimeline / 交付卡可读）。
+          if (!plan) {
+            if (
+              !deliveryStatus &&
+              userInterjections.length === 0 &&
+              attestedOutcome == null
+            )
+              return {};
+            const cur = state.byId[messageId] ?? EMPTY_EXEC;
+            return {
+              byId: {
+                ...state.byId,
+                [messageId]: {
+                  ...cur,
+                  ...(deliveryStatus ? { deliveryStatus } : {}),
+                  ...(userInterjections.length > 0
+                    ? { userInterjections }
+                    : {}),
+                  ...(attestedOutcome != null ? { attestedOutcome } : {}),
+                },
+              },
+            };
+          }
           const cur = state.byId[messageId] ?? EMPTY_EXEC;
+          // Newer-wins: catch up after missed frames; never roll live back.
+          if (!journalIsNewerThan(cur, plan, frames)) return {};
+          // Detached mid-flight: captain may have finish_reason=stop while workers
+          // still run — keep graph running + background stamp so soft refresh can
+          // heal worker terminals without collapsing the strip to「团队完成」.
+          const finishStatus =
+            attestedOutcome === "paused"
+              ? "paused"
+              : (fromExecutionCompleted ??
+                statusFromFinish(journal.finishReason));
+          const provisional: ExecutionRuntime = {
+            ...EMPTY_EXEC,
+            plan,
+            frames,
+            status: "running",
+            debate,
+            debateRounds,
+            crossExamEnabled,
+            debateOpening,
+          };
+          // Only hold running+detached when healing a live background drive.
+          // Finished-turn reload (no detached stamp) still follows finishReason /
+          // execution_completed even if some journal runs look unsettled.
+          const stillUnsettled =
+            fromExecutionCompleted == null &&
+            cur.executionDetached != null &&
+            hasUnsettledRuns(provisional);
+          const graphStatus = stillUnsettled ? "running" : finishStatus;
           return {
             byId: {
               ...state.byId,
               [messageId]: {
-                ...cur,
-                ...(deliveryStatus ? { deliveryStatus } : {}),
-                ...(userInterjections.length > 0 ? { userInterjections } : {}),
-                ...(attestedOutcome != null ? { attestedOutcome } : {}),
-              },
-            },
-          };
-        }
-        const cur = state.byId[messageId] ?? EMPTY_EXEC;
-        // Newer-wins: catch up after missed frames; never roll live back.
-        if (!journalIsNewerThan(cur, plan, frames)) return {};
-        // Detached mid-flight: captain may have finish_reason=stop while workers
-        // still run — keep graph running + background stamp so soft refresh can
-        // heal worker terminals without collapsing the strip to「团队完成」.
-        const finishStatus =
-          attestedOutcome === "paused"
-            ? "paused"
-            : (fromExecutionCompleted ??
-              statusFromFinish(journal.finishReason));
-        const provisional: ExecutionRuntime = {
-          ...EMPTY_EXEC,
-          plan,
-          frames,
-          status: "running",
-          debate,
-          debateRounds,
-          crossExamEnabled,
-          debateOpening,
-        };
-        // Only hold running+detached when healing a live background drive.
-        // Finished-turn reload (no detached stamp) still follows finishReason /
-        // execution_completed even if some journal runs look unsettled.
-        const stillUnsettled =
-          fromExecutionCompleted == null &&
-          cur.executionDetached != null &&
-          hasUnsettledRuns(provisional);
-        const graphStatus = stillUnsettled ? "running" : finishStatus;
-        return {
-          byId: {
-            ...state.byId,
-            [messageId]: {
-              plan,
-              frames,
-              playhead: null,
-              status: graphStatus,
-              debate,
-              debateRounds,
-              crossExamEnabled,
-              debateOpening,
-              evidenceLedger,
-              workerToolPhases: {},
-              runProcesses: hasUnsettledRuns({
-                ...provisional,
+                plan,
+                frames,
+                playhead: null,
                 status: graphStatus,
-              })
-                ? null
-                : reloadProcessOverlay(journal.runProcesses),
-              coordinationWait: null,
-              executionDetached: stillUnsettled
-                ? (cur.executionDetached ?? null)
-                : null,
-              deliveryStatus,
-              userInterjections,
-              attestedOutcome,
-            },
-          },
-        };
-      }),
-
-    alignTurnKey: (fromId, toId) =>
-      set((state) => {
-        if (!fromId || !toId || fromId === toId) return {};
-        const from = state.byId[fromId];
-        if (!from) return {};
-        const to = state.byId[toId];
-        // Prefer the destination if it already has a plan; still merge 插话叶子。
-        if (to?.plan) {
-          const { [fromId]: _, ...rest } = state.byId;
-          return {
-            byId: {
-              ...rest,
-              [toId]: {
-                ...to,
-                userInterjections: mergeInterjectionLists(
-                  to.userInterjections,
-                  from.userInterjections,
-                ),
+                debate,
+                debateRounds,
+                crossExamEnabled,
+                debateOpening,
+                evidenceLedger,
+                workerToolPhases: {},
+                runProcesses: hasUnsettledRuns({
+                  ...provisional,
+                  status: graphStatus,
+                })
+                  ? null
+                  : reloadProcessOverlay(journal.runProcesses),
+                coordinationWait: null,
+                executionDetached: stillUnsettled
+                  ? (cur.executionDetached ?? null)
+                  : null,
+                deliveryStatus,
+                userInterjections,
+                attestedOutcome,
               },
             },
           };
-        }
-        const { [fromId]: _, ...rest } = state.byId;
-        return { byId: { ...rest, [toId]: from } };
-      }),
-  };
-});
+        }),
+
+      alignTurnKey: (fromId, toId) =>
+        set((state) => {
+          if (!fromId || !toId || fromId === toId) return {};
+          const from = state.byId[fromId];
+          if (!from) return {};
+          const to = state.byId[toId];
+          // Prefer the destination if it already has a plan; still merge 插话叶子。
+          if (to?.plan) {
+            const { [fromId]: _, ...rest } = state.byId;
+            return {
+              byId: {
+                ...rest,
+                [toId]: {
+                  ...to,
+                  userInterjections: mergeInterjectionLists(
+                    to.userInterjections,
+                    from.userInterjections,
+                  ),
+                },
+              },
+            };
+          }
+          const { [fromId]: _, ...rest } = state.byId;
+          return { byId: { ...rest, [toId]: from } };
+        }),
+    };
+  }),
+);
