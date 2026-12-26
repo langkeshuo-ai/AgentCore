@@ -616,12 +616,17 @@ def _create_app() -> FastAPI:
         workspaces,
     )
     from agentcore.config.auth import dev_cors_origin_regex
+    from agentcore.conversation.runtime_ports import bind_runtime_ports
     from agentcore.middleware.client_version import ClientMinVersionMiddleware
     from agentcore.middleware.csrf import CsrfMiddleware
     from agentcore.middleware.errors import JSONErrorMiddleware
     from agentcore.middleware.origin_device import OriginDeviceMiddleware
     from agentcore.middleware.rate_limit import AuthRateLimitMiddleware
     from agentcore.middleware.request_attribution import RequestAttributionMiddleware
+
+    # Composition root: bind runtime host ports (turn driver, conversation store,
+    # user-stop closer, cloud delivery handlers) without importing heavy turn modules.
+    bind_runtime_ports()
 
     api = FastAPI(
         title="AgentCore",
