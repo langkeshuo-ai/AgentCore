@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from contextvars import ContextVar, Token
 
-from agentcore.core.errors import ValidationError
+from agentcore.core.errors import ModelSelectionError
 
 # Steps offered under the model window. The window itself is always the last
 # option and is stored as NULL (follow the model).
@@ -54,17 +54,32 @@ def normalize_context_budget(model_id: str, value: int | None) -> int | None:
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise ValidationError("上下文长度无效")
+        raise ModelSelectionError(
+            "上下文长度无效",
+            field="context_budget",
+            reason="invalid_budget",
+            model=model_id,
+        )
     from agentcore.llm.model_metadata import model_metadata_for
 
     steps = context_budget_steps(model_metadata_for(model_id).context_length)
     if steps is None:
-        raise ValidationError("当前主模型不能调上下文长度")
+        raise ModelSelectionError(
+            "当前主模型不能调上下文长度",
+            field="context_budget",
+            reason="invalid_budget",
+            model=model_id,
+        )
     if value == steps[-1]:
         return None
     if value not in steps:
         labels = "、".join(context_budget_label(n) for n in steps)
-        raise ValidationError(f"上下文长度须为其中一档：{labels}")
+        raise ModelSelectionError(
+            f"上下文长度须为其中一档：{labels}",
+            field="context_budget",
+            reason="invalid_budget",
+            model=model_id,
+        )
     return value
 
 

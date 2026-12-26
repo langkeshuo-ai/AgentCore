@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from agentcore.config.local import is_local_mode
-from agentcore.core.errors import ValidationError
+from agentcore.core.errors import ModelSelectionError, ValidationError
 from agentcore.llm.call_fence import observe_provider
 from agentcore.llm.credentials import LLMCredentials
 from agentcore.llm.magpie import MagpieError
@@ -183,7 +183,12 @@ async def build_turn_router(
         marker = profiles.agent_provider_id if isinstance(profiles, TurnProfiles) else None
         if marker and marker != credentials.provider_id:
             if marker == PLATFORM_PROVIDER_SENTINEL or not user_id:
-                raise ValidationError("无法解析所选工作模型的服务商。")
+                raise ModelSelectionError(
+                    "无法解析所选工作模型的服务商。",
+                    field="provider_id",
+                    reason="not_found",
+                    slot="worker",
+                )
             worker_model = profiles.model_for("agent")
             selection = ModelSelection(
                 model=worker_model,

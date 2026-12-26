@@ -397,10 +397,15 @@ async def test_stale_main_or_worker_never_replaced(service, changes):
 
 
 async def test_disappeared_explicit_magpie_model_never_uses_direct(local, service):
+    from agentcore.core.errors import ModelSelectionError
+
     svc, row = service
     row.main_origin, row.main_provider_id, row.main_model = "magpie", None, "deleted-model"
-    with pytest.raises(MagpieError):
+    with pytest.raises(ModelSelectionError) as caught:
         await svc.expand("u1", row.id)
+    assert caught.value.field == "model"
+    assert caught.value.reason == "not_in_catalog"
+    assert caught.value.model == "deleted-model"
 
 
 async def test_set_default_validates_stale_worker_before_changing_pin(service):

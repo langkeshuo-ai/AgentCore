@@ -935,6 +935,48 @@ class ValidationError(AgentCoreError):
     status_code = 422
 
 
+class ModelSelectionError(ValidationError):
+    """A model / provider / origin / context-budget choice is invalid.
+
+    Structured fields let callers and logs identify the offending control
+    without parsing the zh message:
+
+    - ``field``: ``model`` | ``provider_id`` | ``origin`` | ``context_budget``
+    - ``reason``: ``empty`` | ``not_found`` | ``undecryptable`` | ``policy_blocked``
+      | ``not_in_catalog`` | ``local_only`` | ``magpie_only`` | ``invalid_budget``
+    - ``slot``: profile slot label (``main`` / ``worker``) when known
+    - ``provider_id`` / ``model``: the offending selection when known
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        field: str,
+        reason: str,
+        slot: str | None = None,
+        provider_id: str | None = None,
+        model: str | None = None,
+    ) -> None:
+        self.field = field
+        self.reason = reason
+        self.slot = slot
+        self.provider_id = provider_id
+        self.model = model
+        details = {
+            key: value
+            for key, value in (
+                ("field", field),
+                ("reason", reason),
+                ("slot", slot),
+                ("provider_id", provider_id),
+                ("model", model),
+            )
+            if value is not None
+        }
+        super().__init__(message, **details)
+
+
 class ContextOverflowError(AgentCoreError):
     """Conversation is near the model window and the fold did not write (HTTP 413).
 

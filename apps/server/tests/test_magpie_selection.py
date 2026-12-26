@@ -339,14 +339,15 @@ def test_local_turn_selection_without_credentials_never_uses_platform(local):
 
 
 async def test_local_selection_requires_explicit_or_unique_chat(local, account):
-    from agentcore.llm.magpie import MagpieError
+    from agentcore.core.errors import ModelSelectionError
     from agentcore.llm.model_profiles import LlmModelProfileService
 
     user, _ = account
     user.default_assembly_id = None
     service = LlmModelProfileService(None)
-    with pytest.raises(MagpieError):
+    with pytest.raises(ModelSelectionError) as caught:
         await service.expand("u1", None)
+    assert (caught.value.field, caught.value.reason) == ("model", "empty")
     _, rows = local
     rows[:] = rows[:1]
     expanded = await service.expand("u1", None)

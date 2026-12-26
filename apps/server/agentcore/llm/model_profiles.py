@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Literal
 from agentcore.billing.preference import platform_catalog_visible
 from agentcore.config import settings
 from agentcore.config.local import is_local_mode
-from agentcore.core.errors import NotFoundError, ValidationError
+from agentcore.core.errors import ModelSelectionError, NotFoundError, ValidationError
 from agentcore.db.repositories._sentinel import _UNSET
 from agentcore.llm.byok_provider_presets import (
     seed_model_for_provider,
@@ -326,24 +326,51 @@ async def _provider_first_fallback(
         if row is not None:
             creds = _decrypt_provider(row, user_id)
             if creds is None:
-                raise ValidationError("所选服务商 Key 不可解密，请重新配置；不会替换来源")
+                raise ModelSelectionError(
+                    "所选服务商 Key 不可解密，请重新配置；不会替换来源",
+                    field="provider_id",
+                    reason="undecryptable",
+                    provider_id=row.id,
+                )
             model = (creds.default_model or "").strip()
             if model:
                 return ModelSelection(model=model, origin="byok", provider_id=row.id)
             if not allow_first_magpie:
-                raise ValidationError("请为直连服务商明确选择模型")
+                raise ModelSelectionError(
+                    "请为直连服务商明确选择模型",
+                    field="model",
+                    reason="empty",
+                    provider_id=row.id,
+                )
         if allow_first_magpie:
             # Fresh local default assemblies have no stored main; take the
             # stable first catalog chat model without persisting anything.
             return ModelSelection(model=await default_chat_model(), origin="magpie")
-        return ModelSelection(model=await magpie_connection.require_model(None), origin="magpie")
+        from agentcore.llm.magpie import MagpieError
+
+        try:
+            model = await magpie_connection.require_model(None)
+        except MagpieError as exc:
+            if exc.state != "policy_blocked":
+                raise
+            raise ModelSelectionError(
+                exc.message,
+                field="model",
+                reason="empty",
+            ) from exc
+        return ModelSelection(model=model, origin="magpie")
     row = await _default_chat_provider_row(session, user_id)
     if row is not None:
         from agentcore.llm.resolve import _decrypt_provider
 
         creds = _decrypt_provider(row, user_id)
         if creds is None:
-            raise ValidationError("所选服务商 Key 不可解密，请重新配置；不会替换来源")
+            raise ModelSelectionError(
+                "所选服务商 Key 不可解密，请重新配置；不会替换来源",
+                field="provider_id",
+                reason="undecryptable",
+                provider_id=row.id,
+            )
         model = (creds.default_model or "").strip()
         if (
             not model
@@ -354,7 +381,12 @@ async def _provider_first_fallback(
                 session, row, seed_model_for_vendor("deepseek"), creds
             )
         if not model:
-            raise ValidationError("当前 API 地址没有默认模型，请从该服务商模型目录选择")
+            raise ModelSelectionError(
+                "当前 API 地址没有默认模型，请从该服务商模型目录选择",
+                field="model",
+                reason="empty",
+                provider_id=row.id,
+            )
         return ModelSelection(model=model, origin="byok", provider_id=row.id)
     platform_model = (settings.platform_model or "").strip() or PLATFORM_MODEL_FLASH
     origin: ModelOrigin = "platform" if platform_catalog_visible() else "byok"
@@ -371,37 +403,83 @@ async def _live_selection(
 
     if is_local_mode():
         if not slot.model.strip():
-            raise ValidationError("所选模型为空，请重新选择；不会替换来源")
+            raise ModelSelectionError(
+                "所选模型为空，请重新选择；不会替换来源",
+                field="model",
+                reason="empty",
+                model=slot.model,
+            )
         if slot.origin == "byok" and slot.provider_id:
+            from agentcore.llm.magpie import MagpieError, require_local_egress
             from agentcore.llm.resolve import _decrypt_provider
 
             row = await _load_provider(session, user_id, slot.provider_id)
             if row is None:
-                raise ValidationError("所选服务商不存在或不属于你，请重新选择；不会替换来源")
+                raise ModelSelectionError(
+                    "所选服务商不存在或不属于你，请重新选择；不会替换来源",
+                    field="provider_id",
+                    reason="not_found",
+                    provider_id=slot.provider_id,
+                    model=slot.model,
+                )
             creds = _decrypt_provider(row, user_id)
             if creds is None:
-                raise ValidationError("所选服务商 Key 不可解密，请重新配置；不会替换来源")
-            from agentcore.llm.magpie import require_local_egress
-
-            require_local_egress(
-                name=creds.source,
-                base_url=creds.base_url,
-                api_key=creds.api_key,
-                provider_id=creds.provider_id,
-            )
+                raise ModelSelectionError(
+                    "所选服务商 Key 不可解密，请重新配置；不会替换来源",
+                    field="provider_id",
+                    reason="undecryptable",
+                    provider_id=slot.provider_id,
+                    model=slot.model,
+                )
+            try:
+                require_local_egress(
+                    name=creds.source,
+                    base_url=creds.base_url,
+                    api_key=creds.api_key,
+                    provider_id=creds.provider_id,
+                )
+            except MagpieError as exc:
+                if exc.state != "policy_blocked":
+                    raise
+                raise ModelSelectionError(
+                    exc.message,
+                    field="origin",
+                    reason="policy_blocked",
+                    provider_id=slot.provider_id,
+                    model=slot.model,
+                ) from exc
             resolved_model = await _repair_stale_deepseek_seed(
                 session, row, slot.model, creds
             )
             return ModelSelection(model=resolved_model, origin="byok", provider_id=row.id)
         if slot.origin != "magpie" or slot.provider_id is not None:
-            raise ValidationError("本地模式请选择明确的直连服务商或 Magpie 模型")
-        from agentcore.llm.magpie import magpie_connection
+            raise ModelSelectionError(
+                "本地模式请选择明确的直连服务商或 Magpie 模型",
+                field="origin",
+                reason="local_only",
+                model=slot.model,
+            )
+        from agentcore.llm.magpie import MagpieError, magpie_connection
 
-        return ModelSelection(
-            model=await magpie_connection.require_model(slot.model), origin="magpie"
-        )
+        try:
+            resolved = await magpie_connection.require_model(slot.model)
+        except MagpieError as exc:
+            if exc.state != "policy_blocked":
+                raise
+            raise ModelSelectionError(
+                exc.message,
+                field="model",
+                reason="not_in_catalog",
+                model=slot.model,
+            ) from exc
+        return ModelSelection(model=resolved, origin="magpie")
     if slot.origin == "magpie":
-        raise ValidationError("Magpie 模型仅适用于本地模式")
+        raise ModelSelectionError(
+            "Magpie 模型仅适用于本地模式",
+            field="origin",
+            reason="magpie_only",
+            model=slot.model,
+        )
     if slot.origin == "platform":
         if not platform_catalog_visible():
             return await _provider_first_fallback(session, user_id)
@@ -414,7 +492,13 @@ async def _live_selection(
 
             creds = _decrypt_provider(row, user_id)
             if creds is None:
-                raise ValidationError("所选服务商 Key 不可解密，请重新配置；不会替换来源")
+                raise ModelSelectionError(
+                    "所选服务商 Key 不可解密，请重新配置；不会替换来源",
+                    field="provider_id",
+                    reason="undecryptable",
+                    provider_id=slot.provider_id,
+                    model=slot.model,
+                )
             resolved_model = await _repair_stale_deepseek_seed(
                 session, row, slot.model, creds
             )
@@ -697,25 +781,58 @@ class LlmModelProfileService:
 
     async def _validate_slot(self, user_id: str, slot: ProfileSlot, *, label: str) -> None:
         if not (slot.model or "").strip():
-            raise ValidationError(f"{label} 模型不能为空")
+            raise ModelSelectionError(
+                f"{label} 模型不能为空",
+                field="model",
+                reason="empty",
+                slot=label,
+            )
         if is_local_mode() or slot.origin == "magpie":
             await _live_selection(self._session, user_id, slot)
             return
         if slot.origin == "platform":
             if slot.provider_id:
-                raise ValidationError(f"{label} 平台模型不能指定服务商")
+                raise ModelSelectionError(
+                    f"{label} 平台模型不能指定服务商",
+                    field="provider_id",
+                    reason="not_found",
+                    slot=label,
+                    provider_id=slot.provider_id,
+                )
             if not platform_catalog_visible():
-                raise ValidationError("当前部署不可用平台模型")
+                raise ModelSelectionError(
+                    "当前部署不可用平台模型",
+                    field="origin",
+                    reason="policy_blocked",
+                    slot=label,
+                )
             from agentcore.llm.catalog import is_platform_listable
 
             if not is_platform_listable(slot.model):
-                raise ValidationError(f"{label} 所选模型不在平台目录中")
+                raise ModelSelectionError(
+                    f"{label} 所选模型不在平台目录中",
+                    field="model",
+                    reason="not_in_catalog",
+                    slot=label,
+                    model=slot.model,
+                )
             return
         if not slot.provider_id:
-            raise ValidationError(f"{label} 自带 Key 模型须指定服务商")
+            raise ModelSelectionError(
+                f"{label} 自带 Key 模型须指定服务商",
+                field="provider_id",
+                reason="empty",
+                slot=label,
+            )
         row = await self._providers.get(slot.provider_id, user_id=user_id)
         if row is None:
-            raise ValidationError(f"{label} 所选服务商不存在")
+            raise ModelSelectionError(
+                f"{label} 所选服务商不存在",
+                field="provider_id",
+                reason="not_found",
+                slot=label,
+                provider_id=slot.provider_id,
+            )
 
     async def _byok_reachability_warnings(
         self,
@@ -1041,10 +1158,20 @@ class LlmModelProfileService:
         main_slot = _slot_from_row(row.main_origin, row.main_model, row.main_provider_id)
         if is_local_mode():
             if row.main_origin not in ("byok", "magpie"):
-                raise ValidationError("请选择直连或 Magpie 主模型；不会替换旧来源")
+                raise ModelSelectionError(
+                    "请选择直连或 Magpie 主模型；不会替换旧来源",
+                    field="origin",
+                    reason="local_only",
+                    slot="main",
+                )
             if main_slot is None:
                 if row.main_origin != "magpie" or row.main_provider_id is not None:
-                    raise ValidationError("所选主模型为空，请重新选择；不会替换来源")
+                    raise ModelSelectionError(
+                        "所选主模型为空，请重新选择；不会替换来源",
+                        field="model",
+                        reason="empty",
+                        slot="main",
+                    )
                 # Newly copied local recipes have no model selection yet.
                 initial = await _provider_first_fallback(
                     self._session, user_id, allow_first_magpie=True
@@ -1057,7 +1184,12 @@ class LlmModelProfileService:
             row.worker_origin not in (None, "byok", "magpie")
             or (worker_slot is None and (row.worker_origin or row.worker_provider_id))
         ):
-            raise ValidationError("请重新选择 worker 模型，或设为跟随主模型；不会替换来源")
+            raise ModelSelectionError(
+                "请重新选择 worker 模型，或设为跟随主模型；不会替换来源",
+                field="model",
+                reason="empty",
+                slot="worker",
+            )
         worker = await _live_selection(self._session, user_id, worker_slot) if worker_slot else None
         if is_local_mode() and main.origin == "magpie":
             effort, budget = await _local_model_knobs(
@@ -1148,7 +1280,11 @@ class LlmModelProfileService:
         if is_local_mode() and raw is not None:
             slot = _slot_from_mapping(raw.get("main") if isinstance(raw, dict) else None)
             if slot is None:
-                raise ValidationError("请选择明确的直连或 Magpie 会话模型；不会替换旧来源")
+                raise ModelSelectionError(
+                    "请选择明确的直连或 Magpie 会话模型；不会替换旧来源",
+                    field="origin",
+                    reason="local_only",
+                )
             # A new explicit override may replace an old profile without expanding its payer.
             base = ExpandedProfile(
                 profile_id=assembly_id or await self._default_id(user_id) or "",
@@ -1212,7 +1348,12 @@ class LlmModelProfileService:
         worker_raw = raw.get("worker") if isinstance(raw, dict) else None
         worker_slot = _slot_from_mapping(worker_raw)
         if is_local_mode() and worker_raw is not None and worker_slot is None:
-            raise ValidationError("请重新选择会话 worker 模型，或设为跟随主模型")
+            raise ModelSelectionError(
+                "请重新选择会话 worker 模型，或设为跟随主模型",
+                field="model",
+                reason="empty",
+                slot="worker",
+            )
         worker = (
             await _live_selection(self._session, user_id, worker_slot)
             if worker_slot is not None

@@ -105,14 +105,19 @@ def test_strict_or_unknown_policy_blocks_direct_even_loopback(monkeypatch, creds
 
 
 async def test_strict_local_policy_blocks_remote_byok_profile(monkeypatch, creds, row):
+    from agentcore.core.errors import ModelSelectionError
     from agentcore.llm import model_profiles
 
     monkeypatch.setenv("LOCAL_NETWORK_POLICY", "strict_local")
     monkeypatch.setattr(resolve, "_load_provider", AsyncMock(return_value=row))
     monkeypatch.setattr(resolve, "_decrypt_provider", lambda _row, _uid: creds)
     slot = model_profiles.ProfileSlot(origin="byok", model=MODEL, provider_id=PID)
-    with pytest.raises(MagpieError):
+    with pytest.raises(ModelSelectionError) as caught:
         await model_profiles._live_selection(None, "owner", slot)
+    assert caught.value.field == "origin"
+    assert caught.value.reason == "policy_blocked"
+    assert caught.value.provider_id == PID
+    assert caught.value.model == MODEL
 
 
 def test_factory_direct_retains_identity_and_dispatch_not_gateway(creds):
