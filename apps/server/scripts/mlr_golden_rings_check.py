@@ -76,7 +76,7 @@ async def load_bundle_from_db(conversation_id: str) -> GoldenBundle:
     """只读装载：turn_journal + 首条用户原文 + messages.cost + 工作区文件列表。"""
     from sqlalchemy import text
 
-    from agentcore.db import async_session_factory
+    from agentcore.db.base import async_session_factory
     from agentcore.workspace.locate import workspace_root_path
 
     async with async_session_factory() as session:

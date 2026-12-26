@@ -27,7 +27,7 @@ import argparse
 import asyncio
 import sys
 
-from agentcore.db import async_session_factory
+from agentcore.db.base import async_session_factory
 from agentcore.db.repositories import UserRepository
 
 # argparse default meaning "flag not given → leave this column unchanged",

@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from agentcore.db import async_session_factory
+from agentcore.db.base import async_session_factory
 from agentcore.db.models import Conversation, Folder
 from agentcore.db.repositories import UserRepository
 from agentcore.demo_tape.binding import conversation_is_cloud, write_binding

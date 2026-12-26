@@ -43,7 +43,7 @@ from dataclasses import dataclass
 from sqlalchemy import delete, func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from agentcore.db import async_session_factory
+from agentcore.db.base import async_session_factory
 from agentcore.db.models import (
     Conversation,
     ConversationShare,

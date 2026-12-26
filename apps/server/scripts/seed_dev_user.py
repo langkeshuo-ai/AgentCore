@@ -24,9 +24,9 @@ from __future__ import annotations
 import asyncio
 import os
 
-from agentcore.db import async_session_factory
+from agentcore.db.base import async_session_factory
 from agentcore.db.repositories import CredentialsRepository, UserRepository
-from agentcore.security import hash_password
+from agentcore.security.passwords import hash_password
 
 DEFAULT_USERNAME = "dev"
 DEFAULT_PASSWORD = "devpassword"  # noqa: S105 - dev seed value, not a real secret

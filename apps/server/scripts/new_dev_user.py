@@ -34,7 +34,7 @@ from agentcore.auth.usernames import ALLOCATE_ATTEMPTS, generate_username_handle
 from agentcore.config import settings
 from agentcore.core.errors import ValidationError
 from agentcore.core.logging import get_logger
-from agentcore.db import async_session_factory
+from agentcore.db.base import async_session_factory
 from agentcore.db.models import User
 from agentcore.db.repositories import (
     ChatRepository,
@@ -44,7 +44,7 @@ from agentcore.db.repositories import (
     UserRepository,
 )
 from agentcore.messaging.service import MessagingService
-from agentcore.security import hash_password
+from agentcore.security.passwords import hash_password
 
 logger = get_logger(__name__)
 

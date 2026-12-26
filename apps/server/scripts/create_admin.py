@@ -22,9 +22,9 @@ import getpass
 import os
 import sys
 
-from agentcore.db import async_session_factory
+from agentcore.db.base import async_session_factory
 from agentcore.db.repositories import CredentialsRepository, UserRepository
-from agentcore.security import hash_password
+from agentcore.security.passwords import hash_password
 
 _MIN_PASSWORD_LENGTH = 8
 
