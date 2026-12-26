@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import re
 import time
 from collections.abc import AsyncIterator
 from dataclasses import replace
@@ -15,9 +14,6 @@ from urllib.parse import urlsplit
 import httpx
 
 from agentcore.core.errors import (
-    MAX_RETRY_AFTER,
-    RETRY_AFTER_FROM_BACKOFF,
-    RETRY_AFTER_FROM_HEADER,
     RETRY_AFTER_UNKNOWN,
     InferenceTokenExpiredError,
     LLMAuthError,
@@ -29,7 +25,6 @@ from agentcore.core.errors import (
     LLMRateLimitError,
     LLMTimeoutError,
     LLMUpstreamError,
-    is_llm_client_closed_error,
     mark_llm_leaf_exhausted,
     upstream_rate_limit_error,
 )
@@ -37,35 +32,20 @@ from agentcore.core.logging import get_logger
 from agentcore.core.net import abort_httpx_response
 from agentcore.core.task_cancel import raise_if_task_cancelled
 from agentcore.llm.errors import (
-    apply_locator_context,
     body_preview,
     client_error_message,
     diagnose_empty_response,
-    inference_envelope_error,
     is_auth_rejection,
     is_balance_exhausted,
-    is_non_retryable_client_status,
-    is_temperature_deprecated,
     magpie_inference_error,
     opencode_credits_product_message,
     opencode_go_limit_name,
-    opencode_pool_account_exhausted_reason,
     opencode_structured_error_type,
     opencode_typed_client_error,
-    opencode_typed_rate_limit_message,
-    our_inference_service_5xx_error,
-    parse_agentcore_error_envelope,
-    unsupported_tool_schema_error_details,
     upstream_client_error,
     upstream_error,
-    vendor_5xx_product_message,
 )
-from agentcore.llm.http_pool import (
-    acquire_llm_http_client,
-    origin_key,
-    peek_llm_http_client,
-)
-from agentcore.llm.opencode_headers import opencode_client_headers, opencode_session_headers
+from agentcore.llm.http_pool import acquire_llm_http_client, origin_key
 from agentcore.llm.provider.call_budget import provider_retry_ceiling
 from agentcore.llm.provider.cooldown_gate import (
     arm_cooldown,
@@ -74,351 +54,61 @@ from agentcore.llm.provider.cooldown_gate import (
     cooldown_remaining,
     cooldown_slot_key,
     peek_cooldown,
-    silent_cooldown_seconds,
 )
+from agentcore.llm.provider.error_mapping import raise_for_status as _raise_http_status
 from agentcore.llm.provider.protocol import (
-    BACKOFF_MULTIPLIER,
-    CONNECT_INITIAL_BACKOFF,
-    CONNECT_MAX_RETRIES,
-    INITIAL_BACKOFF,
-    MAX_RETRIES,
-    RATE_LIMIT_MAX_RETRIES,
-    TURN_CONNECT_MAX_RETRIES,
     TURN_SCALE_SCENARIOS,
     LLMChunk,
     LLMRequest,
     LLMResponse,
-    TokenUsage,
     ToolCall,
     ToolCallDelta,
     ToolCallFunction,
     connect_retry_policy,
     normalize_thinking_blocks,
 )
-from agentcore.llm.provider.wire_dialect import (
-    WireDialect,
-    effective_reasoning_effort,
-    resolve_wire_dialect,
+from agentcore.llm.provider.retry import (  # noqa: F401
+    _BACKOFF_MULTIPLIER,
+    _CONNECT_INITIAL_BACKOFF,
+    _CONNECT_MAX_RETRIES,
+    _INITIAL_BACKOFF,
+    _IO_ATTEMPT_CEILING,
+    _MAX_RETRIES,
+    _MAX_RETRY_AFTER,
+    _RATE_LIMIT_MAX_RETRIES,
+    RetryPolicy,
+    _cooldown_fields,
+    _error_cooldown,
+    _no_retry_reason,
+    _parse_retry_after,
+    _rate_limit_should_retry,
+    _retry_wait,
 )
-from agentcore.llm.retry_after import RetryAfter, parse_retry_after
-from agentcore.llm.tool_arguments import coerce_openai_tool_arguments
+from agentcore.llm.provider.stream import StreamAttempt
+from agentcore.llm.provider.transport import HttpTransport
+from agentcore.llm.provider.wire import (  # noqa: F401
+    _PROBE_TOOLS_MAX_TOKENS,
+    _PROBE_TOOLS_RETRY,
+    WireContext,
+    WirePayloadBuilder,
+    _is_images_unsupported_rejection,
+    _is_tools_unsupported_rejection,
+    _note_images_rejected,
+    _payload_has_image_url,
+    _reasoning_text,
+    _usage_from,
+)
+from agentcore.llm.provider.wire_dialect import resolve_wire_dialect
+from agentcore.llm.retry_after import RetryAfter
 
 logger = get_logger(__name__)
 
+# Re-exported transport helpers: native_leaf / anthropic and tests import them here.
+_leaf_http_headers = HttpTransport.leaf_http_headers
+_outbound_call_headers = HttpTransport.outbound_call_headers
+_request_attribution_headers = HttpTransport.request_attribution_headers
 
-def _request_attribution_headers() -> dict[str, str]:
-    """Merge billing attribution headers when talking to the cloud inference proxy.
-
-    No-op (empty) when log context has no run stamps — BYOK / direct upstream
-    calls ignore unknown headers; the cloud proxy uses them for cost_calls.
-    """
-    try:
-        from agentcore.billing.attribution import attribution_headers_from_context
-
-        return attribution_headers_from_context()
-    except Exception:  # noqa: BLE001 — never let billing headers break LLM I/O
-        return {}
-
-
-def _leaf_http_headers(
-    *,
-    api_key: str,
-    base_url: str,
-    extra: dict[str, str] | None,
-) -> dict[str, str]:
-    """Per-request auth + UA. Session is added separately; do not freeze onto the pool."""
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-        **opencode_client_headers(base_url),
-    }
-    if extra:
-        headers.update(extra)
-    return headers
-
-
-def _outbound_call_headers(base_url: str) -> dict[str, str]:
-    """Per-POST headers: billing attribution + OpenCode session (no-op off Go/Zen)."""
-    return {**_request_attribution_headers(), **opencode_session_headers(base_url)}
-
-
-# Local aliases keep call sites readable; values live on the public protocol layer.
-_MAX_RETRIES = MAX_RETRIES
-_INITIAL_BACKOFF = INITIAL_BACKOFF
-_BACKOFF_MULTIPLIER = BACKOFF_MULTIPLIER
-_CONNECT_MAX_RETRIES = CONNECT_MAX_RETRIES
-_CONNECT_INITIAL_BACKOFF = CONNECT_INITIAL_BACKOFF
-_RATE_LIMIT_MAX_RETRIES = RATE_LIMIT_MAX_RETRIES
-# Not a protocol knob: the same ceiling decides the 429 copy (core.errors).
-_MAX_RETRY_AFTER = MAX_RETRY_AFTER
-# Loop ceiling must cover the longest retry policy (429 chains need more slots
-# than generic 5xx); per-error ``_can_retry_attempt`` still enforces the tighter
-# cap for non-rate-limit failures.
-_IO_ATTEMPT_CEILING = max(
-    _MAX_RETRIES, _RATE_LIMIT_MAX_RETRIES, _CONNECT_MAX_RETRIES, TURN_CONNECT_MAX_RETRIES
-)
-# Unary / per-chunk idle ceiling is on the origin-pooled client (300s).
-# Thinking models (e.g. DeepSeek V4) burn tokens on reasoning before any tool_calls;
-# keep a floor so the probe is not starved by a tiny completion budget.
-_PROBE_TOOLS_MAX_TOKENS = 256
-_PROBE_TOOLS_RETRY = "retry_without_required"
-# Body must mention tools/function-calling AND a rejection cue — avoids treating
-# generic 4xx (auth, quota, bad model id) as "does not support tools".
-_TOOLS_PARAM_MARKERS = re.compile(
-    r"\b(tools?|tool[_-]?choice|function[_-]?call(?:ing)?|functions)\b",
-    re.IGNORECASE,
-)
-_TOOLS_REJECT_MARKERS = re.compile(
-    r"(not\s+support|unsupported|does\s+not\s+support|invalid|unknown|"
-    r"not\s+allowed|not\s+available|unrecognized|no\s+longer\s+supported|"
-    r"不支持|无效|未知)",
-    re.IGNORECASE,
-)
-
-
-def _is_tools_unsupported_rejection(status: int, body: str) -> bool:
-    """True when a 4xx body clearly rejects tools / function calling parameters."""
-    if status < 400 or status >= 500 or status == 429:
-        return False
-    # Auth / payment / missing route are not evidence about tool support.
-    if status in (401, 402, 403, 404):
-        return False
-    if not body.strip():
-        return False
-    return bool(_TOOLS_PARAM_MARKERS.search(body) and _TOOLS_REJECT_MARKERS.search(body))
-
-
-# Model does not accept image input — not "this file is a bad image".
-_IMAGES_UNSUPPORTED = re.compile(
-    r"(?:"
-    r"(?:this\s+)?model.{0,80}(?:does\s+not|doesn't)\s+(?:support|accept)"
-    r".{0,40}(?:images?|vision|multimodal|image_url)"
-    r"|"
-    r"(?:does\s+not|doesn't)\s+(?:support|accept)\s+"
-    r"(?:images?|vision|multimodal|image_url)"
-    r"|"
-    r"(?:image_url|image\s+content|images?|vision\s+input).{0,60}"
-    r"(?:not\s+supported|unsupported|not\s+allowed)"
-    r"|"
-    r"not\s+support(?:ed)?\s+(?:the\s+)?"
-    r"(?:image_url|images?|vision|multimodal)"
-    r"|"
-    r"不支持(?:图片|图像|多模态|视觉(?:输入|能力)?)"
-    r"|"
-    r"不接受(?:图片|图像)"
-    r")",
-    re.IGNORECASE | re.DOTALL,
-)
-
-
-def _error_body_text(body: bytes | str | None) -> str:
-    if body is None:
-        return ""
-    if isinstance(body, bytes):
-        return body.decode("utf-8", errors="replace")
-    return body
-
-
-def _payload_has_image_url(payload: dict | None) -> bool:
-    """True when this chat/completions body already carries an ``image_url`` part."""
-    if not payload:
-        return False
-    for msg in payload.get("messages") or []:
-        if not isinstance(msg, dict):
-            continue
-        content = msg.get("content")
-        if not isinstance(content, list):
-            continue
-        for part in content:
-            if isinstance(part, dict) and part.get("type") == "image_url":
-                return True
-    return False
-
-
-# File/payload faults on an otherwise multimodal model — not "this SKU has no vision".
-_IMAGE_FILE_FAULT = re.compile(
-    r"(?:image\s+)?format|file\s+size|too\s+large|dimensions?|corrupt|invalid\s+mime",
-    re.IGNORECASE,
-)
-
-
-def _is_images_unsupported_rejection(status: int, body: str) -> bool:
-    """True when a 400 body says the *model* rejects image input.
-
-    Format / size failures on an otherwise multimodal model must not match.
-    """
-    if status != 400 or not body.strip():
-        return False
-    if _IMAGE_FILE_FAULT.search(body):
-        return False
-    return bool(_IMAGES_UNSUPPORTED.search(body))
-
-
-def _note_images_rejected(model_id: str) -> None:
-    """Import seam for ``note_images_rejected`` (negative cache lives in image_accept)."""
-    from agentcore.llm.image_accept import note_images_rejected
-
-    note_images_rejected(model_id)
-
-
-def _usage_from(usage_data: dict) -> TokenUsage:
-    """Wire-usage parse — both DeepSeek and OpenAI prompt-cache dialects (protocol.py)."""
-    return TokenUsage.from_openai_wire(usage_data)
-
-
-def _reasoning_text(obj: dict | None) -> str | None:
-    """DeepSeek ``reasoning_content`` plus OpenAI-compatible aliases.
-
-    Some relays (OpenCode Go) stream CoT on ``reasoning`` / ``reasoning_text``
-    and leave ``reasoning_content`` empty. First non-empty string wins.
-    """
-    if not obj:
-        return None
-    for key in ("reasoning_content", "reasoning", "reasoning_text"):
-        val = obj.get(key)
-        if isinstance(val, str) and val:
-            return val
-    return None
-
-
-# Kept as a module-level alias: anthropic/responses and tests import the parser
-# from here; the public implementation lives in ``agentcore.llm.retry_after``.
-_parse_retry_after = parse_retry_after
-
-
-def _retry_wait(
-    retry_after: float | None, backoff: float, *, ceiling: float | None = None
-) -> float:
-    """Map a cooldown (or None) to the seconds we will actually sleep.
-
-    Callers must refuse retry via :func:`_rate_limit_should_retry` under the same
-    ``ceiling``; this helper only clamps sleep for accepted retries (legacy absurd
-    branch still falls back to ``backoff`` if invoked). ``ceiling`` defaults to the
-    interactive one. It hands back no second「for the logs」value on purpose:
-    whether a number is upstream's rides on :attr:`RetryAfter.declared` /
-    :attr:`LLMRateLimitError.retry_after_source`, never on having survived a clamp.
-    """
-    limit = _MAX_RETRY_AFTER if ceiling is None else ceiling
-    if retry_after is None:
-        return backoff
-    if retry_after > limit:
-        return backoff
-    return retry_after if retry_after > 0 else backoff
-
-
-def _interactive_rate_limit_fail_fast(
-    *,
-    scenario: str | None,
-    cooldown_source: str | None,
-    retry_after: float | None,
-    attempt: int | None,
-) -> bool:
-    """Turn-scale 429s sit only an attested short ``Retry-After``.
-
-    A header-less 429 (local backoff / unknown) returns immediately — guessing
-    a wait and occupying the turn is how one 429 became two ``run_failed``
-    frames plus a CEO slam. Attested ``Retry-After`` is waited as stated when
-    it fits :func:`silent_cooldown_seconds` (default 10s); longer ones bubble
-    up. ``cooldown_source is None`` keeps the old ceiling-only gate for
-    callers that have not stamped provenance.
-    """
-    if cooldown_source is None or scenario not in TURN_SCALE_SCENARIOS:
-        return False
-    _ = attempt
-    if cooldown_source != RETRY_AFTER_FROM_HEADER:
-        return True
-    if retry_after is None:
-        return True
-    return retry_after > silent_cooldown_seconds()
-
-
-def _rate_limit_should_retry(
-    retry_after: float | None,
-    *,
-    ceiling: float | None = None,
-    scenario: str | None = None,
-    cooldown_source: str | None = None,
-    attempt: int | None = None,
-) -> bool:
-    """Whether a 429 is worth sitting out on the budget this call has left.
-
-    Upstream sometimes returns ``Retry-After: 3600``. Blind exponential backoff
-    still burns ~1min of empty retries and looks like a hung worker. ``ceiling``
-    comes from :func:`~agentcore.llm.provider.call_budget.retry_after_ceiling` —
-    the caller's remaining wall clock, or the interactive ``MAX_RETRY_AFTER`` when
-    there is no deadline — and anything past it fails immediately so the UI can
-    surface rate-limit instead of spinning.
-
-    Turn-scale scenarios (chat / agent) sit only an attested short
-    ``Retry-After``; a header-less / unknown cooldown fails immediately.
-    Omitting ``cooldown_source`` keeps the ceiling-only behaviour so
-    ``_rate_limit_should_retry(5.0)`` stays True. Title / compaction keep the
-    2→4→8→16 chain.
-    """
-    if _interactive_rate_limit_fail_fast(
-        scenario=scenario,
-        cooldown_source=cooldown_source,
-        retry_after=retry_after,
-        attempt=attempt,
-    ):
-        return False
-    limit = _MAX_RETRY_AFTER if ceiling is None else ceiling
-    return not (retry_after is not None and retry_after > limit)
-
-
-def _cooldown_fields(seconds: float | None, source: str | None) -> dict[str, object]:
-    """The 429 provenance triple every rate-limit log line carries.
-
-    ``retry_after_sec`` keeps the plain meaning its name promises — the cooldown
-    *upstream stated* — and is ``None`` when upstream stated none, so a reader (or a
-    saved query) filtering on it can no longer pick up numbers we generated.
-    ``cooldown_sec`` is what the decision was actually made on, whoever's number it is.
-    """
-    return {
-        "retry_after_sec": seconds if source == RETRY_AFTER_FROM_HEADER else None,
-        "cooldown_sec": seconds,
-        "cooldown_source": source,
-    }
-
-
-def _error_cooldown(error: Exception) -> tuple[float | None, str | None]:
-    """``(cooldown seconds, provenance)`` of a caught error — ``(None, None)`` when it
-    carries no cooldown at all (plain 5xx / transport retries)."""
-    if isinstance(error, (LLMRateLimitError, LLMQuotaExceededError)):
-        cooldown = error.cooldown
-        if cooldown is not None:
-            return cooldown.seconds, cooldown.source
-        return error.retry_after, error.retry_after_source
-    return None, None
-
-
-def _no_retry_reason(
-    source: str | None,
-    *,
-    retry_after: float | None = None,
-    ceiling: float | None = None,
-    scenario: str | None = None,
-    attempt: int | None = None,
-) -> str:
-    """Why we stopped: upstream's cooldown outran the budget, our own next backoff
-    did, or an interactive turn refused to sit (header-less / unknown, or an
-    attested wait past the silent threshold). Day-scale headers still log as
-    ``retry_after_too_large``; ``interactive_fail_fast`` is the chat/agent
-    give-up that does not occupy the turn."""
-    limit = _MAX_RETRY_AFTER if ceiling is None else ceiling
-    ceiling_blocks = retry_after is not None and retry_after > limit
-    if not ceiling_blocks and _interactive_rate_limit_fail_fast(
-        scenario=scenario,
-        cooldown_source=source,
-        retry_after=retry_after,
-        attempt=attempt,
-    ):
-        return "interactive_fail_fast"
-    return (
-        "backoff_exceeds_budget"
-        if source == RETRY_AFTER_FROM_BACKOFF
-        else "retry_after_too_large"
-    )
+_RETRY_POLICY = RetryPolicy()
 
 
 class OpenAICompatibleProvider:
@@ -470,6 +160,7 @@ class OpenAICompatibleProvider:
                         "自定义请求头含有非 ASCII 字符，无法发送。请检查服务商额外 Header。"
                     ) from e
         self._closed = False
+        self._wire = WirePayloadBuilder()
         self._client = acquire_llm_http_client(self._base_url)
         self._cooldown_key = cooldown_key(self._name, self._api_key, self._base_url)
 
@@ -539,6 +230,9 @@ class OpenAICompatibleProvider:
             platform=self._name == "platform",
         )
 
+    def _note_images_rejected(self, model_id: str) -> None:
+        _note_images_rejected(model_id)
+
     async def _await_shared_cooldown(
         self, *, scenario: str, ceiling: float, attempt: int, stream: bool
     ) -> None:
@@ -583,15 +277,11 @@ class OpenAICompatibleProvider:
 
     def _enforce_declared_tool_surface(self, payload: dict) -> None:
         """Fail locally when this pool member declared a cap the assembled tools exceed."""
-        tools = payload.get("tools")
-        if not isinstance(tools, list) or not tools:
-            return
-        if not self._uses_platform_pool():
-            return
-        from agentcore.llm.tool_surface import enforce_platform_member_tool_surface
-
-        enforce_platform_member_tool_surface(
-            tools, api_key=self._api_key, base_url=self._base_url
+        self._wire.enforce_declared_tool_surface(
+            payload,
+            uses_platform_pool=self._uses_platform_pool(),
+            api_key=self._api_key,
+            base_url=self._base_url,
         )
 
     def _is_pool_failover_signal(self, error: LLMError) -> bool:
@@ -713,57 +403,43 @@ class OpenAICompatibleProvider:
                 retry_after,
                 cooldown_source or RETRY_AFTER_UNKNOWN,
             )
-        max_attempts = (
-            _RATE_LIMIT_MAX_RETRIES
-            if isinstance(error, LLMRateLimitError)
-            else _MAX_RETRIES
-        )
-        if not error.retryable or not self._can_retry_attempt(
-            attempt, max_attempts=max_attempts
-        ):
-            if isinstance(error, LLMRateLimitError):
-                mark_llm_leaf_exhausted(error)
-            raise error
-        if isinstance(error, LLMRateLimitError) and not _rate_limit_should_retry(
-            retry_after,
+        decision = _RETRY_POLICY.plan(
+            error,
+            attempt=attempt,
             ceiling=ceiling,
             scenario=scenario,
-            cooldown_source=cooldown_source,
-            attempt=attempt,
-        ):
-            logger.info(
-                "llm.rate_limit_no_retry",
-                provider=self._name,
-                scenario=scenario,
-                attempt=attempt + 1,
-                **_cooldown_fields(retry_after, cooldown_source),
-                ceiling_sec=ceiling,
-                stream=stream,
-                reason=_no_retry_reason(
-                    cooldown_source,
-                    retry_after=retry_after,
-                    ceiling=ceiling,
-                    scenario=scenario,
-                    attempt=attempt,
-                ),
-            )
-            mark_llm_leaf_exhausted(error)
+            backoff=backoff,
+            gateway_owned=self._gateway_owned,
+        )
+        if decision.action == "fail":
+            if isinstance(error, LLMRateLimitError):
+                if decision.reason is not None:
+                    logger.info(
+                        "llm.rate_limit_no_retry",
+                        provider=self._name,
+                        scenario=scenario,
+                        attempt=attempt + 1,
+                        **_cooldown_fields(decision.retry_after, decision.cooldown_source),
+                        ceiling_sec=ceiling,
+                        stream=stream,
+                        reason=decision.reason,
+                    )
+                mark_llm_leaf_exhausted(error)
             raise error
-        wait = _retry_wait(retry_after, backoff, ceiling=ceiling)
         logger.info(
             "llm.call_retried",
             provider=self._name,
             attempt=attempt + 1,
-            max_attempts=max_attempts,
-            wait_sec=wait,
-            **_cooldown_fields(retry_after, cooldown_source),
+            max_attempts=decision.max_attempts,
+            wait_sec=decision.wait,
+            **_cooldown_fields(decision.retry_after, decision.cooldown_source),
             stream=stream,
             reason=type(error).__name__,
         )
-        return wait
+        return decision.wait
 
     def _auth_headers(self) -> dict[str, str]:
-        return _leaf_http_headers(
+        return HttpTransport.leaf_http_headers(
             api_key=self._api_key,
             base_url=self._base_url,
             extra=self._extra_headers,
@@ -771,7 +447,10 @@ class OpenAICompatibleProvider:
 
     def _request_headers(self) -> dict[str, str]:
         """Auth + billing/session. The pooled client has no tenant secrets."""
-        return {**self._auth_headers(), **_outbound_call_headers(self._base_url)}
+        return {
+            **self._auth_headers(),
+            **HttpTransport.outbound_call_headers(self._base_url),
+        }
 
     def clone(self) -> OpenAICompatibleProvider:
         """Independent instance (own close flag); HTTP transport is origin-pooled."""
@@ -921,18 +600,10 @@ class OpenAICompatibleProvider:
                 attempt=attempt,
                 stream=True,
             )
-            committed = False
-            lines_seen = 0
-            has_content = False
-            has_tool_calls = False
-            last_lines: list[str] = []
-            last_finish_reason: str | None = None
-            last_usage: TokenUsage | None = None
-            json_parse_failures = 0
-            parsed_chunks = 0
-            forwarded_diagnosis: str | None = None
-            forwarded_preview: str | None = None
-
+            attempt_state = StreamAttempt(
+                provider_name=self._name,
+                display_name=self._display_name,
+            )
             in_flight: httpx.Response | None = None
             try:
                 self._ensure_client_open()
@@ -960,111 +631,19 @@ class OpenAICompatibleProvider:
                     )
                     clear_cooldown(self._cooldown_slot(request.scenario))
                     async for line in response.aiter_lines():
-                        lines_seen += 1
-                        if len(last_lines) >= 5:
-                            last_lines.pop(0)
-                        last_lines.append(line)
-
-                        if not line.startswith("data: "):
-                            continue
-                        data_str = line[6:]
-                        if data_str.strip() == "[DONE]":
+                        for chunk in attempt_state.feed(line):
+                            if chunk.delta_reasoning:
+                                yielded_ephemeral = True
+                            yield chunk
+                        if attempt_state.done:
                             break
-                        try:
-                            data = json.loads(data_str)
-                        except json.JSONDecodeError:
-                            json_parse_failures += 1
-                            continue
-                        parsed_chunks += 1
-                        if data.get("error"):
-                            if self._name == "magpie":
-                                raise magpie_inference_error(
-                                    error=data["error"], body=data_str
-                                )
-                            detail = data["error"]
-                            if isinstance(detail, dict):
-                                detail = detail.get("message") or json.dumps(
-                                    detail, ensure_ascii=False
-                                )
-                            raise LLMError(
-                                f"{self._display_name}: {str(detail)[:300]}",
-                                upstream_status=502,
-                                upstream_body_preview=body_preview(data_str),
-                            )
-                        # Proxied upstream forwards empty-response diagnosis inline (01 F8).
-                        if data.get("empty_diagnosis"):
-                            forwarded_diagnosis = data["empty_diagnosis"]
-                            forwarded_preview = data.get("empty_raw_preview")
-                            continue
-                        # Proxied upstream relays the stream-control signals inline (mirror
-                        # of empty_diagnosis) so this hop reconstructs the same LLMChunk
-                        # protocol it would see talking to the real upstream directly:
-                        # a transparent pre-commit retry (stream_reset) and a post-commit
-                        # disconnect salvage (aborted) survive the proxy re-serialization.
-                        if data.get("stream_reset"):
-                            yield LLMChunk(stream_reset=True)
-                            continue
-                        if data.get("aborted"):
-                            yield LLMChunk(aborted=True)
-                            return
-                        choices = data.get("choices") or [{}]
-                        choice = choices[0]
-                        delta = choice.get("delta", {})
-                        content_delta = delta.get("content")
-                        reasoning_delta = _reasoning_text(delta)
-                        raw_tool_calls = delta.get("tool_calls")
-                        if content_delta:
-                            has_content = True
-                            committed = True
-                        if raw_tool_calls:
-                            has_tool_calls = True
-                            committed = True
-                        tc_deltas = None
-                        if raw_tool_calls:
-                            tc_deltas = [
-                                ToolCallDelta(
-                                    index=tc.get("index", 0),
-                                    id=tc.get("id"),
-                                    function_name=tc.get("function", {}).get("name"),
-                                    arguments_delta=tc.get("function", {}).get("arguments"),
-                                )
-                                for tc in raw_tool_calls
-                            ]
-                        if choice.get("finish_reason"):
-                            last_finish_reason = choice.get("finish_reason")
-                        usage = _usage_from(data["usage"]) if data.get("usage") else None
-                        if usage:
-                            last_usage = usage
-                        if reasoning_delta:
-                            yielded_ephemeral = True
-                        yield LLMChunk(
-                            delta_content=content_delta,
-                            delta_reasoning=reasoning_delta,
-                            delta_tool_calls=tc_deltas,
-                            finish_reason=choice.get("finish_reason"),
-                            usage=usage,
-                            thinking_blocks=normalize_thinking_blocks(
-                                data.get("thinking_blocks")
-                            ),
-                        )
 
-                if not has_content and not has_tool_calls:
-                    if forwarded_diagnosis is not None:
-                        yield LLMChunk(
-                            empty_diagnosis=forwarded_diagnosis,
-                            empty_raw_preview=forwarded_preview,
-                        )
+                    outcome = attempt_state.finish(yielded_ephemeral=yielded_ephemeral)
+                    if outcome.kind == "aborted":
                         return
-                    raw_body_preview = body_preview("\n".join(last_lines))
-                    format_mismatch = json_parse_failures > 0 and parsed_chunks == 0
-                    # Clean EOF after thinking tokens, no protocol finish — not
-                    # silent_empty. Same pre-commit retry as a raised disconnect.
-                    if (
-                        yielded_ephemeral
-                        and last_finish_reason is None
-                        and not format_mismatch
-                        and self._can_retry_attempt(attempt)
-                    ):
+                    if outcome.kind == "committed":
+                        return
+                    if outcome.kind == "retryable" and self._can_retry_attempt(attempt):
                         yield LLMChunk(stream_reset=True)
                         yielded_ephemeral = False
                         backoff = await self._sleep_before_retry(
@@ -1072,41 +651,34 @@ class OpenAICompatibleProvider:
                             backoff=backoff,
                             stream=True,
                             reason="reasoning_only_incomplete",
-                            partial_sse_lines=lines_seen,
+                            partial_sse_lines=attempt_state.lines_seen,
                         )
                         continue
-                    diagnosis = diagnose_empty_response(
-                        raw_body=raw_body_preview,
-                        finish_reason=last_finish_reason,
-                        format_mismatch=format_mismatch,
-                    )
                     logger.warning(
                         "llm.empty_response",
                         model=request.model,
                         scenario=request.scenario,
-                        raw_body_preview=raw_body_preview,
-                        finish_reason=last_finish_reason,
-                        usage=last_usage.as_dict() if last_usage else {},
-                        diagnosis=diagnosis.value,
+                        raw_body_preview=outcome.raw_body_preview,
+                        finish_reason=outcome.last_finish_reason,
+                        usage=outcome.last_usage.as_dict() if outcome.last_usage else {},
+                        diagnosis=outcome.diagnosis,
                         base_url=self._base_url,
-                        sse_tail=last_lines,
+                        sse_tail=outcome.last_lines,
                     )
-                    yield LLMChunk(
-                        empty_diagnosis=diagnosis.value,
-                        empty_raw_preview=raw_body_preview,
-                    )
-                return
+                    for chunk in outcome.chunks:
+                        yield chunk
+                    return
 
             except asyncio.CancelledError:
                 await abort_httpx_response(in_flight)
                 raise
             except LLMUpstreamError as e:
                 last_error = e
-                if committed:
+                if attempt_state.committed:
                     logger.warning(
                         "llm.stream_partial_disconnect",
                         provider=self._name,
-                        partial_sse_lines=lines_seen,
+                        partial_sse_lines=attempt_state.lines_seen,
                         reason=f"upstream_{e.details.get('upstream_status', 500)}",
                         committed=True,
                     )
@@ -1122,15 +694,15 @@ class OpenAICompatibleProvider:
                     backoff=backoff,
                     stream=True,
                     reason=f"upstream_{e.details.get('upstream_status', 500)}",
-                    partial_sse_lines=lines_seen,
+                    partial_sse_lines=attempt_state.lines_seen,
                 )
             except (LLMRateLimitError, LLMError) as e:
                 last_error = e
-                if committed:
+                if attempt_state.committed:
                     logger.warning(
                         "llm.stream_partial_disconnect",
                         provider=self._name,
-                        partial_sse_lines=lines_seen,
+                        partial_sse_lines=attempt_state.lines_seen,
                         reason=type(e).__name__,
                         committed=True,
                     )
@@ -1163,11 +735,11 @@ class OpenAICompatibleProvider:
                     self._network_error_to_llm(e) if self._name == "magpie"
                     else LLMTimeoutError(f"连接 {self._display_name} 超时，请检查网络后重试")
                 )
-                if committed:
+                if attempt_state.committed:
                     logger.warning(
                         "llm.stream_partial_disconnect",
                         provider=self._name,
-                        partial_sse_lines=lines_seen,
+                        partial_sse_lines=attempt_state.lines_seen,
                         reason="timeout",
                         committed=True,
                     )
@@ -1185,7 +757,7 @@ class OpenAICompatibleProvider:
                     backoff=connect_backoff if is_connect else backoff,
                     stream=True,
                     reason="connect_timeout" if is_connect else "timeout",
-                    partial_sse_lines=lines_seen,
+                    partial_sse_lines=attempt_state.lines_seen,
                     max_attempts=max_attempts,
                 )
                 if is_connect:
@@ -1195,11 +767,11 @@ class OpenAICompatibleProvider:
             except httpx.HTTPError as e:
                 raise_if_task_cancelled(e)
                 last_error = self._network_error_to_llm(e)
-                if committed:
+                if attempt_state.committed:
                     logger.warning(
                         "llm.stream_partial_disconnect",
                         provider=self._name,
-                        partial_sse_lines=lines_seen,
+                        partial_sse_lines=attempt_state.lines_seen,
                         reason=type(e).__name__,
                         committed=True,
                     )
@@ -1219,7 +791,7 @@ class OpenAICompatibleProvider:
                     backoff=connect_backoff if is_connect else backoff,
                     stream=True,
                     reason=type(e).__name__,
-                    partial_sse_lines=lines_seen,
+                    partial_sse_lines=attempt_state.lines_seen,
                     max_attempts=max_attempts,
                 )
                 if is_connect:
@@ -1235,95 +807,15 @@ class OpenAICompatibleProvider:
         raise last_error or LLMError(f"{self._display_name} 多次重试后仍失败，请稍后重试")
 
     def _build_payload(self, request: LLMRequest, *, stream: bool) -> dict:
-        # Default wire shape is clean OpenAI Chat Completions. Dialect flags
-        # (reasoning_content echo / thinking.type / omit temperature) come from
-        # ``wire_dialect`` — broadcasting DeepSeek/Hy3 fields to other relays
-        # triggers invalid_request on multi-turn tool loops.
-        # Magpie owns translation; its opaque route IDs are not supplier names.
-        dialect = (
-            WireDialect()
-            if self._gateway_owned
-            else resolve_wire_dialect(request.model, base_url=self._base_url)
+        return self._wire.build(
+            request,
+            stream=stream,
+            ctx=WireContext(
+                gateway_owned=self._gateway_owned,
+                base_url=self._base_url,
+                is_inference_hop=self._is_inference_hop,
+            ),
         )
-        messages = []
-        for msg in request.messages:
-            m: dict = {"role": msg.role}
-            if msg.content is not None:
-                m["content"] = msg.content
-            elif msg.role == "assistant" and msg.tool_calls:
-                # OpenAI-compatible tool turns always carry content (possibly empty).
-                m["content"] = ""
-            if msg.tool_calls:
-                m["tool_calls"] = [
-                    {
-                        "id": tc.id,
-                        "type": "function",
-                        "function": {
-                            "name": tc.function.name,
-                            "arguments": coerce_openai_tool_arguments(tc.function.arguments),
-                        },
-                    }
-                    for tc in msg.tool_calls
-                ]
-            if msg.tool_call_id:
-                m["tool_call_id"] = msg.tool_call_id
-            if dialect.echo_reasoning_content:
-                if msg.reasoning_content is not None:
-                    m["reasoning_content"] = msg.reasoning_content
-                elif msg.role == "assistant" and msg.tool_calls:
-                    # Thinking mode: assistant tool-call turns must echo
-                    # reasoning_content (empty string when the model omitted it).
-                    m["reasoning_content"] = ""
-            if self._is_inference_hop:
-                # Sidecar → cloud proxy: forward Anthropic echo fields the vendor
-                # dialect would otherwise drop (Claude ids are not echo_reasoning).
-                if msg.reasoning_content is not None:
-                    m["reasoning_content"] = msg.reasoning_content
-                if msg.thinking_blocks:
-                    blocks = normalize_thinking_blocks(msg.thinking_blocks)
-                    if blocks:
-                        m["thinking_blocks"] = blocks
-            messages.append(m)
-
-        payload: dict = {
-            "model": request.model,
-            "messages": messages,
-            "stream": stream,
-        }
-        # Restricted Anthropic leaves reject temperature → omit (not default).
-        if not dialect.omit_temperature:
-            payload["temperature"] = request.temperature
-        dialect.apply_token_limit(payload, request.max_tokens)
-        if request.tools:
-            # Completions never stamps vendor ``defer_loading`` — the opening
-            # table is byte-stable (DeepSeek prefix cache; OpenCode unconfirmed).
-            payload["tools"] = request.tools
-            payload["tool_choice"] = request.tool_choice
-        if stream:
-            payload["stream_options"] = {"include_usage": True}
-        # thinking_type_switch models: send the switch explicitly. Official
-        # DeepSeek treats omit as on; OpenCode Go / some relays treat omit as
-        # off (no reasoning_content, reasoning_tokens=0). None and True both
-        # mean on. Background one-shots (title / memory / …) must send
-        # disabled or a tight max_tokens budget is eaten by reasoning and
-        # the JSON body comes back empty → fallback_title = raw user input.
-        if dialect.thinking_type_switch:
-            if request.thinking is False:
-                payload["thinking"] = {"type": "disabled"}
-            else:
-                payload["thinking"] = {"type": "enabled"}
-                # Official V4 default effort is high. Some relays honor
-                # reasoning_effort but ignore thinking.type — without it the
-                # stream has no CoT (OpenCode Go dogfood 2026-08-19).
-                effort = effective_reasoning_effort(
-                    request.model,
-                    thinking=request.thinking,
-                    stored=request.reasoning_effort,
-                    base_url=self._base_url,
-                )
-                if effort:
-                    payload["reasoning_effort"] = effort
-        return payload
 
     def _raise_for_status(
         self,
@@ -1337,217 +829,18 @@ class OpenAICompatibleProvider:
         retry_ceiling: float | None = None,
         payload: dict | None = None,
     ) -> None:
-        if self._name == "magpie" and status_code >= 300:
-            raise magpie_inference_error(status=status_code, body=body)
-        # Sidecar→cloud hop: our own error envelope is the first truth source, and
-        # the status-based classification below is the fallback for answers we did
-        # not phrase (gateway pages, bare 401 on the JWT). The proxy flattens every
-        # typed error onto 402 / 429 / 502, so reading the number instead of the
-        # code turns an exhausted quota into vendor throttling and a missing BYOK
-        # key into an empty wallet — see ``inference_envelope_error``.
-        if self._is_inference_hop:
-            envelope_error = inference_envelope_error(
-                status=status_code, body=body, retry_ceiling=retry_ceiling
-            )
-            if envelope_error is not None:
-                if headers.get("x-upstream-retried"):
-                    # The cloud leaf already spent a retry budget on this fault.
-                    envelope_error.retryable = False
-                logger.warning(
-                    "llm.inference_envelope_relay",
-                    provider=self._name,
-                    status_code=status_code,
-                    error_code=envelope_error.code,
-                    retryable=envelope_error.retryable,
-                    body_preview=body_preview(body),
-                )
-                raise envelope_error
-        if status_code == 429:
-            cooldown = _parse_retry_after(headers.get("retry-after"), backoff)
-            if not _rate_limit_should_retry(
-                cooldown.seconds,
-                ceiling=retry_ceiling,
-                scenario=scenario,
-                cooldown_source=cooldown.source,
-                attempt=attempt,
-            ):
-                # Ceiling refusals come back non-retryable and skip the loop's
-                # own guard. Interactive fail-fast stays retryable, so the loop
-                # emits this line.
-                limit = _MAX_RETRY_AFTER if retry_ceiling is None else retry_ceiling
-                if cooldown.seconds is not None and cooldown.seconds > limit:
-                    logger.info(
-                        "llm.rate_limit_no_retry",
-                        provider=self._name,
-                        scenario=scenario,
-                        attempt=attempt + 1,
-                        **_cooldown_fields(cooldown.seconds, cooldown.source),
-                        ceiling_sec=limit,
-                        reason=_no_retry_reason(
-                            cooldown.source,
-                            retry_after=cooldown.seconds,
-                            ceiling=retry_ceiling,
-                            scenario=scenario,
-                            attempt=attempt,
-                        ),
-                    )
-            err = upstream_rate_limit_error(
-                cooldown.seconds,
-                credential_source=self._credential_source,
-                retry_ceiling=retry_ceiling,
-                retry_after_source=cooldown.source,
-            )
-            overlay = opencode_typed_rate_limit_message(
-                body, platform=self._name == "platform"
-            )
-            if overlay:
-                err.message = overlay
-            self._record_platform_pool_rate_limit(retry_after=cooldown, body=body)
-            raise err
-        if status_code in (401, 403):
-            logger.warning(
-                "llm.client_error",
-                provider=self._name,
-                status_code=status_code,
-                body_preview=body_preview(body),
-            )
-            # Sidecar cloud proxy: Bearer is the short-lived inference JWT, not a BYOK key.
-            # Map to a distinct code so the client remints / retries instead of
-            # offering a Key-config CTA.
-            if self._is_inference_hop:
-                raise InferenceTokenExpiredError(
-                    upstream_status=status_code,
-                    upstream_body_preview=body_preview(body),
-                )
-            typed = self._opencode_typed_client_error(
-                status=status_code, body=body
-            )
-            kind = opencode_structured_error_type(body)
-            if typed is not None:
-                if kind == "regionerror":
-                    self._record_platform_pool_block(reason="regionerror")
-                exhausted = opencode_pool_account_exhausted_reason(body)
-                if exhausted is not None:
-                    self._record_platform_pool_exhausted(reason=exhausted)
-                raise typed
-            exhausted = opencode_pool_account_exhausted_reason(body)
-            if exhausted is not None:
-                self._record_platform_pool_exhausted(reason=exhausted)
-            if is_balance_exhausted(body):
-                raise self._insufficient_balance_error(status=status_code, body=body)
-            if is_auth_rejection(status_code, body):
-                # Product copy only (platform + BYOK): never echo upstream gateway
-                # tutorials (e.g. CC Switch). Upstream text stays in preview / logs.
-                self._record_platform_pool_block()
-                raise LLMAuthError(
-                    provider_name=self._name,
-                    display_name=self._display_name,
-                    upstream_status=status_code,
-                    upstream_body_preview=body_preview(body),
-                )
-            raise upstream_client_error(
-                client_error_message(self._display_name, status_code, body),
-                status=status_code,
-                body=body,
-                **unsupported_tool_schema_error_details(
-                    body, payload=payload, profile=scenario
-                ),
-            )
-        if status_code == 402:
-            self._record_platform_pool_exhausted(reason="creditserror")
-            raise self._insufficient_balance_error(status=status_code, body=body)
-        if status_code >= 500:
-            preview = body_preview(body)
-            logger.warning(
-                "llm.upstream_error",
-                provider=self._name,
-                status_code=status_code,
-                attempt=attempt + 1,
-                body_preview=preview,
-            )
-            # Sidecar→cloud /inference/: 5xx is our cloud unless the body is our
-            # envelope with an LLM_* code (true upstream, wrapped by the proxy).
-            # Never sniff free text / vendor gateway tutorials.
-            relayed: str | None = None
-            envelope = None
-            if self._is_inference_hop:
-                our_err = our_inference_service_5xx_error(status=status_code, body=body)
-                if our_err is not None:
-                    raise our_err
-                # True upstream behind the proxy: the cloud leaf already phrased the
-                # vendor's real status, while ours is only the proxy's 502 relay code.
-                # Reuse that sentence (our own copy, never vendor text) so the number
-                # on the bubble is the one the vendor actually returned.
-                envelope = parse_agentcore_error_envelope(body)
-                relayed = envelope.message if envelope else None
-            # Product face (A′ · 2026-08-04): never put credential leaf names
-            # (``platform`` / BYOK ``user`` / vendor) or「服务端错误」on the bubble —
-            # those read as AgentCore itself failing. Upstream body stays in preview.
-            # 530 names the selected model, not us (even when the hop HTTP is 502).
-            message = vendor_5xx_product_message(
-                http_status=status_code,
-                relayed=relayed,
-                envelope=envelope,
-            )
-            vendor_status = status_code
-            if envelope is not None and isinstance(envelope.context, dict):
-                raw = envelope.context.get("upstream_status")
-                if isinstance(raw, int):
-                    vendor_status = raw
-            model = payload.get("model") if isinstance(payload, dict) else None
-            err = upstream_error(
-                message,
-                status=vendor_status,
-                body=body,
-                retry_attempts=attempt,
-                provider=self._name,
-                model=model if isinstance(model, str) else None,
-            )
-            if envelope is not None:
-                apply_locator_context(err, envelope.context)
-            if headers.get("x-upstream-retried"):
-                err.retryable = False
-            raise err
-        if is_non_retryable_client_status(status_code) or 400 <= status_code < 500:
-            logger.warning(
-                "llm.client_error",
-                provider=self._name,
-                status_code=status_code,
-                body_preview=body_preview(body),
-            )
-            if (
-                status_code == 400
-                and _payload_has_image_url(payload)
-                and _is_images_unsupported_rejection(
-                    status_code, _error_body_text(body)
-                )
-            ):
-                model = str((payload or {}).get("model") or "")
-                _note_images_rejected(model)
-                raise LLMError(
-                    "该模型不接受图片",
-                    upstream_status=400,
-                    upstream_body_preview=body_preview(body),
-                )
-            typed = self._opencode_typed_client_error(
-                status=status_code, body=body
-            )
-            if typed is not None:
-                raise typed
-            # Go answers "subscription ended / payment method" as a plain 400.
-            # That payer is spent; title chrome must see a balance error so it
-            # can try the other key once.
-            if is_balance_exhausted(body):
-                self._record_platform_pool_exhausted(reason="creditserror")
-                raise self._insufficient_balance_error(status=status_code, body=body)
-            raise upstream_client_error(
-                client_error_message(self._display_name, status_code, body),
-                status=status_code,
-                body=body,
-                **unsupported_tool_schema_error_details(
-                    body, payload=payload, profile=scenario
-                ),
-            )
+        _raise_http_status(
+            self,
+            status_code,
+            backoff,
+            headers,
+            body=body,
+            attempt=attempt,
+            scenario=scenario,
+            retry_ceiling=retry_ceiling,
+            payload=payload,
+            log=logger,
+        )
 
     @staticmethod
     def _is_dns_failure(exc: BaseException) -> bool:
@@ -1608,10 +901,11 @@ class OpenAICompatibleProvider:
         return isinstance(exc, (httpx.ConnectTimeout, httpx.ConnectError))
 
     def _can_retry_attempt(self, attempt: int, *, max_attempts: int | None = None) -> bool:
-        if self._gateway_owned:
-            return False
-        limit = _MAX_RETRIES if max_attempts is None else max_attempts
-        return attempt < limit - 1
+        return _RETRY_POLICY.can_retry_attempt(
+            attempt,
+            max_attempts=max_attempts,
+            gateway_owned=self._gateway_owned,
+        )
 
     def _try_omit_temperature_once(
         self,
@@ -1621,26 +915,16 @@ class OpenAICompatibleProvider:
         *,
         stream: bool,
     ) -> bool:
-        """Strip ``temperature`` and signal one retry when upstream rejects it.
-
-        Only fires for HTTP 400 bodies already classified by
-        :func:`is_temperature_deprecated`, and only while the payload still
-        carries ``temperature`` — so at most one extra request. Other 4xx stay
-        on the normal raise path.
-        """
-        if self._gateway_owned or status_code != 400 or "temperature" not in payload:
-            return False
-        if not is_temperature_deprecated(body):
-            return False
-        del payload["temperature"]
-        logger.info(
-            "llm.temperature_omitted_retry",
-            provider=self._name,
-            model=payload.get("model"),
+        """Strip ``temperature`` and signal one retry when upstream rejects it."""
+        return self._wire.try_omit_temperature_once(
+            payload,
+            status_code,
+            body,
+            gateway_owned=self._gateway_owned,
+            provider_name=self._name,
             stream=stream,
-            body_preview=body_preview(body),
+            log=logger,
         )
-        return True
 
     async def _sleep_before_retry(
         self,
@@ -2064,26 +1348,14 @@ class OpenAICompatibleProvider:
 
     def _ensure_client_open(self) -> None:
         """Fail fast when *this instance* was closed. The pooled transport stays up."""
-        if self._closed:
-            raise LLMClientClosedError()
+        HttpTransport.ensure_client_open(self._closed)
 
     @staticmethod
     def _translate_closed_client(exc: BaseException) -> BaseException:
-        if is_llm_client_closed_error(exc) and not isinstance(exc, LLMClientClosedError):
-            msg = str(exc).strip()
-            return LLMClientClosedError(msg) if msg else LLMClientClosedError()
-        return exc
+        return HttpTransport.translate_closed_client(exc)
 
     async def close(self) -> None:
         if self._closed:
             return
         self._closed = True
-        client = self._client
-        pooled = peek_llm_http_client(self._base_url)
-        if client is pooled:
-            return
-        try:
-            if not client.is_closed:
-                await client.aclose()
-        except Exception:  # noqa: BLE001 — test mock / already-closed transport
-            return
+        await HttpTransport.close_client(self._client, self._base_url)

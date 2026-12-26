@@ -1498,6 +1498,7 @@ async def test_create_conversation_snapshots_account_default(monkeypatch):
 
 async def test_inference_proxy_uses_conversation_profile(monkeypatch):
     from agentcore.api.routes import inference
+    from agentcore.api.routes.inference.proxy import _resolve_inference_credentials
     from agentcore.llm.model_profiles import ExpandedProfile
     from agentcore.llm.resolve import ModelSelection
 
@@ -1535,7 +1536,7 @@ async def test_inference_proxy_uses_conversation_profile(monkeypatch):
             return SimpleNamespace(id=cid, assembly_id="imp")
 
     monkeypatch.setattr("agentcore.db.repositories.ConversationRepository", _ConvRepo)
-    cfg = await inference._resolve_inference_credentials(
+    cfg = await _resolve_inference_credentials(
         None,
         None,
         SimpleNamespace(user_id="u1"),

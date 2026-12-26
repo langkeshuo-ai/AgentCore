@@ -31,6 +31,15 @@ import httpx
 import pytest
 
 from agentcore.api.routes import inference
+from agentcore.api.routes.inference.proxy import (
+    _forward_stream,
+    _forward_unary,
+    _record_proxy_spend,
+    _resolve_inference_credentials,
+    usage_from_deepseek,
+)
+from agentcore.api.routes.inference.token import inference_user
+from agentcore.config import settings
 from agentcore.core.errors import (
     AuthenticationError,
     BYOKKeyMissingError,
@@ -47,7 +56,12 @@ from agentcore.llm.provider.protocol import (
     ToolCall,
     ToolCallFunction,
 )
-from agentcore.security.tokens import create_access_token, create_inference_token
+from agentcore.runtime.costing import ROLE_CAPTAIN
+from agentcore.security.tokens import (
+    create_access_token,
+    create_inference_token,
+    decode_inference_token,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -84,7 +98,7 @@ async def test_mint_inference_token_includes_resolved_model(monkeypatch):
     assert resp.token
     # JWT must not embed conversation — decode still yields the user id and
     # carries the frozen provider/model selection snapshot.
-    assert inference.decode_inference_token(resp.token) == "u1"
+    assert decode_inference_token(resp.token) == "u1"
     claims = inference.token.inference_token_claims(f"Bearer {resp.token}")
     assert claims is not None and claims.user_id == "u1"
     assert claims.selection == (
@@ -141,7 +155,7 @@ async def test_mint_inference_token_uses_conversation_main_model(monkeypatch):
     )
     # Honest id — do not silent-collapse flash-free → flash.
     assert resp.model == "deepseek-v4-flash-free"
-    assert inference.decode_inference_token(resp.token) == "u1"
+    assert decode_inference_token(resp.token) == "u1"
 
 
 async def test_mint_inference_token_unknown_conversation_falls_back(monkeypatch):
@@ -186,20 +200,20 @@ async def test_mint_inference_token_unknown_conversation_falls_back(monkeypatch)
 
 def test_inference_token_roundtrip():
     token = create_inference_token("user-1")
-    assert inference.decode_inference_token(token) == "user-1"
+    assert decode_inference_token(token) == "user-1"
 
 
 def test_inference_token_rejects_access_token():
     """An access token must NOT authorize the inference proxy (wrong type)."""
     access = create_access_token("user-1", audience="product")
     with pytest.raises(AuthenticationError):
-        inference.decode_inference_token(access)
+        decode_inference_token(access)
 
 
 def test_inference_token_rejects_expired():
     expired = create_inference_token("user-1", expires_delta=timedelta(minutes=-1))
     with pytest.raises(AuthenticationError):
-        inference.decode_inference_token(expired)
+        decode_inference_token(expired)
 
 
 def test_access_decode_rejects_inference_token():
@@ -224,7 +238,7 @@ class _FakeUserRepo:
 
 async def test_inference_user_resolves_valid_token():
     user = SimpleNamespace(user_id="u1", status="active")
-    resolved = await inference.inference_user(
+    resolved = await inference_user(
         authorization=f"Bearer {create_inference_token('u1')}",
         user_repo=_FakeUserRepo(user),
     )
@@ -233,12 +247,12 @@ async def test_inference_user_resolves_valid_token():
 
 async def test_inference_user_rejects_missing_header():
     with pytest.raises(AuthenticationError):
-        await inference.inference_user(authorization=None, user_repo=_FakeUserRepo(None))
+        await inference_user(authorization=None, user_repo=_FakeUserRepo(None))
 
 
 async def test_inference_user_rejects_access_token():
     with pytest.raises(AuthenticationError):
-        await inference.inference_user(
+        await inference_user(
             authorization=f"Bearer {create_access_token('u1', audience='product')}",
             user_repo=_FakeUserRepo(SimpleNamespace(user_id="u1", status="active")),
         )
@@ -246,7 +260,7 @@ async def test_inference_user_rejects_access_token():
 
 async def test_inference_user_rejects_inactive_user():
     with pytest.raises(AuthenticationError):
-        await inference.inference_user(
+        await inference_user(
             authorization=f"Bearer {create_inference_token('u1')}",
             user_repo=_FakeUserRepo(SimpleNamespace(user_id="u1", status="disabled")),
         )
@@ -272,7 +286,7 @@ async def test_resolve_credentials_byok_returns_user_key(monkeypatch):
             )
         ),
     )
-    cfg = await inference._resolve_inference_credentials(
+    cfg = await _resolve_inference_credentials(
         None, None, SimpleNamespace(user_id="u1")
     )
     assert cfg.api_key == "sk-user"
@@ -293,15 +307,15 @@ async def test_resolve_credentials_byok_missing_key_refuses(monkeypatch):
         ),
     )
     with pytest.raises(BYOKKeyMissingError):
-        await inference._resolve_inference_credentials(
+        await _resolve_inference_credentials(
             None, None, SimpleNamespace(user_id="u1")
         )
 
 
 async def test_resolve_credentials_platform_enforces_quota_then_uses_global(monkeypatch):
-    monkeypatch.setattr(inference.settings, "platform_api_key", "sk-platform")
-    monkeypatch.setattr(inference.settings, "platform_base_url", "https://api.deepseek.com/v1")
-    monkeypatch.setattr(inference.settings, "platform_model", "deepseek-v4-flash")
+    monkeypatch.setattr(settings, "platform_api_key", "sk-platform")
+    monkeypatch.setattr(settings, "platform_base_url", "https://api.deepseek.com/v1")
+    monkeypatch.setattr(settings, "platform_model", "deepseek-v4-flash")
     seen: dict = {}
 
     async def _fake_preflight(
@@ -321,7 +335,7 @@ async def test_resolve_credentials_platform_enforces_quota_then_uses_global(monk
             )
         ),
     )
-    cfg = await inference._resolve_inference_credentials(
+    cfg = await _resolve_inference_credentials(
         None, "COST_REPO", SimpleNamespace(user_id="u1")
     )
     assert cfg.api_key == "sk-platform"
@@ -343,7 +357,7 @@ async def test_resolve_credentials_platform_quota_exceeded_propagates(monkeypatc
         ),
     )
     with pytest.raises(QuotaExceededError):
-        await inference._resolve_inference_credentials(
+        await _resolve_inference_credentials(
             None, None, SimpleNamespace(user_id="u1")
         )
 
@@ -403,7 +417,7 @@ async def test_resolve_member_explicit_route_key_overrides_worker_slot(monkeypat
         AsyncMock(return_value=True),
     )
 
-    cfg = await inference._resolve_inference_credentials(
+    cfg = await _resolve_inference_credentials(
         None,
         None,
         SimpleNamespace(user_id="u1"),
@@ -449,7 +463,7 @@ async def test_resolve_member_bare_model_follows_worker_slot(monkeypatch):
     validate = AsyncMock(return_value=True)
     monkeypatch.setattr("agentcore.llm.catalog.validate_model_choice", validate)
 
-    cfg = await inference._resolve_inference_credentials(
+    cfg = await _resolve_inference_credentials(
         None,
         None,
         SimpleNamespace(user_id="u1"),
@@ -491,7 +505,7 @@ async def test_resolve_member_illegal_explicit_hard_fails(monkeypatch):
     )
 
     with pytest.raises(ValidationError, match="节点模型不可用"):
-        await inference._resolve_inference_credentials(
+        await _resolve_inference_credentials(
             None,
             None,
             SimpleNamespace(user_id="u1"),
@@ -505,7 +519,7 @@ async def test_resolve_member_illegal_explicit_hard_fails(monkeypatch):
 async def test_resolve_vision_role_retired():
     """cost_role=vision is retired; the proxy hard-refuses the old eye role."""
     with pytest.raises(ValidationError, match="读图角色已退役"):
-        await inference._resolve_inference_credentials(
+        await _resolve_inference_credentials(
             None, None, SimpleNamespace(user_id="u1"), cost_role="vision"
         )
 
@@ -561,7 +575,7 @@ def _capture_record_runs(monkeypatch, tmp_path, *, raises: bool = False):
 
 async def test_record_proxy_spend_prices_and_records(monkeypatch, tmp_path):
     calls, queue = _capture_record_runs(monkeypatch, tmp_path)
-    usage = inference.usage_from_deepseek(
+    usage = usage_from_deepseek(
         {
             "prompt_tokens": 1000,
             "completion_tokens": 200,
@@ -569,7 +583,7 @@ async def test_record_proxy_spend_prices_and_records(monkeypatch, tmp_path):
             "prompt_cache_miss_tokens": 600,
         }
     )
-    await inference._record_proxy_spend(
+    await _record_proxy_spend(
         user_id="u1", conversation_id="c1", model="deepseek-v4-flash", usage=usage
     )
     assert await queue.drain_once() == 1
@@ -582,7 +596,7 @@ async def test_record_proxy_spend_prices_and_records(monkeypatch, tmp_path):
     assert kw["message_id"] is None
     assert kw["materialize_runs"] is True
     (row,) = kw["calls"]
-    assert row["role"] == inference.ROLE_CAPTAIN
+    assert row["role"] == ROLE_CAPTAIN
     # Priced server-side off the real usage (not trusted from the client).
     assert row["cost_total_nano"] > 0
     assert row["tokens"]["input"] == 1000
@@ -590,8 +604,8 @@ async def test_record_proxy_spend_prices_and_records(monkeypatch, tmp_path):
 
 async def test_record_proxy_spend_carries_attribution(monkeypatch, tmp_path):
     calls, queue = _capture_record_runs(monkeypatch, tmp_path)
-    usage = inference.usage_from_deepseek({"prompt_tokens": 10, "completion_tokens": 1})
-    await inference._record_proxy_spend(
+    usage = usage_from_deepseek({"prompt_tokens": 10, "completion_tokens": 1})
+    await _record_proxy_spend(
         user_id="u1",
         conversation_id="c1",
         model="deepseek-v4-flash",
@@ -616,11 +630,11 @@ async def test_record_proxy_spend_carries_attribution(monkeypatch, tmp_path):
 async def test_record_proxy_spend_skips_vision_role(monkeypatch, tmp_path):
     """Vision is billed via cost_runs orphans, not proxy cost_calls (call_meter 同闸)."""
     calls, queue = _capture_record_runs(monkeypatch, tmp_path)
-    await inference._record_proxy_spend(
+    await _record_proxy_spend(
         user_id="u1",
         conversation_id="c1",
         model="qwen-vl-max",
-        usage=inference.usage_from_deepseek({"prompt_tokens": 900, "completion_tokens": 40}),
+        usage=usage_from_deepseek({"prompt_tokens": 900, "completion_tokens": 40}),
         message_id="msg-1",
         run_id="vis_should_not_land",
         role="vision",
@@ -639,11 +653,11 @@ async def test_record_proxy_spend_bills_without_conversation(monkeypatch, tmp_pa
     sidecar turn should always carry one, and losing it is a bug worth seeing.
     """
     calls, queue = _capture_record_runs(monkeypatch, tmp_path)
-    await inference._record_proxy_spend(
+    await _record_proxy_spend(
         user_id="u1",
         conversation_id=None,
         model="deepseek-v4-flash",
-        usage=inference.usage_from_deepseek({"prompt_tokens": 10, "completion_tokens": 1}),
+        usage=usage_from_deepseek({"prompt_tokens": 10, "completion_tokens": 1}),
     )
     assert await queue.drain_once() == 1
 
@@ -662,18 +676,18 @@ async def test_record_proxy_spend_enqueue_survives_ledger_failure(monkeypatch, t
     Enqueue itself succeeds; drain leaves the outbox row for retry (at-least-once).
     """
     _calls, queue = _capture_record_runs(monkeypatch, tmp_path, raises=True)
-    await inference._record_proxy_spend(
+    await _record_proxy_spend(
         user_id="u1",
         conversation_id="c1",
         model="deepseek-v4-flash",
-        usage=inference.usage_from_deepseek({"prompt_tokens": 10, "completion_tokens": 1}),
+        usage=usage_from_deepseek({"prompt_tokens": 10, "completion_tokens": 1}),
     )
     assert await queue.drain_once() == 0  # failed write → row retained
     assert await queue._ledger._backend.pending_count() == 1
 
 
 def test_usage_from_deepseek_maps_fields():
-    usage = inference.usage_from_deepseek(
+    usage = usage_from_deepseek(
         {
             "prompt_tokens": 30,
             "completion_tokens": 12,
@@ -693,7 +707,7 @@ def test_usage_from_openai_cached_tokens_derives_split():
     """OpenAI dialect: ``prompt_tokens_details.cached_tokens`` is the hit portion;
     the miss is derived as prompt − cached (TokenUsage.from_openai_wire) — without
     this an upstream that only speaks OpenAI usage reports 0 cache hits forever."""
-    usage = inference.usage_from_deepseek(
+    usage = usage_from_deepseek(
         {
             "prompt_tokens": 30,
             "completion_tokens": 12,
@@ -706,7 +720,7 @@ def test_usage_from_openai_cached_tokens_derives_split():
 
 def test_usage_deepseek_split_precedes_openai_cached_tokens():
     """Both dialects present → the explicit DeepSeek split is authoritative."""
-    usage = inference.usage_from_deepseek(
+    usage = usage_from_deepseek(
         {
             "prompt_tokens": 30,
             "completion_tokens": 12,
@@ -722,7 +736,7 @@ def test_usage_deepseek_split_precedes_openai_cached_tokens():
 def test_usage_from_openai_tolerates_null_and_overlong_cached():
     """``null`` fields from lenient proxies parse as 0; a cached count exceeding
     prompt_tokens clamps the derived miss at 0 instead of going negative."""
-    usage = inference.usage_from_deepseek(
+    usage = usage_from_deepseek(
         {
             "prompt_tokens": 30,
             "completion_tokens": None,
@@ -802,7 +816,7 @@ async def test_forward_unary_passes_through_and_records(monkeypatch):
         )
 
     provider = _provider(_handler)
-    resp = await inference._forward_unary(
+    resp = await _forward_unary(
         provider, _request(), user_id="u1", conversation_id="c1"
     )
 
@@ -834,7 +848,7 @@ async def test_forward_unary_passes_error_status_through(monkeypatch):
         return httpx.Response(402, json={"error": "insufficient balance"})
 
     provider = _provider(_handler)
-    resp = await inference._forward_unary(
+    resp = await _forward_unary(
         provider, _request(), user_id="u1", conversation_id="c1"
     )
 
@@ -866,7 +880,7 @@ async def test_forward_stream_relays_and_records(monkeypatch):
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=_body())
 
     provider = _provider(_handler)
-    resp = await inference._forward_stream(
+    resp = await _forward_stream(
         provider, _request(stream=True), user_id="u1", conversation_id="c1"
     )
 
@@ -925,11 +939,11 @@ async def test_record_proxy_spend_binds_trace_into_log_context(monkeypatch, tmp_
         _FakeCostRepo,
     )
 
-    await inference._record_proxy_spend(
+    await _record_proxy_spend(
         user_id="u1",
         conversation_id="c1",
         model="deepseek-v4-flash",
-        usage=inference.usage_from_deepseek({"prompt_tokens": 10, "completion_tokens": 1}),
+        usage=usage_from_deepseek({"prompt_tokens": 10, "completion_tokens": 1}),
         trace_id="trace-xyz",
     )
     assert await queue.drain_once() == 1
@@ -955,7 +969,7 @@ async def test_forward_unary_threads_trace_id(monkeypatch):
         )
 
     provider = _provider(_handler)
-    await inference._forward_unary(
+    await _forward_unary(
         provider, _request("m"), user_id="u1", conversation_id="c1", trace_id="t-abc"
     )
     assert spend and spend[0]["trace_id"] == "t-abc"
@@ -982,7 +996,7 @@ async def test_forward_stream_upstream_error_returns_502(monkeypatch):
         async def close(self):
             pass
 
-    resp = await inference._forward_stream(
+    resp = await _forward_stream(
         _FailingProvider(),
         _request(stream=True),
         user_id="u1",
@@ -1018,7 +1032,7 @@ async def test_forward_stream_client_error_surfaces_upstream_message(monkeypatch
         async def close(self):
             pass
 
-    resp = await inference._forward_stream(
+    resp = await _forward_stream(
         _FailingProvider(),
         _request(stream=True),
         user_id="u1",
@@ -1071,7 +1085,7 @@ async def test_forward_stream_threads_trace_id(monkeypatch):
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=_body())
 
     provider = _provider(_handler)
-    resp = await inference._forward_stream(
+    resp = await _forward_stream(
         provider,
         _request("m", stream=True),
         user_id="u1",
@@ -1277,7 +1291,7 @@ async def test_forward_unary_round2_delivers_full_tool_shape_upstream(monkeypatc
     }
     req = inference.proxy._llm_request_from_payload(payload, _cfg())
     provider = _provider(_handler)
-    await inference._forward_unary(provider, req, user_id="u1", conversation_id="c1")
+    await _forward_unary(provider, req, user_id="u1", conversation_id="c1")
 
     sent = captured["body"]["messages"]
     assistant = sent[1]
@@ -1328,7 +1342,7 @@ async def test_forward_stream_relays_tool_call_deltas(monkeypatch):
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=_body())
 
     provider = _provider(_handler)
-    resp = await inference._forward_stream(
+    resp = await _forward_stream(
         provider, _request(stream=True), user_id="u1", conversation_id="c1"
     )
     collected = ""
@@ -1395,7 +1409,7 @@ async def test_forward_unary_includes_reasoning_content(monkeypatch):
         )
 
     provider = _provider(_handler)
-    resp = await inference._forward_unary(
+    resp = await _forward_unary(
         provider, _request(), user_id="u1", conversation_id="c1"
     )
     message = json.loads(resp.body)["choices"][0]["message"]
@@ -1429,7 +1443,7 @@ async def test_forward_stream_relays_empty_diagnosis(monkeypatch):
         async def close(self):
             pass
 
-    resp = await inference._forward_stream(
+    resp = await _forward_stream(
         _EmptyDiagProvider(), _request(stream=True), user_id="u1", conversation_id="c1"
     )
     collected = ""
@@ -1486,7 +1500,7 @@ async def test_forward_stream_binds_log_context_during_upstream(monkeypatch):
         async def close(self):
             pass
 
-    resp = await inference._forward_stream(
+    resp = await _forward_stream(
         _ContextProbeProvider(),
         _request(stream=True),
         user_id="u1",
@@ -1530,7 +1544,7 @@ async def test_forward_stream_relays_stream_control_signals(monkeypatch):
         async def close(self):
             pass
 
-    resp = await inference._forward_stream(
+    resp = await _forward_stream(
         _ControlSignalProvider(), _request(stream=True), user_id="u1", conversation_id="c1"
     )
     collected = ""
