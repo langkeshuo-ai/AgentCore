@@ -27,6 +27,7 @@ class StreamOutcome:
     raw_body_preview: str | None = None
     format_mismatch: bool = False
     reasoning_only: bool = False
+    forwarded: bool = False
     last_finish_reason: str | None = None
     last_usage: TokenUsage | None = None
     last_lines: list[str] = field(default_factory=list)
@@ -162,6 +163,7 @@ class StreamAttempt:
                 ],
                 diagnosis=self.forwarded_diagnosis,
                 raw_body_preview=self.forwarded_preview,
+                forwarded=True,
             )
         raw_body_preview = body_preview("\n".join(self.last_lines))
         format_mismatch = self.json_parse_failures > 0 and self.parsed_chunks == 0

@@ -654,17 +654,18 @@ class OpenAICompatibleProvider:
                             partial_sse_lines=attempt_state.lines_seen,
                         )
                         continue
-                    logger.warning(
-                        "llm.empty_response",
-                        model=request.model,
-                        scenario=request.scenario,
-                        raw_body_preview=outcome.raw_body_preview,
-                        finish_reason=outcome.last_finish_reason,
-                        usage=outcome.last_usage.as_dict() if outcome.last_usage else {},
-                        diagnosis=outcome.diagnosis,
-                        base_url=self._base_url,
-                        sse_tail=outcome.last_lines,
-                    )
+                    if not outcome.forwarded:
+                        logger.warning(
+                            "llm.empty_response",
+                            model=request.model,
+                            scenario=request.scenario,
+                            raw_body_preview=outcome.raw_body_preview,
+                            finish_reason=outcome.last_finish_reason,
+                            usage=outcome.last_usage.as_dict() if outcome.last_usage else {},
+                            diagnosis=outcome.diagnosis,
+                            base_url=self._base_url,
+                            sse_tail=outcome.last_lines,
+                        )
                     for chunk in outcome.chunks:
                         yield chunk
                     return
