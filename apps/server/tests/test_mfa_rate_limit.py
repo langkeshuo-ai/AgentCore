@@ -5,9 +5,9 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pyotp
 import pytest
 
+from agentcore.auth import totp
 from agentcore.auth.mfa import AdminMfaService
 from agentcore.auth.mfa_rate_limit import enforce_mfa_verify_rate_limit
 from agentcore.config import settings
@@ -65,7 +65,7 @@ async def test_enforce_mfa_noop_when_globally_off(monkeypatch):
 def _enrolled_service(monkeypatch, *, secret: str | None = None):
     monkeypatch.setattr(settings, "encryption_key", _MASTER_KEY)
     enc = KeyEncryptor(_MASTER_KEY)
-    totp_secret = secret or pyotp.random_base32()
+    totp_secret = secret or totp.random_base32()
     row = SimpleNamespace(
         totp_secret_enc=enc.encrypt(totp_secret.encode()),
         enabled_at="2026-01-01",
@@ -84,7 +84,7 @@ async def test_verify_code_success_unaffected(monkeypatch):
         "agentcore.auth.mfa_rate_limit.mfa_verify_rate_limiter",
         limiter,
     )
-    code = pyotp.TOTP(secret).now()
+    code = totp.generate_code(secret)
     assert await svc.verify_code(user_id="admin-1", code=code) is True
 
 
@@ -106,7 +106,7 @@ async def test_verify_code_blocks_after_attempt_budget(monkeypatch):
 async def test_confirm_setup_blocks_after_attempt_budget(monkeypatch):
     monkeypatch.setattr(settings, "encryption_key", _MASTER_KEY)
     enc = KeyEncryptor(_MASTER_KEY)
-    secret = pyotp.random_base32()
+    secret = totp.random_base32()
     row = SimpleNamespace(totp_secret_enc=enc.encrypt(secret.encode()), enabled_at=None)
     repo = AsyncMock()
     repo.get_by_user_id = AsyncMock(return_value=row)
@@ -129,7 +129,7 @@ async def test_confirm_setup_blocks_after_attempt_budget(monkeypatch):
 async def test_confirm_setup_success_under_limit(monkeypatch):
     monkeypatch.setattr(settings, "encryption_key", _MASTER_KEY)
     enc = KeyEncryptor(_MASTER_KEY)
-    secret = pyotp.random_base32()
+    secret = totp.random_base32()
     row = SimpleNamespace(totp_secret_enc=enc.encrypt(secret.encode()), enabled_at=None)
     repo = AsyncMock()
     repo.get_by_user_id = AsyncMock(return_value=row)
@@ -140,7 +140,7 @@ async def test_confirm_setup_success_under_limit(monkeypatch):
         "agentcore.auth.mfa_rate_limit.mfa_verify_rate_limiter",
         limiter,
     )
-    result = await svc.confirm_setup(user_id="admin-3", code=pyotp.TOTP(secret).now())
+    result = await svc.confirm_setup(user_id="admin-3", code=totp.generate_code(secret))
     assert len(result.recovery_codes) == 8
     assert all(len(c) == 16 for c in result.recovery_codes)
     repo.enable.assert_awaited_once()

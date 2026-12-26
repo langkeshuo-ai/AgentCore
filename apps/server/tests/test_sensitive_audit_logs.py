@@ -142,9 +142,9 @@ async def test_mfa_confirm_setup_emits_enrolled(monkeypatch):
     repo.enable = AsyncMock()
 
     monkeypatch.setattr(
-        mfa_mod.pyotp.TOTP,
-        "verify",
-        lambda self, code, valid_window=0: code == "999999",
+        mfa_mod,
+        "verify_code",
+        lambda secret, code, valid_window=1: code == "999999",
     )
 
     svc = AdminMfaService(mfa_repo=repo)

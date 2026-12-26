@@ -4,13 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-import pyotp
-
 from agentcore.auth.mfa_rate_limit import enforce_mfa_verify_rate_limit
 from agentcore.auth.recovery_codes import (
     generate_recovery_codes,
     hash_recovery_code,
 )
+from agentcore.auth.totp import provisioning_uri, random_base32, verify_code
 from agentcore.config import settings
 from agentcore.core.errors import AuthenticationError, ValidationError
 from agentcore.core.logging import get_logger
@@ -49,16 +48,15 @@ class AdminMfaService:
         enc = _encryptor()
         if enc is None:
             raise ValidationError("服务器未配置加密密钥，无法启用双因素认证")
-        secret = pyotp.random_base32()
+        secret = random_base32()
         await self._mfa.upsert_pending(
             user_id=user_id,
             totp_secret_enc=enc.encrypt(secret.encode()),
         )
-        totp = pyotp.TOTP(secret)
         issuer = settings.mfa_issuer_name
         return MfaSetupPayload(
             secret=secret,
-            otpauth_uri=totp.provisioning_uri(name=username, issuer_name=issuer),
+            otpauth_uri=provisioning_uri(secret, name=username, issuer=issuer),
         )
 
     async def confirm_setup(self, *, user_id: str, code: str) -> MfaConfirmResult:
@@ -67,7 +65,7 @@ class AdminMfaService:
         if row is None:
             raise ValidationError("请先开始双因素认证绑定")
         secret = self._decrypt_secret(row.totp_secret_enc)
-        if not pyotp.TOTP(secret).verify(code, valid_window=1):
+        if not verify_code(secret, code, valid_window=1):
             raise AuthenticationError("验证码无效或已过期")
         # Re-enrollment replaces prior recovery hashes (作废重发).
         recovery_codes = generate_recovery_codes()
@@ -85,7 +83,7 @@ class AdminMfaService:
         if row is None or row.enabled_at is None:
             return False
         secret = self._decrypt_secret(row.totp_secret_enc)
-        return pyotp.TOTP(secret).verify(code, valid_window=1)
+        return verify_code(secret, code, valid_window=1)
 
     async def verify_recovery_code(self, *, user_id: str, code: str) -> bool:
         await enforce_mfa_verify_rate_limit(user_id)

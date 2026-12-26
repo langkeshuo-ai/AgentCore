@@ -86,7 +86,7 @@ async def register_and_login(
 
 async def login_admin(client: httpx.AsyncClient, username: str, password: str) -> None:
     """Complete admin login (password + TOTP) on the admin client platform."""
-    import pyotp
+    from agentcore.auth import totp
 
     admin_headers = client_platform_headers("admin")
     r = await client.post(
@@ -97,7 +97,7 @@ async def login_admin(client: httpx.AsyncClient, username: str, password: str) -
     assert r.status_code == 200, r.text
     body = r.json()
     if body.get("mfa_required"):
-        code = pyotp.TOTP(_TEST_MFA_SECRET).now()
+        code = totp.generate_code(_TEST_MFA_SECRET)
         r = await client.post(
             "/v1/auth/login/mfa",
             json={"pending_token": body["pending_token"], "code": code},
