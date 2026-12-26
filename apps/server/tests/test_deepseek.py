@@ -226,7 +226,7 @@ async def test_inference_web_search_uses_deepseek_when_selected(monkeypatch):
             api_key="sk-test",
         )
 
-    monkeypatch.setattr(web_search_mod, "load_search_target", _load)
+    monkeypatch.setattr("agentcore.search.choice.load_search_target", _load)
     monkeypatch.setattr(web_search_mod, "get_search_backend", lambda: searx)
     monkeypatch.setattr(search_dispatch, "DeepSeekBackend", lambda *args, **kwargs: deepseek)
 
@@ -316,7 +316,7 @@ async def test_sidecar_route_has_no_caller_query(monkeypatch):
             return None
 
     monkeypatch.setattr(
-        "agentcore.search.choice.outbound_async_client",
+        "agentcore.core.net.outbound_async_client",
         lambda **_kwargs: _Client(),
     )
     target = await _fetch_remote_target(
