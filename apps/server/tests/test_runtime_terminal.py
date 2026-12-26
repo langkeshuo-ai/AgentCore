@@ -103,7 +103,8 @@ def test_paused_is_a_close_not_end_turn_or_cancelled():
     assert resolve_turn_outcome is resolve_from_outcome
 
 
-def test_facade_reexports_same_scheduler_set():
+def test_terminal_does_not_reexport_scheduler_set():
     import agentcore.runtime.terminal as terminal
 
-    assert terminal.TERMINAL_PHASES is TERMINAL_PHASES
+    assert not hasattr(terminal, "TERMINAL_PHASES")
+    assert not hasattr(terminal, "RunPhase")

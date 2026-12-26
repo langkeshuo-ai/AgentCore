@@ -2002,7 +2002,7 @@ class _FakeReplanTools:
 def _fake_replan_tool(*, execution_id: str, plan, completed: dict | None = None):
     """Minimal DelegateTool stand-in for apply_replan under active coordination."""
     from agentcore.runtime.delegate.supervised import SupervisedRun
-    from agentcore.runtime.runs import BoundaryReason
+    from agentcore.runtime.runs.scheduler import BoundaryReason
     from agentcore.runtime.runs.types import RunPhase, RunState
 
     tool = MagicMock()

@@ -321,7 +321,7 @@ async def test_delegate_result_carries_this_calls_new_citations(monkeypatch):
     async def _exec(spec, completed):  # noqa: ANN001 — matches build_agent_executor's product
         return RunState(phase=RunPhase.COMPLETED, content="X", citations=next(seq))
 
-    monkeypatch.setattr("agentcore.runtime.runs.build_agent_executor", lambda **kw: _exec)
+    monkeypatch.setattr("agentcore.runtime.runs.executor.build_agent_executor", lambda **kw: _exec)
     t = tool(Provider([]))
 
     # 阻塞臂：默认协调下同回合二次合入会提前返回，citations 尚未挂上 ToolResult。

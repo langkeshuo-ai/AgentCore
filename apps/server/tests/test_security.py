@@ -5,15 +5,13 @@ from datetime import timedelta
 import pytest
 
 from agentcore.core.errors import AuthenticationError
-from agentcore.security import (
-    KeyEncryptor,
+from agentcore.security.keys import KeyEncryptor
+from agentcore.security.passwords import hash_password, verify_password
+from agentcore.security.refresh import generate_refresh_token, hash_refresh_token
+from agentcore.security.tokens import (
     create_access_token,
     decode_access_token,
     decode_access_token_claims,
-    generate_refresh_token,
-    hash_password,
-    hash_refresh_token,
-    verify_password,
 )
 
 # A valid 64-hex (32-byte) AES-256 master key for the encryptor tests.
@@ -45,13 +43,13 @@ def test_access_token_roundtrip():
     token = create_access_token("user-123", audience="product", family="fam-abc")
     assert decode_access_token(token) == "user-123"
     assert decode_access_token_claims(token) == ("user-123", "product")
-    from agentcore.security import decode_access_token_family
+    from agentcore.security.tokens import decode_access_token_family
 
     assert decode_access_token_family(token) == "fam-abc"
 
 
 def test_access_token_mfa_verified_claim():
-    from agentcore.security import decode_access_token_mfa_verified
+    from agentcore.security.tokens import decode_access_token_mfa_verified
 
     bare = create_access_token("user-123", audience="admin", family="fam-1")
     assert decode_access_token_mfa_verified(bare) is False
@@ -64,7 +62,7 @@ def test_access_token_mfa_verified_claim():
 def test_access_token_without_fam_still_validates():
     token = create_access_token("user-123", audience="product")
     assert decode_access_token(token) == "user-123"
-    from agentcore.security import decode_access_token_family
+    from agentcore.security.tokens import decode_access_token_family
 
     assert decode_access_token_family(token) is None
 

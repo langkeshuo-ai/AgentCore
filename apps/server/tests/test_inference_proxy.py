@@ -47,7 +47,7 @@ from agentcore.llm.provider.protocol import (
     ToolCall,
     ToolCallFunction,
 )
-from agentcore.security import create_access_token, create_inference_token
+from agentcore.security.tokens import create_access_token, create_inference_token
 
 pytestmark = pytest.mark.anyio
 
@@ -204,7 +204,7 @@ def test_inference_token_rejects_expired():
 
 def test_access_decode_rejects_inference_token():
     """Symmetry: the cookie API's decoder must also refuse an inference token."""
-    from agentcore.security import decode_access_token
+    from agentcore.security.tokens import decode_access_token
 
     token = create_inference_token("user-1")
     with pytest.raises(AuthenticationError):

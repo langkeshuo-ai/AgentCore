@@ -12,8 +12,7 @@ from agentcore.runtime.coordination.session import (
     active_coordination,
     clear_active_coordination,
 )
-from agentcore.runtime.runs import RunPhase
-from agentcore.runtime.runs.types import RunState
+from agentcore.runtime.runs.types import RunPhase, RunState
 from tests.delegate.conftest import Provider, ctx, tool
 
 
@@ -28,7 +27,7 @@ async def test_second_delegate_seed_keeps_failed_node_failed(monkeypatch):
             return RunState(phase=RunPhase.FAILED, error="boom", content="", error_retryable=False)
         return RunState(phase=RunPhase.COMPLETED, content=f"{spec.role}_OUT")
 
-    monkeypatch.setattr("agentcore.runtime.runs.build_agent_executor", lambda **kw: _exec)
+    monkeypatch.setattr("agentcore.runtime.runs.executor.build_agent_executor", lambda **kw: _exec)
     t = tool(Provider([]))
     first = await t.execute(
         {
@@ -74,7 +73,7 @@ async def test_second_delegate_seed_omits_yielded_untouched_tail(monkeypatch):
             )
         return RunState(phase=RunPhase.COMPLETED, content=f"{spec.role}_OUT")
 
-    monkeypatch.setattr("agentcore.runtime.runs.build_agent_executor", lambda **kw: _exec)
+    monkeypatch.setattr("agentcore.runtime.runs.executor.build_agent_executor", lambda **kw: _exec)
     t = tool(Provider([]))
     first = await t.execute(
         {

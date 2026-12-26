@@ -6,7 +6,8 @@ import asyncio
 
 import pytest
 
-from agentcore.runtime.runs import RunSession, RunSpec
+from agentcore.runtime.runs.session import RunSession
+from agentcore.runtime.runs.types import RunSpec
 from agentcore.runtime.session_persistence import SessionRosterWriter
 
 

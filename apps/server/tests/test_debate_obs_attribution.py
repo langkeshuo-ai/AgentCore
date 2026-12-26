@@ -142,9 +142,9 @@ async def test_next_round_emits_completed_log(monkeypatch):
         await asyncio.sleep(0.01)
         return RunState(phase=RunPhase.COMPLETED, content="新论点", transcript=[])
 
-    import agentcore.runtime.runs as runs_mod
+    import agentcore.runtime.runs.executor as runs_executor
 
-    monkeypatch.setattr(runs_mod, "continue_run", _fake_continue_run)
+    monkeypatch.setattr(runs_executor, "continue_run", _fake_continue_run)
 
     config = DebateConfig(
         motion="X?",

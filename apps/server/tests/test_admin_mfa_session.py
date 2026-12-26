@@ -9,11 +9,12 @@ from starlette.requests import Request
 from agentcore.api.dependencies import get_current_admin
 from agentcore.config import settings
 from agentcore.core.errors import MfaRequiredError, MfaSetupRequiredError
-from agentcore.security import (
+from agentcore.security.tokens import (
     create_access_token,
+    create_mfa_pending_token,
     decode_access_token_mfa_verified,
+    decode_mfa_pending_token,
 )
-from agentcore.security.tokens import create_mfa_pending_token, decode_mfa_pending_token
 
 
 def _request(*, mfa_verified: bool) -> Request:
@@ -90,7 +91,7 @@ def test_mfa_pending_token_is_not_access_with_mfa_claim():
     assert user_id == "u1" and aud == "admin" and persist is True
     # Pending tokens are a different type; access decoder must refuse them.
     from agentcore.core.errors import AuthenticationError
-    from agentcore.security import decode_access_token
+    from agentcore.security.tokens import decode_access_token
 
     with pytest.raises(AuthenticationError):
         decode_access_token(pending)

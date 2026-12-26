@@ -48,8 +48,8 @@ from agentcore.core.errors import NotFoundError
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from agentcore.admin import AdminService
-    from agentcore.auth import AuthService
+    from agentcore.admin.service import AdminService
+    from agentcore.auth.service import AuthService
     from agentcore.db.repositories import (
         ConversationRepository,
         ConversationShareRepository,

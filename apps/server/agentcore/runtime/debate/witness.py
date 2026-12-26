@@ -415,7 +415,9 @@ def make_witness_runner(
         focus: str,
         questions: dict[str, list[str]],
     ) -> list[WitnessExamExchange]:
-        from agentcore.runtime.runs import RunPhase, continue_run, resolve_max_parallel
+        from agentcore.runtime.runs.concurrency import resolve_max_parallel
+        from agentcore.runtime.runs.executor import continue_run
+        from agentcore.runtime.runs.types import RunPhase
 
         def _emit_unexamined(*, reason: str) -> None:
             """可观测：本轮质询未点名任何证人（席位保持待命/收场后未传唤）。"""

@@ -341,7 +341,7 @@ async def test_salvage_no_dag_writes_incomplete_interrupted(monkeypatch):
         lambda: _FakeSession(),
     )
     monkeypatch.setattr(
-        "agentcore.conversation.store.get_cloud_store",
+        "agentcore.conversation.store.cloud.get_cloud_store",
         lambda: _Store(),
     )
 

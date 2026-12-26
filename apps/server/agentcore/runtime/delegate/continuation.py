@@ -200,7 +200,7 @@ async def run_continuation(
     approval_gate: Any,
 ) -> RunState:
     """执行带现场续派：校验 → continue_run → 提交 session → 计入续派账。"""
-    from agentcore.runtime.runs import continue_run
+    from agentcore.runtime.runs.executor import continue_run
 
     assert spec.continue_from_run_id
     try:
@@ -365,7 +365,7 @@ def register_completed_session(
         return None
     if tool._session_store.get(run_id) is not None:
         return None
-    from agentcore.runtime.runs import RunSession
+    from agentcore.runtime.runs.session import RunSession
 
     recall = 0
     if author_sessions is not None and run_id in author_sessions:

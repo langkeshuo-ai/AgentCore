@@ -7,7 +7,7 @@ token rather than one the fixture quietly fixed up.
 
 from agentcore.core.error_codes import ErrorCode
 from agentcore.middleware.csrf import CSRF_HEADER
-from agentcore.security import sign_csrf_token
+from agentcore.security.csrf import sign_csrf_token
 from tests.integration.conftest import client_platform_headers, register_and_login
 
 _PW = "password123"

@@ -74,10 +74,9 @@ logger = get_logger(__name__)
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from agentcore.auth import AuthService, TokenPair
     from agentcore.auth.email_service import EmailAuthService
     from agentcore.auth.mfa import AdminMfaService
-    from agentcore.auth.service import SessionMeta
+    from agentcore.auth.service import AuthService, SessionMeta, TokenPair
     from agentcore.db.models import User
     from agentcore.db.repositories import (
         ConversationRepository,

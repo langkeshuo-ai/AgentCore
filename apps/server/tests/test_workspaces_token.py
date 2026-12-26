@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from agentcore.core.errors import AuthenticationError
-from agentcore.security import (
+from agentcore.security.tokens import (
     create_access_token,
     create_account_token,
     create_folders_token,

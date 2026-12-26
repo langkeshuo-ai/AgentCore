@@ -28,7 +28,7 @@ from pathlib import Path
 
 from agentcore.core.types import ToolFace  # noqa: F401 — parity with engine-facts harness
 from agentcore.llm.provider.protocol import LLMChunk, LLMMessage, ToolCallDelta
-from agentcore.runtime.engine import react_loop
+from agentcore.runtime.engine.loop import react_loop
 from agentcore.runtime.events import EventSink
 from agentcore.runtime.facts import TurnFactLog, TurnStartedFact, current_fact_log
 from agentcore.runtime.interaction import InteractionRegistry

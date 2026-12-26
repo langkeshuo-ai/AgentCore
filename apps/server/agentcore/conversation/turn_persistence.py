@@ -20,8 +20,8 @@ from agentcore.conversation.store import (
     MESSAGE_STATUS_FAILED,
     MESSAGE_STATUS_INCOMPLETE,
     MESSAGE_STATUS_RUNNING,
-    get_cloud_store,
 )
+from agentcore.conversation.store.cloud import get_cloud_store
 from agentcore.core.logging import get_logger
 from agentcore.llm.resolve import LLMCredentials
 from agentcore.runtime.events import (

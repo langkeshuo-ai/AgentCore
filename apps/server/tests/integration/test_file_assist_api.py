@@ -17,7 +17,7 @@ from agentcore.db.repositories import (
     ConversationRepository,
     CostEventRepository,
 )
-from agentcore.llm import LLMResponse
+from agentcore.llm.provider.protocol import LLMResponse
 from agentcore.llm.provider_service import LlmProviderService
 from tests.integration.conftest import register_and_login
 

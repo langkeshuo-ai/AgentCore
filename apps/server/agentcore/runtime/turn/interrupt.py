@@ -27,8 +27,9 @@ from agentcore.runtime.events.stream_checkpointer import (
     CHANNEL_CAPTAIN_CONTENT,
     CHANNEL_CAPTAIN_REASONING,
 )
-from agentcore.runtime.journal import journal_entries_from_display_runs, persist_turn_journal
+from agentcore.runtime.journal import journal_entries_from_display_runs
 from agentcore.runtime.journal.entries import KIND_TURN_END
+from agentcore.runtime.journal.persist import persist_turn_journal
 
 logger = get_logger(__name__)
 
@@ -389,7 +390,7 @@ async def close_turn_interrupted(
         seg_content = ""
         seg_reasoning = ""
         if load_stream_state:
-            from agentcore.conversation.store import get_cloud_store
+            from agentcore.conversation.store.cloud import get_cloud_store
 
             segments = await get_cloud_store().list_stream_segments(turn_id=message_id)
             by_ch = {s["channel"]: s.get("text") or "" for s in segments}
@@ -478,7 +479,7 @@ async def close_turn_interrupted(
                 )
 
         with contextlib.suppress(Exception):
-            from agentcore.conversation.store import get_cloud_store
+            from agentcore.conversation.store.cloud import get_cloud_store
 
             await get_cloud_store().clear_stream_segments(turn_id=message_id)
 

@@ -42,8 +42,8 @@ from agentcore.db.repositories import (
 from agentcore.db.repositories.chat import OFFICIAL_CHAT_ID, OFFICIAL_CHAT_TITLE
 from agentcore.main import app
 from agentcore.middleware.csrf import CSRF_HEADER
-from agentcore.security import hash_password
 from agentcore.security.keys import KeyEncryptor
+from agentcore.security.passwords import hash_password
 
 _TEST_MFA_SECRET = "JBSWY3DPEHPK3PXP"
 _MASTER_KEY = "ab" * 32

@@ -39,7 +39,8 @@ from agentcore.runtime.pipeline.settle import (
     salvage_failed_captain,
     salvage_pipeline_exception,
 )
-from agentcore.runtime.runs import RunKind, RunPhase, RunSpec, build_captain_resumer
+from agentcore.runtime.runs.executor import build_captain_resumer
+from agentcore.runtime.runs.types import RunKind, RunPhase, RunSpec
 from agentcore.runtime.session_persistence import SessionRosterWriter, wire_roster_for_turn
 from agentcore.runtime.sessions import SessionLoader, SessionSaver
 from agentcore.runtime.settlement import seed_settlement_dedupe_from_entries

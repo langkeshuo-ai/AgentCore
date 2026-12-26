@@ -12,7 +12,7 @@ from agentcore.config.auth import AuthSettings
 from agentcore.config.workspace import WorkspaceSettings
 from agentcore.core.error_codes import ErrorCode
 from agentcore.core.errors import AuthenticationError, PreviewUnavailableError
-from agentcore.security import (
+from agentcore.security.tokens import (
     create_access_token,
     create_account_token,
     create_folders_token,

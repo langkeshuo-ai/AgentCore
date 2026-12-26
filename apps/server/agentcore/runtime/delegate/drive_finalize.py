@@ -138,7 +138,7 @@ def handle_pending_boundary(
     call_idx: int,
 ) -> ToolResult | None:
     """Supervised boundary yield. None → continue finalize."""
-    from agentcore.runtime.runs import BoundaryReason
+    from agentcore.runtime.runs.scheduler import BoundaryReason
 
     if tool._pending_boundary is None:
         return None
@@ -203,7 +203,8 @@ async def handle_partial_failure(
     call_idx: int,
 ) -> ToolResult | None:
     """Stash plan on THIS-segment FAILED/SKIPPED. None → continue finalize."""
-    from agentcore.runtime.runs import BoundaryReason, RunPhase
+    from agentcore.runtime.runs.scheduler import BoundaryReason
+    from agentcore.runtime.runs.types import RunPhase
 
     # Partial failure: all nodes terminal but some FAILED / SKIPPED — stash the plan so the
     # CEO can replan(add=...) replacement nodes on the SAME DAG (not a fresh delegate).
@@ -332,7 +333,7 @@ async def finalize_successful_drive(
             _collect_graph_source_paths,
         )
         from agentcore.runtime.delegate.graph_integrity import load_source_file_map
-        from agentcore.runtime.runs import RunPhase as _RunPhase
+        from agentcore.runtime.runs.types import RunPhase as _RunPhase
 
         completed = [s for s in results.values() if s.phase is _RunPhase.COMPLETED]
         if _batch_landed_graph_sources(completed):

@@ -18,13 +18,13 @@ from agentcore.runtime.coordination.session import (
     current_execution_id,
     set_active_coordination,
 )
-from agentcore.runtime.engine import react_loop
 from agentcore.runtime.engine.governance import (
     apply_exec_env_dead_retire,
     create_loop_controller,
     is_exec_env_sticky_dead,
     registry_can_execute,
 )
+from agentcore.runtime.engine.loop import react_loop
 from agentcore.runtime.events import EventSink
 from agentcore.runtime.loop_controller.types import EXEC_ENV_TIMEOUT_FAMILY
 from agentcore.tools.protocol import ToolContext, ToolResult, ToolSchema

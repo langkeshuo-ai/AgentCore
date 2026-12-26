@@ -19,7 +19,7 @@ from agentcore.llm.provider.protocol import (
     ToolCallDelta,
     ToolCallFunction,
 )
-from agentcore.runtime.engine import ReactLoopOut, react_loop
+from agentcore.runtime.engine.loop import ReactLoopOut, react_loop
 from agentcore.runtime.engine.tool_exec import execute_tools
 from agentcore.runtime.events import EventSink, EventType, FinishReason
 from agentcore.tools.protocol import ToolContext, ToolResult, ToolSchema

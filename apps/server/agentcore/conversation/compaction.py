@@ -102,7 +102,6 @@ from agentcore.db.repositories import (
     MessageRepository,
     TurnMetricsRepository,
 )
-from agentcore.llm import LLMMessage
 from agentcore.llm.background_failure import (
     declared_recovery_seconds as _declared_recovery_seconds,
 )
@@ -110,6 +109,7 @@ from agentcore.llm.credentials import LLMCredentials
 from agentcore.llm.factory import build_provider
 from agentcore.llm.model_selection import build_selected_request, select_call
 from agentcore.llm.provider.call_budget import complete_within_budget
+from agentcore.llm.provider.protocol import LLMMessage
 from agentcore.llm.resolve import resolve_turn_model as resolve_user_model
 
 logger = get_logger(__name__)

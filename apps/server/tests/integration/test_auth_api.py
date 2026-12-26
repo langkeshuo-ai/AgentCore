@@ -673,7 +673,8 @@ async def test_refresh_token_gc_keeps_active_tips(session_factory, monkeypatch):
     from agentcore.auth.retention import run_refresh_token_retention_sweep
     from agentcore.db.models import RefreshToken
     from agentcore.db.repositories import CredentialsRepository, UserRepository
-    from agentcore.security import hash_password, hash_refresh_token
+    from agentcore.security.passwords import hash_password
+    from agentcore.security.refresh import hash_refresh_token
 
     monkeypatch.setattr(settings, "refresh_token_retention_days", 7)
     monkeypatch.setattr(retention_mod, "async_session_factory", session_factory)

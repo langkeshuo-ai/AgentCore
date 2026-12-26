@@ -11,7 +11,7 @@ from pathlib import Path
 from agentcore.config import settings
 from agentcore.core.types import ToolApproval, ToolFace
 from agentcore.llm.provider.protocol import LLMChunk, LLMMessage, ToolCall, ToolCallFunction
-from agentcore.runtime.engine import react_loop
+from agentcore.runtime.engine.loop import react_loop
 from agentcore.runtime.engine.round import build_request_window
 from agentcore.runtime.engine.tool_clear import (
     EXEC_OUTPUT_CLEAR_TOOLS,

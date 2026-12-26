@@ -8,7 +8,7 @@ Citation markers (``[n]`` / ``#rN``) do **not** rework the chat bubble.
 from pathlib import Path
 
 from agentcore.llm.provider.protocol import LLMChunk, LLMMessage
-from agentcore.runtime.engine import ReactLoopOut, react_loop
+from agentcore.runtime.engine.loop import ReactLoopOut, react_loop
 from agentcore.runtime.events import EventSink, EventType
 from agentcore.tools.protocol import ToolContext
 from agentcore.tools.registry import ToolRegistry

@@ -11,8 +11,8 @@ from typing import Any
 
 from agentcore.core.types import ToolFace
 from agentcore.llm.provider.protocol import LLMChunk, LLMMessage, ToolCallDelta
-from agentcore.runtime.engine import ReactLoopOut, react_loop
 from agentcore.runtime.engine.escalation_gate import apply_escalation_gate
+from agentcore.runtime.engine.loop import ReactLoopOut, react_loop
 from agentcore.runtime.events import EventSink, EventType
 from agentcore.runtime.loop_controller import ToolAttempt
 from agentcore.tools.protocol import ToolContext, ToolResult, ToolSchema

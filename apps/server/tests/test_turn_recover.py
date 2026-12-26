@@ -15,10 +15,10 @@ from agentcore.llm.provider.protocol import LLMMessage, ToolCall, ToolCallFuncti
 from agentcore.runtime.checkpoints import CheckpointDecision
 from agentcore.runtime.events import EventSink
 from agentcore.runtime.recover import recover_turn
-from agentcore.runtime.runs import RunPlan, RunSpec
+from agentcore.runtime.runs.plan import RunPlan
 from agentcore.runtime.runs.redrive_sites import ResumeKind, current_resume_hints
 from agentcore.runtime.runs.serialize import plan_snapshot_fact, plan_to_json, run_final_fact
-from agentcore.runtime.runs.types import RunPhase, RunState
+from agentcore.runtime.runs.types import RunPhase, RunSpec, RunState
 from agentcore.runtime.turn.state import TurnState
 from agentcore.tools.protocol import ToolResult
 

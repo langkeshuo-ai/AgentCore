@@ -20,15 +20,11 @@ from agentcore.llm.provider.protocol import (
     ToolCallFunction,
 )
 from agentcore.runtime.events import EventSink, EventType
-from agentcore.runtime.runs import (
-    RunPhase,
-    RunSession,
-    RunSpec,
-    build_agent_executor,
-    build_run_plan,
-    continue_run,
-)
+from agentcore.runtime.runs.builder import build_run_plan
+from agentcore.runtime.runs.executor import build_agent_executor, continue_run
 from agentcore.runtime.runs.plan import RunPlan
+from agentcore.runtime.runs.session import RunSession
+from agentcore.runtime.runs.types import RunPhase, RunSpec
 from agentcore.runtime.sessions import SessionStore
 from agentcore.runtime.terminal import RUN_CLOSE_EVENT_TYPES
 from agentcore.tools.protocol import ToolContext, ToolResult, ToolSchema
@@ -112,7 +108,7 @@ def _executor(plan: RunPlan, provider: _ContentProvider, sink: EventSink):
 
 async def _make_session(provider: _ContentProvider, *, run_id: str = "t_1") -> RunSession:
     """Run one worker through the executor and snapshot it as a RunSession."""
-    from agentcore.runtime.runs import WaveScheduler
+    from agentcore.runtime.runs.wave import WaveScheduler
 
     plan, _ = build_run_plan(
         [{"role": "A", "task": "做A"}], id_prefix="t", parent_run_id="CEO"

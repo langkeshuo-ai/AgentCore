@@ -18,12 +18,12 @@ from agentcore.runtime.coordination.session import (
     clear_active_coordination,
     set_active_coordination,
 )
-from agentcore.runtime.engine import react_loop
 from agentcore.runtime.engine.governance import (
     apply_workspace_channel_dead_retire,
     create_loop_controller,
     is_workspace_channel_sticky_dead,
 )
+from agentcore.runtime.engine.loop import react_loop
 from agentcore.runtime.events import EventSink
 from agentcore.runtime.interaction import InteractionRegistry
 from agentcore.runtime.loop_controller import LoopController, ToolAttempt

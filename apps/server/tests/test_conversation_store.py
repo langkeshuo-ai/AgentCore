@@ -9,8 +9,8 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy.exc import IntegrityError
 
-from agentcore.conversation.store import CloudStore, get_cloud_store
 from agentcore.conversation.store import cloud as cloud_mod
+from agentcore.conversation.store.cloud import CloudStore, get_cloud_store
 from agentcore.conversation.store.merge import (
     MESSAGE_STATUS_COMPLETE,
     MESSAGE_STATUS_FAILED,

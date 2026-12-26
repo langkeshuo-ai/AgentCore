@@ -21,7 +21,8 @@ from agentcore.config import settings
 from agentcore.core.error_codes import ErrorCode
 from agentcore.core.types import ToolEffect, ToolFace
 from agentcore.llm.provider.protocol import LLMChunk, LLMMessage, TokenUsage, ToolCallDelta
-from agentcore.runtime.engine import ReactLoopOut, react_loop, resolve_tool_timeout
+from agentcore.runtime.engine import resolve_tool_timeout
+from agentcore.runtime.engine.loop import ReactLoopOut, react_loop
 from agentcore.runtime.events import EventSink, EventType, FinishReason, SSEEvent
 from agentcore.tools.protocol import ToolContext, ToolResult, ToolSchema
 from agentcore.tools.registry import ToolRegistry

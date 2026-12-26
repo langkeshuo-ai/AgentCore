@@ -25,7 +25,7 @@ from agentcore.runtime.coordination.session import (
     release_turn_coordination,
     set_active_coordination,
 )
-from agentcore.runtime.runs import build_run_plan
+from agentcore.runtime.runs.builder import build_run_plan
 from agentcore.runtime.runs.types import RunPhase, RunState
 from tests.delegate.conftest import Provider, ctx, tool
 
@@ -170,7 +170,7 @@ async def test_coordinate_cancelled_posts_terminal_to_wake_host(monkeypatch):
 
     from agentcore.runtime.coordination.host import _background_drive
     from agentcore.runtime.coordination.session import CoordinationEventKind
-    from agentcore.runtime.runs import build_run_plan
+    from agentcore.runtime.runs.builder import build_run_plan
 
     # Package exports shadow submodule name ``drive`` — load via importlib.
     drive_mod = importlib.import_module("agentcore.runtime.delegate.drive")
@@ -220,7 +220,7 @@ async def test_soft_stop_cancel_skips_all_completed_wake(monkeypatch):
 
     from agentcore.runtime.coordination.host import _background_drive
     from agentcore.runtime.coordination.session import CoordinationEventKind
-    from agentcore.runtime.runs import build_run_plan
+    from agentcore.runtime.runs.builder import build_run_plan
 
     drive_mod = importlib.import_module("agentcore.runtime.delegate.drive")
 
@@ -270,7 +270,7 @@ async def test_background_drive_exception_posts_drive_cancelled(monkeypatch):
 
     from agentcore.runtime.coordination.host import _background_drive
     from agentcore.runtime.coordination.session import CoordinationEventKind
-    from agentcore.runtime.runs import build_run_plan
+    from agentcore.runtime.runs.builder import build_run_plan
 
     drive_mod = importlib.import_module("agentcore.runtime.delegate.drive")
 
@@ -317,7 +317,7 @@ async def test_background_drive_logs_contract_failure(monkeypatch):
     from agentcore.core.types import ToolEffect
     from agentcore.runtime.coordination.host import _background_drive
     from agentcore.runtime.coordination.session import CoordinationEventKind
-    from agentcore.runtime.runs import build_run_plan
+    from agentcore.runtime.runs.builder import build_run_plan
     from agentcore.tools.protocol import ToolResult
 
     drive_mod = importlib.import_module("agentcore.runtime.delegate.drive")

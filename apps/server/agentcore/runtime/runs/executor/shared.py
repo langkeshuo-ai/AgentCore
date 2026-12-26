@@ -11,7 +11,7 @@ from agentcore.llm.pricing import calculate_cost
 from agentcore.llm.profiles import ProfileParams
 from agentcore.llm.provider.protocol import LLMMessage, LLMProvider, TokenUsage
 from agentcore.runtime.approvals import ApprovalGate
-from agentcore.runtime.engine import ReactLoopOut, react_loop
+from agentcore.runtime.engine.loop import ReactLoopOut, react_loop
 from agentcore.runtime.events import (
     EventSink,
     FinishReason,

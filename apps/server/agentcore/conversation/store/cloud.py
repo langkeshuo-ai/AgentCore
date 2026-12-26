@@ -61,11 +61,11 @@ from agentcore.runtime.journal import (
     ensure_cancelled_turn_end,
     ensure_turn_end,
     journal_entries_from_display_runs,
-    persist_turn_journal,
 )
 from agentcore.runtime.journal.pending_interactions import (
     append_unrecorded_hot_orphan_facts,
 )
+from agentcore.runtime.journal.persist import persist_turn_journal
 from agentcore.runtime.turn.outcome import coerce_produced_outcome
 from agentcore.workspace.protocol import WorkspaceBackend
 from agentcore.workspace.snapshots import create_snapshot

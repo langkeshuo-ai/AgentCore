@@ -15,13 +15,13 @@ from agentcore.middleware.csrf import (
     issue_csrf_token,
     issue_csrf_token_for_cookie_session,
 )
-from agentcore.security import (
+from agentcore.security.csrf import (
     CsrfRejectReason,
-    create_access_token,
     csrf_reject_reason,
     sign_csrf_token,
     verify_csrf_token,
 )
+from agentcore.security.tokens import create_access_token
 from tests.conftest import LogSpy
 
 

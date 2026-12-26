@@ -237,7 +237,7 @@ _RUNTIME_CONVERSATION_ALLOWLIST: frozenset[tuple[str, str]] = frozenset(
         ("resolve/attachment_conversation.py", "agentcore.conversation.log_export"),
         ("turn/complete_log.py", "agentcore.conversation.turn_stats"),
         ("turn/delivery.py", "agentcore.conversation.midflight_persist"),
-        ("turn/interrupt.py", "agentcore.conversation.store"),
+        ("turn/interrupt.py", "agentcore.conversation.store.cloud"),
     }
 )
 

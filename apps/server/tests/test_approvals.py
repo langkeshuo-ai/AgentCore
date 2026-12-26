@@ -26,7 +26,7 @@ from agentcore.runtime.approvals import (
     ApprovalGate,
     tool_call_requires_approval,
 )
-from agentcore.runtime.engine import react_loop
+from agentcore.runtime.engine.loop import react_loop
 from agentcore.runtime.events import EventSink, EventType, SSEEvent
 from agentcore.runtime.interaction import InteractionKind, InteractionRegistry
 from agentcore.tools.builtin import (

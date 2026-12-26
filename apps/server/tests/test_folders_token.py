@@ -23,7 +23,7 @@ from agentcore.runtime.delegate.target_desktop import (
     TargetDesktopError,
     load_target_folder_binding,
 )
-from agentcore.security import (
+from agentcore.security.tokens import (
     create_access_token,
     create_account_token,
     create_folders_token,

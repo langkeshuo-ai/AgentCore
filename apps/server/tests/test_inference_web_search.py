@@ -25,8 +25,11 @@ from agentcore.llm.credentials import (
     INFERENCE_TRACE_HEADER,
 )
 from agentcore.main import app
-from agentcore.security import create_access_token, create_inference_token
-from agentcore.security.tokens import decode_inference_token
+from agentcore.security.tokens import (
+    create_access_token,
+    create_inference_token,
+    decode_inference_token,
+)
 from agentcore.tools.builtin.web.search_backend import SearchResult
 
 pytestmark = pytest.mark.anyio

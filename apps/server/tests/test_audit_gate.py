@@ -14,10 +14,10 @@ from agentcore.core.types import ToolEffect, ToolFace
 from agentcore.llm.profiles import ProfileParams
 from agentcore.llm.provider.protocol import LLMChunk, LLMMessage, ToolCallDelta
 from agentcore.runtime.captain_profile import apply_captain_max_rounds
-from agentcore.runtime.engine import react_loop
 from agentcore.runtime.engine.governance import (
     coordination_injection_has_all_completed,
 )
+from agentcore.runtime.engine.loop import react_loop
 from agentcore.runtime.events import EventSink
 from agentcore.tools.protocol import ToolContext, ToolResult, ToolSchema
 from agentcore.tools.registry import ToolRegistry

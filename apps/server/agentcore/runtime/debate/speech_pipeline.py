@@ -25,7 +25,7 @@ from agentcore.runtime.debate.evidence_ledger import (
     extract_ledger_ids,
     format_evidence_ledger_hint,
 )
-from agentcore.runtime.engine import ReactLoopOut, react_loop
+from agentcore.runtime.engine.loop import ReactLoopOut, react_loop
 from agentcore.runtime.engine.stream import stream_llm_round
 from agentcore.runtime.events import (
     EventSink,

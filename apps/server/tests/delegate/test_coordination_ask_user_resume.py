@@ -42,9 +42,9 @@ from agentcore.runtime.coordination.wait import await_coordination_injection
 from agentcore.runtime.events import EventSink, EventType
 from agentcore.runtime.facts import FactKind, LlmCallFact, RoundBoundaryFact, TurnStartedFact
 from agentcore.runtime.pipeline.resume import settle_resumed_suspension
-from agentcore.runtime.runs import RunPlan, RunSpec
+from agentcore.runtime.runs.plan import RunPlan
 from agentcore.runtime.runs.serialize import plan_snapshot_fact, run_final_fact
-from agentcore.runtime.runs.types import RunPhase, RunState
+from agentcore.runtime.runs.types import RunPhase, RunSpec, RunState
 from agentcore.runtime.suspension import AskUserSuspension, suspension_from_json
 from agentcore.tools.builtin.delegate import DelegateTool
 from agentcore.tools.protocol import ToolContext, ToolEffect

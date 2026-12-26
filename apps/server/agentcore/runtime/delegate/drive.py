@@ -476,7 +476,9 @@ async def _drive_body(
     # Nested depth≥1 never enters coordination declare — hand off lead-declared
     # paths to child artifacts before workers write (C3 ownership · parent_run_id).
     from agentcore.runtime.coordination.append_guard import declare_nested_drive_artifacts
-    from agentcore.runtime.runs import BatchMetrics, WaveScheduler, resolve_max_parallel
+    from agentcore.runtime.runs.concurrency import resolve_max_parallel
+    from agentcore.runtime.runs.types import BatchMetrics
+    from agentcore.runtime.runs.wave import WaveScheduler
 
     declare_nested_drive_artifacts(tool, plan, execution_id=execution_id)
 

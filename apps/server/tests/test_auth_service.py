@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from agentcore.auth import AuthService
+from agentcore.auth.service import AuthService
 from agentcore.config import settings
 from agentcore.core.errors import (
     AccountLockedError,
@@ -17,11 +17,11 @@ from agentcore.core.errors import (
     wire_moments,
 )
 from agentcore.core.types import new_id
-from agentcore.security import (
+from agentcore.security.refresh import hash_refresh_token
+from agentcore.security.tokens import (
     decode_access_token,
     decode_access_token_claims,
     decode_access_token_mfa_verified,
-    hash_refresh_token,
 )
 
 _PW = "password123"
@@ -871,7 +871,7 @@ async def test_delete_account_unknown_user_raises_not_found():
 
 
 async def test_access_token_carries_fam_claim():
-    from agentcore.security import decode_access_token_family
+    from agentcore.security.tokens import decode_access_token_family
 
     svc, *_ = _make()
     await svc.register(username="fam1", password=_PW)
@@ -889,7 +889,7 @@ async def test_list_sessions_marks_current_and_aggregates():
     await svc.register(username="sess1", password=_PW)
     user, pair_a = await _do_login(svc, username="sess1", password=_PW)
     _, pair_b = await _do_login(svc, username="sess1", password=_PW)
-    from agentcore.security import decode_access_token_family
+    from agentcore.security.tokens import decode_access_token_family
 
     fam_b = decode_access_token_family(pair_b.access_token)
     sessions = await svc.list_sessions(user_id=user.user_id, current_family=fam_b)
@@ -902,7 +902,7 @@ async def test_revoke_session_kills_refresh():
     svc, *_ = _make()
     await svc.register(username="sess2", password=_PW)
     user, pair = await _do_login(svc, username="sess2", password=_PW)
-    from agentcore.security import decode_access_token_family
+    from agentcore.security.tokens import decode_access_token_family
 
     fam = decode_access_token_family(pair.access_token)
     assert fam
@@ -917,7 +917,7 @@ async def test_revoke_session_foreign_family_404():
     await svc.register(username="oth", password=_PW)
     owner, _ = await _do_login(svc, username="own", password=_PW)
     _, other_pair = await _do_login(svc, username="oth", password=_PW)
-    from agentcore.security import decode_access_token_family
+    from agentcore.security.tokens import decode_access_token_family
 
     other_fam = decode_access_token_family(other_pair.access_token)
     with pytest.raises(NotFoundError):
@@ -929,7 +929,7 @@ async def test_revoke_other_sessions_keeps_current():
     await svc.register(username="sess3", password=_PW)
     user, pair_a = await _do_login(svc, username="sess3", password=_PW)
     _, pair_b = await _do_login(svc, username="sess3", password=_PW)
-    from agentcore.security import decode_access_token_family
+    from agentcore.security.tokens import decode_access_token_family
 
     fam_b = decode_access_token_family(pair_b.access_token)
     await svc.revoke_other_sessions(user_id=user.user_id, current_family=fam_b)
@@ -961,7 +961,7 @@ async def test_family_absolute_max_admin_hours(monkeypatch):
     )
     svc, users, creds, tokens = _make()
     admin = await users.create(username="admmax", display_name="A", role="admin")
-    from agentcore.security import hash_password
+    from agentcore.security.passwords import hash_password
 
     await creds.create(user_id=admin.user_id, password_hash=hash_password(_PW))
     _, pair = await _do_login(
@@ -1083,11 +1083,8 @@ def _make_admin_with_mfa(*, enrolled: bool = True):
 
 
 async def test_complete_mfa_login_sets_mfa_claim_on_access_token():
-    from agentcore.security import (
-        create_mfa_pending_token,
-        decode_access_token_mfa_verified,
-        hash_password,
-    )
+    from agentcore.security.passwords import hash_password
+    from agentcore.security.tokens import create_mfa_pending_token, decode_access_token_mfa_verified
 
     svc, users, creds, *_ = _make_admin_with_mfa(enrolled=True)
     admin = await users.create(username="mfaadm", display_name="A", role="admin")
@@ -1099,7 +1096,8 @@ async def test_complete_mfa_login_sets_mfa_claim_on_access_token():
 
 
 async def test_mfa_pending_carries_persist_session_false():
-    from agentcore.security import create_mfa_pending_token, hash_password
+    from agentcore.security.passwords import hash_password
+    from agentcore.security.tokens import create_mfa_pending_token
 
     svc, users, creds, tokens, _mfa = _make_admin_with_mfa(enrolled=True)
     admin = await users.create(username="mfaephem", display_name="A", role="admin")
@@ -1114,7 +1112,8 @@ async def test_mfa_pending_carries_persist_session_false():
 
 
 async def test_admin_password_login_without_mfa_claim_when_not_enrolled(monkeypatch):
-    from agentcore.security import decode_access_token_mfa_verified, hash_password
+    from agentcore.security.passwords import hash_password
+    from agentcore.security.tokens import decode_access_token_mfa_verified
 
     monkeypatch.setattr(
         "agentcore.auth.service.settings.admin_mfa_required", True
@@ -1129,11 +1128,8 @@ async def test_admin_password_login_without_mfa_claim_when_not_enrolled(monkeypa
 
 
 async def test_refresh_propagates_mfa_claim_for_enrolled_admin():
-    from agentcore.security import (
-        create_mfa_pending_token,
-        decode_access_token_mfa_verified,
-        hash_password,
-    )
+    from agentcore.security.passwords import hash_password
+    from agentcore.security.tokens import create_mfa_pending_token, decode_access_token_mfa_verified
 
     svc, users, creds, *_ = _make_admin_with_mfa(enrolled=True)
     admin = await users.create(username="refadm", display_name="A", role="admin")

@@ -20,7 +20,7 @@ import pytest
 
 from agentcore.core.types import ToolEffect, ToolFace
 from agentcore.llm.provider.protocol import LLMChunk, LLMMessage, ToolCallDelta
-from agentcore.runtime.engine import ReactLoopOut, react_loop
+from agentcore.runtime.engine.loop import ReactLoopOut, react_loop
 from agentcore.runtime.events import EventSink
 from agentcore.runtime.runs.timeout_hard import (
     HardTimeoutPhase,

@@ -18,10 +18,10 @@ from agentcore.llm.provider.protocol import (
     ToolCallDelta,
     ToolCallFunction,
 )
-from agentcore.runtime.engine import react_loop
 from agentcore.runtime.engine.debate_commitment import (
     user_selected_debate_form,
 )
+from agentcore.runtime.engine.loop import react_loop
 from agentcore.runtime.events import EventSink
 from agentcore.tools.protocol import ToolContext, ToolResult, ToolSchema
 from agentcore.tools.registry import ToolRegistry

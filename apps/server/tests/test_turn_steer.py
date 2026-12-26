@@ -8,7 +8,7 @@ from dataclasses import replace
 import pytest
 
 from agentcore.llm.provider.protocol import LLMChunk, LLMMessage, ToolCallDelta
-from agentcore.runtime.engine import react_loop
+from agentcore.runtime.engine.loop import react_loop
 from agentcore.runtime.events import EventSink, EventType
 from agentcore.runtime.turn.queue import new_queued_turn, turn_queue
 from agentcore.runtime.turn.runs import turn_runs

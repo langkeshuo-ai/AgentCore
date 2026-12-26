@@ -152,7 +152,7 @@ async def test_generate_title_reraise_llm_auth_error():
 
 async def test_generate_title_falls_back_on_truncated_json_body():
     """Empty/half JSON after length-truncation → user-message prefix, never `{\"title`."""
-    from agentcore.llm import LLMResponse
+    from agentcore.llm.provider.protocol import LLMResponse
 
     class _FragProvider:
         async def complete(self, _request):

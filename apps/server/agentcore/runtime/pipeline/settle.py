@@ -28,7 +28,7 @@ from agentcore.runtime.facts import TurnFactLog, TurnPausedFact, record_turn_fac
 from agentcore.runtime.journal.entries import attach_journal_error_type
 from agentcore.runtime.ledger_channel import emit_turn_evidence_ledger
 from agentcore.runtime.pipeline.finalize import _journal_entries_for_turn
-from agentcore.runtime.runs import RunPhase
+from agentcore.runtime.runs.types import RunPhase
 from agentcore.runtime.turn.ceo_continue import (
     is_ceo_rate_limit_pause,
     mark_host_turn_paused,

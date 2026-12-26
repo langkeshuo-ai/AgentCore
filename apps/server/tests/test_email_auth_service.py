@@ -10,7 +10,7 @@ from agentcore.config import settings
 from agentcore.core.errors import AuthorizationError, ValidationError
 from agentcore.core.types import new_id
 from agentcore.mail.sender import EmailSendError
-from agentcore.security import hash_password, verify_password
+from agentcore.security.passwords import hash_password, verify_password
 from tests.test_auth_service import FakeCredentials, FakeRefreshTokens, FakeUsers
 
 _PW = "password123"

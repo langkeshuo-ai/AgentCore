@@ -29,9 +29,8 @@ Run 关帧事件是**有意不同的集合**（格：product ⊂ stream-flush �
 专门的中止收口（user stop / lease salvage）仍看 ``runtime.turn.interrupt``，
 不要把它的 ``CANCELLED|INTERRUPTED`` 当成通用「回合终态」。
 
-``RunPhase`` / ``TERMINAL_PHASES`` are lazy: this module sits on the EventSink
-import path, and ``runtime.runs`` package init would otherwise cycle through
-approvals → events → sink → here.
+``RunPhase`` / ``TERMINAL_PHASES`` live in ``agentcore.runtime.runs.types``;
+this module sits on the EventSink import path and must not import them eagerly.
 """
 
 from __future__ import annotations
@@ -123,14 +122,6 @@ def is_gate_pause_finish(finish_reason: object) -> bool:
     """True when the stream closed as a gate pause (outcome stays ``None``)."""
     raw = getattr(finish_reason, "value", finish_reason)
     return raw == FinishReason.PAUSED.value
-
-
-def __getattr__(name: str) -> Any:
-    if name in {"TERMINAL_PHASES", "RunPhase"}:
-        from agentcore.runtime.runs.types import TERMINAL_PHASES, RunPhase
-
-        return TERMINAL_PHASES if name == "TERMINAL_PHASES" else RunPhase
-    raise AttributeError(f"module {__name__!r} has no attribute {name}")
 
 
 __all__ = [

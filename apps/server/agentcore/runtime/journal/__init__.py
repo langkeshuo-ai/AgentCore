@@ -53,25 +53,9 @@ __all__ = [
     "last_turn_end_finish",
     "list_retained_event_types",
     "slim_runs_payload",
-    "TurnJournalWriter",
-    "current_journal_writer",
-    "persist_turn_journal",
     "plan_from_journal",
     "runs_from_entries",
     "team_batch_from_entries",
     "runs_from_entries_cached",
     "window_from_journal",
 ]
-
-
-def __getattr__(name: str):
-    """Lazy DB-backed journal helpers — keep sidecar import closure free of sqlalchemy."""
-    if name in ("TurnJournalWriter", "current_journal_writer"):
-        from .writer import TurnJournalWriter, current_journal_writer
-
-        return TurnJournalWriter if name == "TurnJournalWriter" else current_journal_writer
-    if name == "persist_turn_journal":
-        from .persist import persist_turn_journal
-
-        return persist_turn_journal
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

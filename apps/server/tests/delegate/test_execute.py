@@ -218,13 +218,13 @@ async def test_single_worker_deep_deliverable_skips_auto_light(monkeypatch):
 
 async def test_explicit_light_with_file_deliverable_kept_for_repair(monkeypatch):
     """显式 light + requires_files/artifacts → 保留 light（修码快修）；不再缩 max_rounds。"""
-    import agentcore.runtime.runs as runs_mod
+    import agentcore.runtime.runs.builder as runs_builder
 
     spy = LogSpy()
     monkeypatch.setattr(delegate_tool_mod, "logger", spy)
     monkeypatch.setattr(delegate_prelude_mod, "logger", spy)
     captured: dict = {}
-    real_build = runs_mod.build_run_plan
+    real_build = runs_builder.build_run_plan
 
     def _capture_build(*args, **kwargs):
         plan, errors = real_build(*args, **kwargs)
@@ -232,7 +232,7 @@ async def test_explicit_light_with_file_deliverable_kept_for_repair(monkeypatch)
         captured["max_rounds"] = plan.nodes[0].max_rounds if plan.nodes else None
         return plan, errors
 
-    monkeypatch.setattr(runs_mod, "build_run_plan", _capture_build)
+    monkeypatch.setattr(runs_builder, "build_run_plan", _capture_build)
     t = tool(Provider(["OUT"]))
     await t.execute(
         {
@@ -316,7 +316,7 @@ async def test_multi_worker_does_not_emit_note_events(monkeypatch):
         captured["keys"] = set(kwargs)
         return _exec
 
-    monkeypatch.setattr("agentcore.runtime.runs.build_agent_executor", _capture_build)
+    monkeypatch.setattr("agentcore.runtime.runs.executor.build_agent_executor", _capture_build)
     sink = EventSink()
     t = tool(Provider([]), sink=sink)
     result = await t.execute(
@@ -342,7 +342,7 @@ async def test_team_brief_parses_without_materializing_notes(monkeypatch):
         return RunState(phase=RunPhase.COMPLETED, content="OK")
 
     monkeypatch.setattr(
-        "agentcore.runtime.runs.build_agent_executor", lambda **kwargs: _exec
+        "agentcore.runtime.runs.executor.build_agent_executor", lambda **kwargs: _exec
     )
     sink = EventSink()
     t = tool(Provider([]), sink=sink)

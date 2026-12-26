@@ -18,7 +18,7 @@ from agentcore.runtime.context.workspace_context import build_workspace_context
 from agentcore.runtime.delegate.completion import (
     execution_capability_warning,
 )
-from agentcore.runtime.runs import build_run_plan
+from agentcore.runtime.runs.builder import build_run_plan
 from agentcore.runtime.sandbox_approval import (
     ExecutionApprovalPosture,
     execution_approval_posture,

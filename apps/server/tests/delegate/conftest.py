@@ -226,7 +226,7 @@ def capture_gate(monkeypatch) -> dict:
 
         return _exec
 
-    monkeypatch.setattr("agentcore.runtime.runs.build_agent_executor", fake_build)
+    monkeypatch.setattr("agentcore.runtime.runs.executor.build_agent_executor", fake_build)
     return captured
 
 
@@ -346,7 +346,7 @@ def scope_tool(provider: ScopeProvider | DepProvider) -> DelegateTool:
 
 
 def resume_plan(prefix: str = "del_resume"):
-    from agentcore.runtime.runs import build_run_plan
+    from agentcore.runtime.runs.builder import build_run_plan
 
     plan, errors = build_run_plan(
         CKPT_DAG,

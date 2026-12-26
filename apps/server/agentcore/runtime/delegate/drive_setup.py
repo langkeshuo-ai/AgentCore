@@ -55,7 +55,7 @@ def build_drive_executor(
     session: Any,
 ) -> Callable[[RunSpec, dict], Awaitable[RunState]]:
     """Cold agent executor wrapped with continuation + optional coordination timeouts."""
-    from agentcore.runtime.runs import build_agent_executor
+    from agentcore.runtime.runs.executor import build_agent_executor
     from agentcore.runtime.suspension import turn_evidence_ledger as _turn_ledger_var
 
     cold_executor = build_agent_executor(

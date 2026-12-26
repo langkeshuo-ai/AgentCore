@@ -11,8 +11,9 @@ from agentcore.auth.mfa import AdminMfaService
 from agentcore.auth.service import AuthService, _subject_hash
 from agentcore.config import settings
 from agentcore.core.errors import AuthenticationError
-from agentcore.security import create_mfa_pending_token, hash_password
 from agentcore.security.keys import KeyEncryptor
+from agentcore.security.passwords import hash_password
+from agentcore.security.tokens import create_mfa_pending_token
 from tests.conftest import LogSpy
 from tests.test_auth_service import (
     _PW,

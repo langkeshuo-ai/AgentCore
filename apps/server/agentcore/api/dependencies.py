@@ -19,10 +19,10 @@ from agentcore.core.errors import (
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from agentcore.admin import AdminService
-    from agentcore.auth import AuthService
+    from agentcore.admin.service import AdminService
     from agentcore.auth.email_service import EmailAuthService
     from agentcore.auth.mfa import AdminMfaService
+    from agentcore.auth.service import AuthService
     from agentcore.db.models import User
     from agentcore.db.repositories import (
         AdminAuditRepository,
@@ -144,7 +144,7 @@ def get_admin_mfa_service(
 
 def get_admin_service(session: AsyncSession = Depends(get_db)) -> AdminService:
     """Build the admin account-management service (用户管理) on the request session."""
-    from agentcore.admin import AdminService
+    from agentcore.admin.service import AdminService
     from agentcore.db.repositories import UserRepository
 
     return AdminService(users=UserRepository(session))
@@ -333,7 +333,7 @@ def get_auth_service(
     mfa: AdminMfaService = Depends(get_admin_mfa_service),
 ) -> AuthService:
     """Build AuthService with all repos bound to one request session."""
-    from agentcore.auth import AuthService
+    from agentcore.auth.service import AuthService
     from agentcore.db.repositories import (
         CredentialsRepository,
         RefreshTokenRepository,

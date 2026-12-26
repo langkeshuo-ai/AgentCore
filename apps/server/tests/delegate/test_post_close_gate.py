@@ -399,7 +399,7 @@ async def test_drive_coordinated_skips_post_close_reentry_on_empty_roster():
     )
     from agentcore.runtime.delegate.drive import drive_coordinated
     from agentcore.runtime.events import EventSink
-    from agentcore.runtime.runs import build_run_plan
+    from agentcore.runtime.runs.builder import build_run_plan
     from tests.delegate.conftest import tool
     from tests.delegate.test_coordination_secondary_delegate import _SlowWorkers
 

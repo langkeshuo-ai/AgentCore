@@ -227,7 +227,7 @@ async def _persist_delivered_interjection_attachments(
 
     from agentcore.conversation.common import resolve_local_binding
     from agentcore.conversation.turn_backend import build_turn_backend
-    from agentcore.db import async_session_factory
+    from agentcore.db.base import async_session_factory
     from agentcore.db.repositories import ConversationRepository
     from agentcore.workspace.attachments import persist_attachments
 

@@ -7,7 +7,7 @@ so a session loaded from the DB replays the exact context for ``continue_run``.
 
 from agentcore.llm.provider.protocol import LLMMessage, ToolCall, ToolCallFunction
 from agentcore.runtime.journal import completed_from_journal
-from agentcore.runtime.runs import RunPlan, RunSession, RunSpec
+from agentcore.runtime.runs.plan import RunPlan
 from agentcore.runtime.runs.serialize import (
     escalations_from_transcript,
     files_touched_from_transcript,
@@ -23,7 +23,15 @@ from agentcore.runtime.runs.serialize import (
     transcript_from_json,
     transcript_to_json,
 )
-from agentcore.runtime.runs.types import Deliverable, RunKind, RunPhase, RunPolicy, RunState
+from agentcore.runtime.runs.session import RunSession
+from agentcore.runtime.runs.types import (
+    Deliverable,
+    RunKind,
+    RunPhase,
+    RunPolicy,
+    RunSpec,
+    RunState,
+)
 from agentcore.tools.file_products import file_product, with_file_products_marker
 
 

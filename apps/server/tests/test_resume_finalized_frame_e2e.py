@@ -31,7 +31,7 @@ from agentcore.config import settings
 from agentcore.llm.provider.protocol import LLMChunk, LLMMessage, ToolCallDelta
 from agentcore.runtime import pipeline
 from agentcore.runtime.checkpoints import CheckpointDecision
-from agentcore.runtime.engine import ReactLoopOut, react_loop
+from agentcore.runtime.engine.loop import ReactLoopOut, react_loop
 from agentcore.runtime.events import EventSink, FinishReason
 from agentcore.runtime.facts import TurnFactLog, TurnStartedFact, current_fact_log
 from agentcore.runtime.suspension import (

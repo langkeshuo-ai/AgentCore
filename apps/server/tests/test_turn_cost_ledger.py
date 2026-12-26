@@ -684,7 +684,7 @@ async def test_close_turn_interrupted_invokes_cost_reconcile(monkeypatch):
     monkeypatch.setattr(interrupt_mod, "async_session_factory", lambda: _FakeSession())
     monkeypatch.setattr(interrupt_mod, "_reconcile_interrupted_turn_cost", reconcile)
     monkeypatch.setattr(
-        "agentcore.conversation.store.get_cloud_store",
+        "agentcore.conversation.store.cloud.get_cloud_store",
         lambda: _Store(),
     )
     monkeypatch.setattr(

@@ -215,15 +215,12 @@ async def first_round(
     的轮号三者同源于它。写死 1 会让第 N 轮的发言顶掉第 1 轮那格（同 run_id 二次
     ``run_started``），协作图上前一轮发言随之消失。
     """
-    from agentcore.runtime.runs import (
-        BatchMetrics,
-        RunPhase,
-        RunSession,
-        WaveScheduler,
-        build_agent_executor,
-        build_run_plan,
-        resolve_max_parallel,
-    )
+    from agentcore.runtime.runs.builder import build_run_plan
+    from agentcore.runtime.runs.concurrency import resolve_max_parallel
+    from agentcore.runtime.runs.executor import build_agent_executor
+    from agentcore.runtime.runs.session import RunSession
+    from agentcore.runtime.runs.types import BatchMetrics, RunPhase
+    from agentcore.runtime.runs.wave import WaveScheduler
 
     sides = list(sides)
     mat_suffix = f"\n\n{materials}" if (materials or "").strip() else ""
@@ -399,7 +396,9 @@ async def next_round(
     方数线性叠加」。账目 / 留人 / SideTurn 在 gather 收齐后按 ``sides`` 顺序串行回写，与
     串行版的落账次序完全一致（并发只发生在 LLM 调用本身，不碰共享态）。
     """
-    from agentcore.runtime.runs import RunPhase, continue_run, resolve_max_parallel
+    from agentcore.runtime.runs.concurrency import resolve_max_parallel
+    from agentcore.runtime.runs.executor import continue_run
+    from agentcore.runtime.runs.types import RunPhase
 
     sides = list(sides)
     last_round: RoundResult = history[-1] if history else None
@@ -555,7 +554,9 @@ def make_cross_exam_runner(
     共用同一批辩手 session。"""
 
     async def run_cross_exam(*, round_no, focus, sides, turns, questions):  # noqa: ANN001, ARG001
-        from agentcore.runtime.runs import RunPhase, continue_run, resolve_max_parallel
+        from agentcore.runtime.runs.concurrency import resolve_max_parallel
+        from agentcore.runtime.runs.executor import continue_run
+        from agentcore.runtime.runs.types import RunPhase
 
         sides_by_key = {s.key: s for s in sides}
         # 上游不预判（同 next_round）：弹不弹卡交给 tool_exec 收口点。
@@ -761,7 +762,9 @@ def make_closing_runner(
     brief 携带本场材料，启用证据台账 id 闸。未成功立论 / 无 session 的方不参与。"""
 
     async def run_closing(*, sides, rounds):  # noqa: ANN001
-        from agentcore.runtime.runs import RunPhase, continue_run, resolve_max_parallel
+        from agentcore.runtime.runs.concurrency import resolve_max_parallel
+        from agentcore.runtime.runs.executor import continue_run
+        from agentcore.runtime.runs.types import RunPhase
 
         sides = list(sides)
         rounds = list(rounds)

@@ -6,10 +6,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from agentcore.auth import AuthService
+from agentcore.auth.service import AuthService
 from agentcore.config import settings
 from agentcore.db.repositories._base import commit_or_flush
-from agentcore.security import hash_password
+from agentcore.security.passwords import hash_password
 
 _PW = "password123"
 

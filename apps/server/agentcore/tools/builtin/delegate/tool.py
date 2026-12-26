@@ -293,7 +293,7 @@ class DelegateTool:
 
     async def execute(self, arguments: dict[str, Any], context: ToolContext) -> ToolResult:
         from agentcore.llm.turn_auth_dead import credential_source_from_llm
-        from agentcore.runtime.runs import build_run_plan
+        from agentcore.runtime.runs.builder import build_run_plan
 
         prelude = resolve_delegate_prelude(
             arguments,

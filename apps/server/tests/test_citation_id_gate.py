@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from agentcore.llm.provider.protocol import LLMChunk, LLMMessage
-from agentcore.runtime.engine import ReactLoopOut, react_loop
+from agentcore.runtime.engine.loop import ReactLoopOut, react_loop
 from agentcore.runtime.events import EventSink, EventType
 from agentcore.runtime.evidence_ledger import EvidenceLedgerCore
 from agentcore.runtime.facts import TurnPausedFact

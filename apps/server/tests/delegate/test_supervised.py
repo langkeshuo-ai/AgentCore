@@ -3,7 +3,8 @@
 from agentcore.llm.provider.protocol import TokenUsage
 from agentcore.runtime.events import EventSink
 from agentcore.runtime.events.types import EventType, SSEEvent
-from agentcore.runtime.runs import BoundaryReason, RunPhase
+from agentcore.runtime.runs.scheduler import BoundaryReason
+from agentcore.runtime.runs.types import RunPhase
 from agentcore.tools.builtin.replan import ReplanTool
 from tests.delegate.conftest import (
     SCOPE_DAG,
@@ -337,7 +338,7 @@ async def test_partial_failure_stashes_plan_and_replan_add_resumes(monkeypatch):
             return RunState(phase=RunPhase.FAILED, error="boom", content="")
         return RunState(phase=RunPhase.COMPLETED, content=f"{spec.role}_OUT")
 
-    monkeypatch.setattr("agentcore.runtime.runs.build_agent_executor", lambda **kw: _exec)
+    monkeypatch.setattr("agentcore.runtime.runs.executor.build_agent_executor", lambda **kw: _exec)
     t = tool(Provider([]))
     tasks = [
         {"id": "a", "role": "A", "task": "task a"},
@@ -399,7 +400,7 @@ async def test_upstream_contract_fail_skips_synth_until_replaces_replan(monkeypa
             return RunState(phase=RunPhase.COMPLETED, content="synth_OUT")
         return RunState(phase=RunPhase.COMPLETED, content=f"{spec.role}_OUT")
 
-    monkeypatch.setattr("agentcore.runtime.runs.build_agent_executor", lambda **kw: _exec)
+    monkeypatch.setattr("agentcore.runtime.runs.executor.build_agent_executor", lambda **kw: _exec)
     t = tool(Provider([]))
     first = await t.execute(
         {
@@ -448,7 +449,7 @@ async def test_all_success_does_not_stash_supervised(monkeypatch):
     async def _exec(spec, completed):  # noqa: ANN001
         return RunState(phase=RunPhase.COMPLETED, content="OK")
 
-    monkeypatch.setattr("agentcore.runtime.runs.build_agent_executor", lambda **kw: _exec)
+    monkeypatch.setattr("agentcore.runtime.runs.executor.build_agent_executor", lambda **kw: _exec)
     t = tool(Provider([]))
     result = await t.execute(
         {"tasks": [{"id": "a", "role": "A", "task": "task a"}]}, ctx()

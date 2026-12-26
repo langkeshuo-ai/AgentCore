@@ -33,7 +33,7 @@ from agentcore.mail.sender import (
     EmailSender,
     EmailSendError,
 )
-from agentcore.security import hash_password
+from agentcore.security.passwords import hash_password
 
 logger = get_logger(__name__)
 

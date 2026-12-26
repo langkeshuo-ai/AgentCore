@@ -9,7 +9,7 @@ from agentcore.db.repositories import AgentAuditEventRepository, ConversationRep
 from agentcore.runtime.audit.hooks import bind_recorder, on_delegate_plan, on_journal_fact_appended
 from agentcore.runtime.audit.recorder import current_audit_recorder
 from agentcore.runtime.audit_retention import run_audit_retention_sweep
-from agentcore.runtime.runs import build_run_plan
+from agentcore.runtime.runs.builder import build_run_plan
 from tests.integration.conftest import register_and_login
 
 

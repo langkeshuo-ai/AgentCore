@@ -139,9 +139,10 @@ class RedirectController:
         A second redirect on the same author continues from the author session so
         numbering increments (``_rev2``, …) instead of minting a duplicate ``_rev1``.
         """
-        from agentcore.runtime.runs import RunPhase, RunSession, continue_run
+        from agentcore.runtime.runs.executor import continue_run
         from agentcore.runtime.runs.salvage import is_continuable_transcript
-        from agentcore.runtime.runs.types import ContextBlock
+        from agentcore.runtime.runs.session import RunSession
+        from agentcore.runtime.runs.types import ContextBlock, RunPhase
 
         existing = self.author_sessions.get(original.run_id)
         if existing is None and self.tool._session_store is not None:
@@ -231,7 +232,7 @@ class RedirectController:
         return True
 
     def _emit_progress(self, completed: dict[str, RunState]) -> int:
-        from agentcore.runtime.runs import RunPhase
+        from agentcore.runtime.runs.types import RunPhase
 
         done = sum(1 for s in completed.values() if s.phase is RunPhase.COMPLETED)
         # Count successful hot revisions toward progress (they are not plan nodes).
@@ -249,7 +250,7 @@ class RedirectController:
         as ignored (especially solo workers with no sibling completion to re-enter
         on_progress).
         """
-        from agentcore.runtime.runs import RunPhase
+        from agentcore.runtime.runs.types import RunPhase
 
         while True:
             for redir in take_redirects(self.execution_id):
@@ -324,7 +325,8 @@ class RedirectController:
         on_skipped: Callable[..., None],
     ) -> dict[str, RunState]:
         """Post-wave redirect drain + optional cold handoff scheduler pass."""
-        from agentcore.runtime.runs import RunPhase, WaveScheduler
+        from agentcore.runtime.runs.types import RunPhase
+        from agentcore.runtime.runs.wave import WaveScheduler
 
         # Fold successful hot-redirect revisions into the result map (usage / CEO format /
         # session roster). They are not plan nodes — continue_run already emitted their wire.

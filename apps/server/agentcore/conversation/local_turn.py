@@ -7,9 +7,9 @@ from sqlalchemy.exc import IntegrityError
 
 from agentcore.config import settings
 from agentcore.conversation.history import _HARVEST_USER_PREFIX
-from agentcore.conversation.store import MESSAGE_STATUS_RUNNING, get_cloud_store
+from agentcore.conversation.store import MESSAGE_STATUS_RUNNING
 from agentcore.conversation.store import cloud as cloud_store
-from agentcore.conversation.store.cloud import LOCAL_TURN_RECOVERY_PLACEHOLDER
+from agentcore.conversation.store.cloud import LOCAL_TURN_RECOVERY_PLACEHOLDER, get_cloud_store
 from agentcore.conversation.zero_output_rollback import (
     delete_assistant_and_paired_user,
     error_code_from_turn_result,

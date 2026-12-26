@@ -24,9 +24,9 @@ from dataclasses import dataclass
 from typing import Protocol, TypedDict
 
 from agentcore.core.logging import get_logger
-from agentcore.llm import LLMMessage, LLMProvider
 from agentcore.llm.model_selection import build_selected_request, select_call
 from agentcore.llm.provider.call_budget import complete_within_budget
+from agentcore.llm.provider.protocol import LLMMessage, LLMProvider
 
 logger = get_logger(__name__)
 

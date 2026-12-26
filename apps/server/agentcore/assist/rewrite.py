@@ -24,9 +24,9 @@ from agentcore.core.logging import get_logger
 from agentcore.costing import PERSONA_REWRITE, ROLE_ASSIST
 from agentcore.db.models import User
 from agentcore.db.repositories import CostEventRepository
-from agentcore.llm import LLMMessage, LLMProvider
 from agentcore.llm.factory import build_provider
 from agentcore.llm.model_selection import build_selected_request, select_call
+from agentcore.llm.provider.protocol import LLMMessage, LLMProvider
 from agentcore.llm.resolve import resolve_turn_model as resolve_user_model
 
 logger = get_logger(__name__)

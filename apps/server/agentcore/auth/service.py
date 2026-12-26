@@ -44,17 +44,18 @@ from agentcore.db.repositories import (
     RefreshTokenRepository,
     UserRepository,
 )
-from agentcore.security import (
+from agentcore.security.passwords import hash_password, verify_password
+from agentcore.security.refresh import (
+    generate_refresh_token,
+    generate_temp_password,
+    hash_refresh_token,
+)
+from agentcore.security.tokens import (
+    TokenAudience,
     create_access_token,
     create_mfa_pending_token,
     decode_mfa_pending_token,
-    generate_refresh_token,
-    generate_temp_password,
-    hash_password,
-    hash_refresh_token,
-    verify_password,
 )
-from agentcore.security.tokens import TokenAudience
 
 logger = get_logger(__name__)
 

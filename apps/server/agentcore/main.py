@@ -376,7 +376,7 @@ async def lifespan(app: FastAPI):
     # (not just salvage) unfinished workers.
     turn_lease_sweep_task: asyncio.Task | None = None
     if settings.turn_lease_enabled:
-        from agentcore.runtime.leases import run_turn_lease_sweep, turn_lease_sweep_loop
+        from agentcore.runtime.leases.sweeper import run_turn_lease_sweep, turn_lease_sweep_loop
         from agentcore.runtime.recover_hooks import set_crash_delegate_factory
 
         set_crash_delegate_factory(_lazy_crash_delegate_factory)

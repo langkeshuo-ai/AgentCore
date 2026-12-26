@@ -13,22 +13,6 @@ from .segments import join_segments
 from .timeout import resolve_tool_timeout
 
 __all__ = [
-    "ReactLoopOut",
     "join_segments",
-    "react_loop",
     "resolve_tool_timeout",
 ]
-
-
-def __getattr__(name: str):
-    # Lazy: ``loop`` imports ``ApprovalGate`` → ``events`` while ``events`` may still
-    # be initializing (``sink_process`` imports ``tool_channel_redirect`` from this pkg).
-    if name == "ReactLoopOut":
-        from .loop import ReactLoopOut
-
-        return ReactLoopOut
-    if name == "react_loop":
-        from .loop import react_loop
-
-        return react_loop
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

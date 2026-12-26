@@ -144,7 +144,7 @@ def coordination_boundary_hook(
         nodes: list[RunSpec],
         completed: dict[str, RunState],
     ) -> BoundaryOutcome:
-        from agentcore.runtime.runs import BoundaryOutcome, BoundaryReason
+        from agentcore.runtime.runs.scheduler import BoundaryOutcome, BoundaryReason
 
         if reason is BoundaryReason.SCOPE and session.active:
             # Live escalate / completion harvest already queued the signal; here we only

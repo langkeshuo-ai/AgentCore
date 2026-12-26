@@ -51,11 +51,11 @@ async def bootstrap_local_database() -> None:
     except (ValueError, TypeError, AttributeError):
         raise RuntimeError("Local bootstrap state is invalid; data was preserved") from None
 
-    from agentcore.db import async_session_factory
+    from agentcore.db.base import async_session_factory
     from agentcore.db.migration_check import upgrade_local_schema
     from agentcore.db.models import User
     from agentcore.db.repositories import CredentialsRepository, UserRepository
-    from agentcore.security import hash_password
+    from agentcore.security.passwords import hash_password
 
     await upgrade_local_schema()
     async with async_session_factory() as session:

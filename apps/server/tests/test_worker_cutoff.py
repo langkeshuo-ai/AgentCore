@@ -667,7 +667,7 @@ async def test_wind_down_breach_journals_denied_tool(monkeypatch):
     from agentcore.config import settings
     from agentcore.core.types import ToolFace
     from agentcore.llm.provider.protocol import LLMChunk, LLMMessage, ToolCallDelta
-    from agentcore.runtime.engine import react_loop
+    from agentcore.runtime.engine.loop import react_loop
     from agentcore.runtime.events import EventSink
     from agentcore.tools.protocol import ToolContext, ToolResult, ToolSchema
     from agentcore.tools.registry import ToolRegistry
@@ -797,7 +797,7 @@ async def test_single_round_jump_past_soft_still_gets_wind_down(monkeypatch):
     from agentcore.config import settings
     from agentcore.core.types import ToolFace
     from agentcore.llm.provider.protocol import LLMChunk, LLMMessage, ToolCallDelta
-    from agentcore.runtime.engine import react_loop
+    from agentcore.runtime.engine.loop import react_loop
     from agentcore.runtime.events import EventSink
     from agentcore.tools.protocol import ToolContext, ToolResult, ToolSchema
     from agentcore.tools.registry import ToolRegistry

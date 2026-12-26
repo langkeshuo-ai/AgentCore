@@ -76,7 +76,7 @@ def review_summary_text(
 
 def boundary_hook(tool: DelegateTool, plan: RunPlan):
     """Build the WaveScheduler ``on_boundary`` hook for ``plan`` (SCOPE 反应臂)."""
-    from agentcore.runtime.runs import BoundaryOutcome, BoundaryReason
+    from agentcore.runtime.runs.scheduler import BoundaryOutcome, BoundaryReason
 
     async def on_boundary(reason, nodes, completed) -> BoundaryOutcome:
         if reason is BoundaryReason.SCOPE:

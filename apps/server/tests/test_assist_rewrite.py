@@ -12,8 +12,8 @@ from agentcore.assist.rewrite import (
     rewrite_selection,
 )
 from agentcore.core.errors import LLMTimeoutError
-from agentcore.llm import LLMRequest, LLMResponse
 from agentcore.llm.profiles import DEEPSEEK_V4_FLASH, get_profile
+from agentcore.llm.provider.protocol import LLMRequest, LLMResponse
 
 # --- _render_prompt (pure prompt assembly) ---
 

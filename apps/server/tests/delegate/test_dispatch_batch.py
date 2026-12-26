@@ -10,7 +10,8 @@ from agentcore.runtime.delegate.plan_events import plan_event
 from agentcore.runtime.delegate.supervised import apply_replan
 from agentcore.runtime.events.payloads.run import RunPlanPayload
 from agentcore.runtime.journal import plan_from_journal, runs_from_entries
-from agentcore.runtime.runs import RunPlan, build_added_nodes, build_run_plan
+from agentcore.runtime.runs.builder import build_added_nodes, build_run_plan
+from agentcore.runtime.runs.plan import RunPlan
 from agentcore.runtime.runs.serialize import (
     plan_from_json,
     plan_snapshot_fact,

@@ -3,8 +3,8 @@
 import asyncio
 
 import agentcore.memory.conversation_title as title_mod
-from agentcore.llm import LLMRequest, LLMResponse
 from agentcore.llm.profiles import DEEPSEEK_V4_FLASH
+from agentcore.llm.provider.protocol import LLMRequest, LLMResponse
 from agentcore.memory.conversation_title import (
     _TITLE_SYSTEM_PROMPT,
     TITLE_MAX_CHARS,

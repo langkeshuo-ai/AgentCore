@@ -217,7 +217,7 @@ async def test_team_preview_continue_then_arms_coordination():
 
 async def test_leftover_kickoff_frame_skips_hydrate_resume_plan_restores_brief():
     """存量开工卡 from_json 未知 kind；resume_plan 仍可按 kwargs 回灌 team_brief。"""
-    from agentcore.runtime.runs import build_run_plan
+    from agentcore.runtime.runs.builder import build_run_plan
     from agentcore.runtime.suspension import suspension_from_json
 
     clear_active_coordination()

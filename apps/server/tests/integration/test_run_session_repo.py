@@ -17,7 +17,8 @@ from agentcore.db.repositories import RunSessionRepository
 from agentcore.llm.provider.protocol import LLMMessage, ToolCall, ToolCallFunction
 from agentcore.runtime import session_persistence as persist_mod
 from agentcore.runtime import session_retention as retention_mod
-from agentcore.runtime.runs import RunSession, RunSpec
+from agentcore.runtime.runs.session import RunSession
+from agentcore.runtime.runs.types import RunSpec
 
 
 async def _own(session_factory, cid: str) -> None:

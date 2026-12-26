@@ -335,16 +335,16 @@ async def test_debater_crash_does_not_sink_the_whole_wave(tmp_path, monkeypatch)
 
     默认 gather 会让第一个异常掀翻整波、再冲出 Moderator.run 把前面所有轮次一起带走。
     """
-    import agentcore.runtime.runs as runs_mod
+    import agentcore.runtime.runs.executor as runs_executor
 
-    real_continue = runs_mod.continue_run
+    real_continue = runs_executor.continue_run
 
     async def _crashing_continue(*, continuation_run_id, **kwargs):  # noqa: ANN003
         if continuation_run_id.endswith("_r2_pro"):
             raise RuntimeError("gateway boom")
         return await real_continue(continuation_run_id=continuation_run_id, **kwargs)
 
-    monkeypatch.setattr(runs_mod, "continue_run", _crashing_continue)
+    monkeypatch.setattr(runs_executor, "continue_run", _crashing_continue)
 
     llm = _DebateLLM(converge_at=2)
     sink = EventSink()

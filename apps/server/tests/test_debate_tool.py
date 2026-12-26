@@ -1031,7 +1031,7 @@ def test_side_model_injected_as_route_key_when_triple_set():
 
 def test_debater_task_empty_side_uses_turn_main_not_worker():
     """Worker≠main 时：空 side → task.model = turn 主模型。"""
-    from agentcore.runtime.runs import build_run_plan
+    from agentcore.runtime.runs.builder import build_run_plan
 
     sides, err = parse_sides(
         [
@@ -1137,7 +1137,7 @@ def test_debate_start_omits_debater_tools_allowlist():
     import inspect
 
     from agentcore.runtime.resolve.prepare import _assemble_ceo_toolset
-    from agentcore.runtime.runs import build_run_plan
+    from agentcore.runtime.runs.builder import build_run_plan
     from agentcore.tools.builtin import build_worker_registry
 
     assert "DebateTool" in inspect.getsource(_assemble_ceo_toolset)
@@ -1263,7 +1263,7 @@ async def test_workers_gated_in_local_mode(monkeypatch):
 
         return _exec
 
-    monkeypatch.setattr("agentcore.runtime.runs.build_agent_executor", fake_build)
+    monkeypatch.setattr("agentcore.runtime.runs.executor.build_agent_executor", fake_build)
     gate = _gate()
     tool = _tool(_DebateLLM(converge_at=1), ctx=_ctx(backend=_LocalBackend()), approval_gate=gate)
     await tool.execute(

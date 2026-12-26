@@ -789,7 +789,7 @@ async def test_repeated_salvage_skips_body_upsert(monkeypatch):
     monkeypatch.setattr(interrupt_mod, "TurnJournalRepository", _JournalRepo)
     monkeypatch.setattr(interrupt_mod, "async_session_factory", lambda: _FakeSession())
     monkeypatch.setattr(
-        "agentcore.conversation.store.get_cloud_store",
+        "agentcore.conversation.store.cloud.get_cloud_store",
         lambda: _Store(),
     )
     monkeypatch.setattr(
@@ -859,7 +859,7 @@ async def test_close_turn_interrupted_load_stream_state_merges_body_content(monk
     monkeypatch.setattr(interrupt_mod, "TurnJournalRepository", _JournalRepo)
     monkeypatch.setattr(interrupt_mod, "async_session_factory", lambda: _FakeSession())
     monkeypatch.setattr(
-        "agentcore.conversation.store.get_cloud_store",
+        "agentcore.conversation.store.cloud.get_cloud_store",
         lambda: _Store(),
     )
     monkeypatch.setattr(
@@ -948,7 +948,7 @@ async def test_close_turn_interrupted_ensures_turn_end_when_merge_persist_drops_
     monkeypatch.setattr(interrupt_mod, "async_session_factory", lambda: _FakeSession())
     monkeypatch.setattr(interrupt_mod, "persist_turn_journal", _persist_noop)
     monkeypatch.setattr(
-        "agentcore.conversation.store.get_cloud_store",
+        "agentcore.conversation.store.cloud.get_cloud_store",
         lambda: _Store(),
     )
     monkeypatch.setattr(
@@ -1021,7 +1021,7 @@ async def test_close_turn_interrupted_orphans_hot_after_persist(monkeypatch):
         interrupt_mod, "_reconcile_interrupted_turn_cost", AsyncMock(return_value=None)
     )
     monkeypatch.setattr(
-        "agentcore.conversation.store.get_cloud_store",
+        "agentcore.conversation.store.cloud.get_cloud_store",
         lambda: _Store(),
     )
     monkeypatch.setattr(

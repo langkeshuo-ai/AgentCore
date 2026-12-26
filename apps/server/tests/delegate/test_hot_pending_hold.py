@@ -198,7 +198,7 @@ async def test_drive_cancelled_not_posted_while_hot_pending(monkeypatch):
     drive_mod = importlib.import_module("agentcore.runtime.delegate.drive")
     cid = "conv-hold-drive"
     _pending_approval(monkeypatch, cid, tool_name="write")
-    from agentcore.runtime.runs import build_run_plan
+    from agentcore.runtime.runs.builder import build_run_plan
 
     plan, errors = build_run_plan(
         [{"role": "研究员", "task": "做A"}, {"role": "写手", "task": "做B"}]

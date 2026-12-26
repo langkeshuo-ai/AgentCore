@@ -14,7 +14,7 @@ import pytest
 from agentcore.core.types import ToolEffect, ToolFace
 from agentcore.llm.provider.protocol import LLMChunk, LLMMessage, ToolCallDelta
 from agentcore.runtime.citations import annotate_ledger_ids, normalize_citation_url
-from agentcore.runtime.engine import ReactLoopOut, react_loop
+from agentcore.runtime.engine.loop import ReactLoopOut, react_loop
 from agentcore.runtime.events import EventSink
 from agentcore.runtime.evidence_ledger import EvidenceLedgerCore
 from agentcore.tools.protocol import ToolContext, ToolResult, ToolSchema

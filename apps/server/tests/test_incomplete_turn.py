@@ -218,7 +218,7 @@ async def test_persist_incomplete_writes_cancelled_message(monkeypatch):
     monkeypatch.setattr(interrupt_mod, "async_session_factory", lambda: FakeSessionCM())
     monkeypatch.setattr(interrupt_mod, "persist_turn_journal", fake_journal)
     monkeypatch.setattr(
-        "agentcore.conversation.store.get_cloud_store",
+        "agentcore.conversation.store.cloud.get_cloud_store",
         lambda: _Store(),
     )
 
@@ -285,7 +285,7 @@ async def test_persist_incomplete_keeps_streamed_reply(monkeypatch):
     monkeypatch.setattr(interrupt_mod, "async_session_factory", lambda: FakeSessionCM())
     monkeypatch.setattr(interrupt_mod, "persist_turn_journal", fake_journal)
     monkeypatch.setattr(
-        "agentcore.conversation.store.get_cloud_store",
+        "agentcore.conversation.store.cloud.get_cloud_store",
         lambda: _Store(),
     )
 

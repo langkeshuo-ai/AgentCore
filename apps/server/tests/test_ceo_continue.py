@@ -190,8 +190,8 @@ async def test_list_and_load_paused_skip_ceo_continue(monkeypatch):
 
 @pytest.mark.anyio
 async def test_finalize_cloud_ceo_pause_writes_metrics_and_lock(monkeypatch):
-    from agentcore.conversation.store import CloudStore
     from agentcore.conversation.store import cloud as cloud_mod
+    from agentcore.conversation.store.cloud import CloudStore
     from agentcore.conversation.store.merge import MESSAGE_STATUS_RUNNING
 
     upserted: dict[str, Any] = {}
@@ -293,8 +293,8 @@ async def test_finalize_cloud_ceo_pause_writes_metrics_and_lock(monkeypatch):
 
 @pytest.mark.anyio
 async def test_finalize_cloud_gate_pause_does_not_save_continue_lock(monkeypatch):
-    from agentcore.conversation.store import CloudStore
     from agentcore.conversation.store import cloud as cloud_mod
+    from agentcore.conversation.store.cloud import CloudStore
 
     locks: list[dict[str, Any]] = []
 

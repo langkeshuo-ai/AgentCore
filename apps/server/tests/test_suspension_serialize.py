@@ -14,7 +14,7 @@ tests assert they DON'T survive to_json.
 import pytest
 
 from agentcore.llm.provider.protocol import LLMMessage, ToolCall, ToolCallFunction
-from agentcore.runtime.runs import RunPhase, RunPlan, RunSpec, RunState
+from agentcore.runtime.runs.plan import RunPlan
 from agentcore.runtime.runs.serialize import (
     plan_from_json,
     plan_to_json,
@@ -23,6 +23,7 @@ from agentcore.runtime.runs.serialize import (
     state_map_to_json,
     state_to_json,
 )
+from agentcore.runtime.runs.types import RunPhase, RunSpec, RunState
 from agentcore.runtime.suspension import (
     AskUserSuspension,
     SuspensionKind,

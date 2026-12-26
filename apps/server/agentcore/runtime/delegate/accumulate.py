@@ -42,7 +42,8 @@ def register_sessions(tool: DelegateTool, plan: RunPlan, results: dict) -> list:
     """
     if tool._session_store is None:
         return []
-    from agentcore.runtime.runs import RunPhase, RunSession
+    from agentcore.runtime.runs.session import RunSession
+    from agentcore.runtime.runs.types import RunPhase
 
     registered = []
     for node in plan.nodes:

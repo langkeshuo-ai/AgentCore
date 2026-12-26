@@ -16,7 +16,7 @@ _DUMMY_CODE_HASH: str | None = None
 def _dummy_code_hash() -> str:
     global _DUMMY_CODE_HASH
     if _DUMMY_CODE_HASH is None:
-        from agentcore.security import hash_password
+        from agentcore.security.passwords import hash_password
 
         _DUMMY_CODE_HASH = hash_password("000000")
     return _DUMMY_CODE_HASH
@@ -27,14 +27,14 @@ def generate_email_code() -> str:
 
 
 def hash_email_code(code: str) -> str:
-    from agentcore.security import hash_password
+    from agentcore.security.passwords import hash_password
 
     return hash_password(code)
 
 
 def verify_email_code(code: str, stored_hash: str | None) -> bool:
     """Compare ``code`` to a stored hash, or to a dummy hash when none exists."""
-    from agentcore.security import verify_password
+    from agentcore.security.passwords import verify_password
 
     return verify_password(code, stored_hash or _dummy_code_hash())
 

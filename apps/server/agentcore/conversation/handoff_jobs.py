@@ -21,7 +21,7 @@ from agentcore.db.repositories import (
 from agentcore.llm.resolve import LLMCredentials, resolve_user_llm_credentials
 from agentcore.observability.cost_log import log_cost_recorded
 from agentcore.runtime.events import EventSink, error_event, handoff_job_started
-from agentcore.runtime.journal import persist_turn_journal
+from agentcore.runtime.journal.persist import persist_turn_journal
 from agentcore.runtime.pipeline import run_chat_pipeline
 from agentcore.runtime.turn.snapshot import ConversationSnapshot
 from agentcore.workspace.handoff import snapshot_local

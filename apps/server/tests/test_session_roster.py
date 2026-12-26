@@ -10,7 +10,8 @@ import time
 import pytest
 
 from agentcore.llm.provider.protocol import LLMMessage
-from agentcore.runtime.runs import RunSession, RunSpec
+from agentcore.runtime.runs.session import RunSession
+from agentcore.runtime.runs.types import RunSpec
 from agentcore.runtime.sessions import (
     SessionRegistry,
     SessionStore,

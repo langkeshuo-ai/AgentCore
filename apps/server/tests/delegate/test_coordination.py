@@ -965,7 +965,7 @@ async def test_coordination_scope_boundary_proceeds():
     clear_active_coordination()
     from agentcore.runtime.coordination.bridge import coordination_boundary_hook
     from agentcore.runtime.coordination.session import set_active_coordination
-    from agentcore.runtime.runs import BoundaryOutcome, BoundaryReason
+    from agentcore.runtime.runs.scheduler import BoundaryOutcome, BoundaryReason
     from agentcore.runtime.runs.types import RunPhase, RunSpec, RunState
 
     session = CoordinationSession(execution_id="exec-scope", total_workers=2)
@@ -998,7 +998,7 @@ async def test_coordinate_react_loop_e2e(monkeypatch):
     import agentcore.runtime.coordination.wait as coord_wait
     from agentcore.llm.provider.protocol import LLMChunk, LLMMessage, ToolCallDelta
     from agentcore.runtime.coordination.session import current_execution_id
-    from agentcore.runtime.engine import react_loop
+    from agentcore.runtime.engine.loop import react_loop
     from agentcore.tools.builtin.delegate import DelegateTool
     from agentcore.tools.protocol import ToolContext
     from agentcore.tools.registry import ToolRegistry
@@ -1150,7 +1150,7 @@ async def test_captain_silent_listen_rounds_do_not_trip_empty_ladder(monkeypatch
         current_execution_id,
         set_active_coordination,
     )
-    from agentcore.runtime.engine import ReactLoopOut, react_loop
+    from agentcore.runtime.engine.loop import ReactLoopOut, react_loop
     from agentcore.runtime.events import FinishReason
     from agentcore.tools.protocol import ToolContext
     from agentcore.tools.registry import ToolRegistry
@@ -1332,7 +1332,7 @@ async def test_coordination_mid_batch_ignores_checkpoint_after():
         CoordinationSession,
         set_active_coordination,
     )
-    from agentcore.runtime.runs import build_run_plan
+    from agentcore.runtime.runs.builder import build_run_plan
     from tests.delegate.conftest import CKPT_DAG, tool_durable
 
     clear_active_coordination()
@@ -2302,7 +2302,7 @@ async def test_partial_failure_wakes_ceo_wait_promptly(monkeypatch):
             return RunState(phase=RunPhase.FAILED, error="boom", content="")
         return RunState(phase=RunPhase.COMPLETED, content=f"{spec.role}_OK")
 
-    monkeypatch.setattr("agentcore.runtime.runs.build_agent_executor", lambda **kw: _exec)
+    monkeypatch.setattr("agentcore.runtime.runs.executor.build_agent_executor", lambda **kw: _exec)
     clear_active_coordination()
     t = tool(Provider([]))
     result = await t.execute(

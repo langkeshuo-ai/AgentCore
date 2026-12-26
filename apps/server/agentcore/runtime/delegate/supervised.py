@@ -116,8 +116,8 @@ async def apply_replan(
     through the same seat/artifact admit + ``declare_plan_artifacts`` path as append
     merge (auto-``replaces`` → ``transfer_all_from``).
     """
-    from agentcore.runtime.runs import RunOrigin, build_added_nodes
-    from agentcore.runtime.runs.builder import _apply_sibling_summaries
+    from agentcore.runtime.runs.builder import _apply_sibling_summaries, build_added_nodes
+    from agentcore.runtime.runs.types import RunOrigin
 
     adds_list = list(adds or [])
     gap_errors = _gap_fill_add_errors(adds_list, completed)
@@ -370,7 +370,7 @@ async def finalize_stopped(
     from agentcore.runtime.delegate.ceo_format import build_ceo_synthesis
     from agentcore.runtime.delegate.nesting import absorb_children
     from agentcore.runtime.events import run_skipped
-    from agentcore.runtime.runs import RunPhase, RunState
+    from agentcore.runtime.runs.types import RunPhase, RunState
 
     results: dict[str, RunState] = dict(seed_completed)
     for node in plan.nodes:
@@ -430,7 +430,7 @@ def format_boundary_for_ceo(
 
 def format_scope_boundary(plan: RunPlan, results: dict, nodes: list[RunSpec]) -> str:
     """Reactive-arm brief — a finished worker asked the CEO to look at the rest (adjust)."""
-    from agentcore.runtime.runs import RunPhase
+    from agentcore.runtime.runs.types import RunPhase
 
     lines = [
         "## 计划已让出（队员做完自己这份，请看后面的安排）",

@@ -31,8 +31,8 @@ from agentcore.conversation.compaction import (
     _truncate_head_tail,
 )
 from agentcore.conversation.history import _summary_block
-from agentcore.llm import LLMMessage, LLMRequest, LLMResponse
 from agentcore.llm.profiles import DEEPSEEK_V4_FLASH
+from agentcore.llm.provider.protocol import LLMMessage, LLMRequest, LLMResponse
 
 
 class _EmptyJournalRepo:

@@ -8,7 +8,7 @@ from agentcore.db.models import Conversation
 from agentcore.db.repositories import AgentAuditEventRepository
 from agentcore.runtime.audit.hooks import bind_recorder, on_delegate_plan, on_journal_fact_appended
 from agentcore.runtime.audit.recorder import current_audit_recorder
-from agentcore.runtime.runs import build_run_plan
+from agentcore.runtime.runs.builder import build_run_plan
 
 
 @pytest.mark.asyncio
