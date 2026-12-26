@@ -117,9 +117,9 @@ def test_resume_rewrite_explicitly_replaces_via_record() -> None:
     be_src = inspect.getsource(persist_sidecar_journal_best_effort)
     assert "replace=True" in be_src
 
-    from agentcore.conversation.store.cloud import CloudStore
+    from agentcore.conversation.store.cloud import CloudStore, write_turn_core
 
-    local_src = inspect.getsource(CloudStore._finalize_local)
+    local_src = inspect.getsource(CloudStore._finalize_local) + inspect.getsource(write_turn_core)
     assert "replace=True" in local_src
     salvage_src = inspect.getsource(CloudStore.salvage)
     assert "replace=True" not in salvage_src

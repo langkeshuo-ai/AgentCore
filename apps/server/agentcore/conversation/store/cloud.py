@@ -19,20 +19,38 @@ from agentcore.conversation.common import (
     generate_title as mint_title,
 )
 from agentcore.conversation.compaction import schedule_compaction_if_due
-from agentcore.conversation.history import _HARVEST_USER_PREFIX
+from agentcore.conversation.history import _HARVEST_USER_PREFIX  # noqa: F401
+from agentcore.conversation.store.local_finalize import (  # noqa: F401
+    LOCAL_TURN_RECOVERY_PLACEHOLDER,
+    LocalFinalizePlan,
+    LocalTurnFinalizeCommand,
+    LocalTurnFinalizeResult,
+    TurnCoreResult,
+    TurnIdentity,
+    _compose_hardkill_harvest_empty_close,
+    _ensure_structured_run_error,
+    _local_metrics_duration_ms,
+    _local_metrics_error,
+    _local_metrics_status,
+    _merge_run_error_into_journal_entries,
+    _metrics_error_codes,
+    _turn_end_error_fields,
+    _usage_metadata,
+    build_durable_journal,
+    build_local_finalize_plan,
+    merge_content,
+    should_settle_turn,
+)
 from agentcore.conversation.store.merge import (
-    DEFAULT_FAILED_ERROR_MESSAGE,
     MESSAGE_STATUS_COMPLETE,
     MESSAGE_STATUS_FAILED,
     MESSAGE_STATUS_INCOMPLETE,
     MESSAGE_STATUS_RUNNING,
     merge_usage_status,
-    pick_merged_content,
     visible_failed_assistant_content,
 )
 from agentcore.conversation.store.usage_settle import project_message_status
 from agentcore.conversation.turn_stats import turn_worker_stats
-from agentcore.core.error_codes import ErrorCode
 from agentcore.core.logging import get_logger
 from agentcore.core.types import is_uuid_id
 from agentcore.db.base import async_session_factory, telemetry_session_factory
@@ -57,9 +75,7 @@ from agentcore.runtime.events import (
     workspace_snapshot_failed,
 )
 from agentcore.runtime.journal import (
-    KIND_TURN_END,
     ensure_cancelled_turn_end,
-    ensure_turn_end,
     journal_entries_from_display_runs,
 )
 from agentcore.runtime.journal.pending_interactions import (
@@ -71,179 +87,6 @@ from agentcore.workspace.protocol import WorkspaceBackend
 from agentcore.workspace.snapshots import create_snapshot
 
 logger = get_logger(__name__)
-
-_RUN_ERROR_MESSAGE_CAP = 2000
-# Desktop outbox C2 historically filled this to pass min_length=1; must never become
-# a new visible user bubble (ffafc42b · local-turn recovery placeholder).
-LOCAL_TURN_RECOVERY_PLACEHOLDER = "[local-turn recovery]"
-_SKIP_DERIVED_FINISH = frozenset(
-    {
-        FinishReason.PAUSED.value,
-        FinishReason.ERROR.value,
-        FinishReason.CANCELLED.value,
-        FinishReason.INTERRUPTED.value,
-    }
-)
-_INCOMPLETE_FINISH = frozenset(
-    {
-        FinishReason.CANCELLED.value,
-        FinishReason.INTERRUPTED.value,
-    }
-)
-
-
-def _incomplete_body(content: str) -> str:
-    """Streamed captain text only; interrupt chrome is metadata + UI, not body copy.
-
-    Ordinary startTurn empty cancelled stays empty (client synthesizes). Harvest
-    hard-kill fill is :func:`_compose_hardkill_harvest_empty_close` — do not fold
-    that into this helper or every incomplete write-back would gain a sentence.
-    """
-    return (content or "").strip()
-
-
-# Re-export: same object as ``history._HARVEST_USER_PREFIX`` (hard-kill closer).
-# Do not re-literal the prefix here — drift silently disables the empty-close fill.
-
-
-def _compose_hardkill_harvest_empty_close(
-    *,
-    user_message: str,
-    origin: str | None,
-    harvest_kind: str | None = None,
-) -> str:
-    """Honesty note for hard-kill harvest write-back; ``""`` means do not fill.
-
-    Live sidecar salvage stamps ``origin`` / ``harvest_kind`` and already composed
-    (or chose USER_STOP silence). Desktop ``salvageOpen`` after a dead sidecar
-    promotes OPEN→READY interrupted without composing, and ``begin_turn`` never
-    persisted those stamps — that is the only gap this closer fills.
-
-    Regular empty cancelled / interrupted has neither stamp nor the harvest user prefix.
-    """
-    if (origin or "").strip() or (harvest_kind or "").strip():
-        return ""
-    if not (user_message or "").strip().startswith(_HARVEST_USER_PREFIX):
-        return ""
-    from agentcore.runtime.turn.interrupt import empty_close_user_visible
-
-    return empty_close_user_visible("harvest_yield")
-
-
-def _is_synthetic_local_user_message(user_message: str) -> bool:
-    """True when write-back has no real user intent (empty or recovery placeholder)."""
-    text = (user_message or "").strip()
-    return not text or text == LOCAL_TURN_RECOVERY_PLACEHOLDER
-
-
-def _ensure_structured_run_error(
-    *,
-    existing: dict[str, Any] | None = None,
-    error_code: Any = None,
-    error_message: Any = None,
-) -> dict[str, Any]:
-    """Build structured error for FAILED settle journal/usage (never for content).
-
-    Always returns ``code`` + ``message``. When ``existing`` carries a ``context``
-    dict (e.g. BYOK deconfigured), keep it so cold-load / remedy UI can act on it.
-    """
-    code: Any = None
-    message: Any = None
-    if isinstance(existing, dict):
-        code = existing.get("code")
-        message = existing.get("message")
-    code = code or error_code or ErrorCode.PIPELINE_ERROR
-    raw = message if message is not None else error_message
-    text = str(raw).strip() if raw is not None else ""
-    if not text:
-        text = DEFAULT_FAILED_ERROR_MESSAGE
-    out: dict[str, Any] = {"code": str(code), "message": text[:_RUN_ERROR_MESSAGE_CAP]}
-    if isinstance(existing, dict):
-        ctx = existing.get("context")
-        if isinstance(ctx, dict):
-            out["context"] = ctx
-        et = existing.get("error_type")
-        if isinstance(et, str) and et.strip():
-            out["error_type"] = et.strip()
-    return out
-
-
-def _merge_run_error_into_journal_entries(
-    entries: list[dict[str, Any]] | None,
-    run_error: dict[str, Any],
-    *,
-    finish_reason: Any = None,
-) -> list[dict[str, Any]]:
-    """FAILED settle: durable ``turn_end`` must carry structured error.
-
-    Progressive journals may omit ``turn_end`` or ship a partial ``error``. Merge
-    before persist so cold-load cards see code/message; never drop existing fields
-    (including ``context``) when completing a sparse error object.
-    """
-    base: list[dict[str, Any]] = [dict(e) for e in entries] if entries else []
-    turn_end_idx: int | None = None
-    for i in range(len(base) - 1, -1, -1):
-        if (base[i].get("kind") or "") == KIND_TURN_END:
-            turn_end_idx = i
-            break
-
-    if turn_end_idx is None:
-        payload: dict[str, Any] = {"error": dict(run_error)}
-        if finish_reason is not None:
-            payload["finish_reason"] = finish_reason
-        base.append({"kind": KIND_TURN_END, "payload": payload, "ts": None})
-        return base
-
-    entry = dict(base[turn_end_idx])
-    payload = dict(entry.get("payload") or {})
-    existing_err = payload.get("error")
-    if not isinstance(existing_err, dict):
-        payload["error"] = dict(run_error)
-    else:
-        merged = dict(existing_err)
-        for key in ("code", "message"):
-            cur = merged.get(key)
-            missing = (
-                not cur.strip()
-                if isinstance(cur, str)
-                else cur is None or cur == ""
-            )
-            if missing and run_error.get(key) is not None:
-                merged[key] = run_error[key]
-        if "context" not in merged and isinstance(run_error.get("context"), dict):
-            merged["context"] = run_error["context"]
-        if not (isinstance(merged.get("error_type"), str) and merged["error_type"].strip()):
-            incoming_et = run_error.get("error_type")
-            if isinstance(incoming_et, str) and incoming_et.strip():
-                merged["error_type"] = incoming_et.strip()
-        payload["error"] = merged
-    if finish_reason is not None and not payload.get("finish_reason"):
-        payload["finish_reason"] = finish_reason
-    entry["payload"] = payload
-    base[turn_end_idx] = entry
-    return base
-
-
-def _turn_end_error_fields(
-    entries: list[dict[str, Any]] | None,
-) -> tuple[str | None, str | None]:
-    """``(error_code, error_type)`` from the last ``turn_end.error``; logs only."""
-    if not entries:
-        return None, None
-    for i in range(len(entries) - 1, -1, -1):
-        if (entries[i].get("kind") or "") != KIND_TURN_END:
-            continue
-        payload = entries[i].get("payload") or {}
-        err = payload.get("error") if isinstance(payload, dict) else None
-        if not isinstance(err, dict):
-            return None, None
-        code = err.get("code")
-        et = err.get("error_type")
-        code_s = str(code).strip() if code is not None else ""
-        et_s = et.strip() if isinstance(et, str) else ""
-        return (code_s or None, et_s or None)
-    return None, None
-
 
 def _log_local_turn_recorded(
     *,
@@ -285,161 +128,6 @@ async def _project_pause_message_cost(
         trace_id=trace_id,
         refresh=True,
         source="pause",
-    )
-
-
-def _usage_metadata(
-    result: dict,
-    *,
-    status: str,
-    extra: dict | None = None,
-    duration_ms: int | None = None,
-) -> dict:
-    meta: dict[str, Any] = {"status": status}
-    # Absent keys are not a zero meter. Re-pause / terminal resume without a new
-    # CEO round omits them so a later merge cannot wipe the pause snapshot.
-    for key in (
-        "input_tokens",
-        "output_tokens",
-        "reasoning_tokens",
-        "cache_hit_tokens",
-        "cache_miss_tokens",
-        "rounds",
-    ):
-        if key in result and result[key] is not None:
-            meta[key] = int(result[key] or 0)
-    finish = result.get("finish_reason")
-    finish_value = getattr(finish, "value", finish)
-    if finish_value is not None:
-        meta["finish_reason"] = finish_value
-    error_code = result.get("error_code")
-    if error_code:
-        meta["error_code"] = error_code
-    collab = result.get("collab")
-    if collab:
-        meta["collab"] = collab
-    outcome = coerce_produced_outcome(result.get("outcome"))
-    if outcome is not None:
-        meta["outcome"] = outcome
-    # 回合用时：优先 result，其次 finalize 参数（与 turn_metrics / message_end 同锚）。
-    dm = result.get("duration_ms", duration_ms)
-    if dm is not None:
-        meta["duration_ms"] = int(dm)
-    gm = _positive_duration_ms(result.get("generation_ms"))
-    if gm is not None:
-        meta["generation_ms"] = gm
-    ttft = _positive_duration_ms(result.get("ttft_ms"))
-    if ttft is not None:
-        meta["ttft_ms"] = ttft
-    prompt_tokens = int(result.get("prompt_tokens", 0) or 0)
-    if prompt_tokens > 0:
-        # CEO's latest single-request prompt (window fill). Distinct from summed
-        # ``input_tokens``. Same watermark compaction reads off turn_metrics.
-        meta["last_prompt_tokens"] = prompt_tokens
-    if extra:
-        meta.update(extra)
-    return meta
-
-
-def _local_metrics_status(
-    *,
-    is_paused: bool,
-    terminal_status: str,
-    local_outcome: str | None,
-) -> str:
-    """Map local settle facts onto ``turn_metrics.status`` (ok|partial|paused|error)."""
-    if is_paused:
-        return "paused"
-    if terminal_status == MESSAGE_STATUS_FAILED:
-        return "error"
-    if local_outcome in ("ok", "partial", "paused", "error"):
-        return local_outcome
-    return "ok"
-
-
-def _local_metrics_error(run_error: object) -> str | None:
-    if isinstance(run_error, dict):
-        raw = run_error.get("message") or run_error.get("code")
-        return str(raw)[:1000] if raw else None
-    if run_error:
-        return str(run_error)[:1000]
-    return None
-
-
-def _metrics_error_codes(
-    *,
-    run_error: object = None,
-    result: dict[str, Any] | None = None,
-    durable: list[dict[str, Any]] | None = None,
-) -> tuple[str | None, str | None]:
-    """``(error_code, error_type)`` for ``turn_metrics``; investigation only.
-
-    Never invent a code. Prefer structured ``run_error``, then settle
-    ``result``, then last ``turn_end.error`` on the journal.
-    """
-
-    def _code(raw: object) -> str | None:
-        if raw is None:
-            return None
-        text = str(raw).strip()
-        return text[:64] if text else None
-
-    def _type(raw: object) -> str | None:
-        if not isinstance(raw, str):
-            return None
-        text = raw.strip()
-        return text[:128] if text else None
-
-    code: str | None = None
-    error_type: str | None = None
-    if isinstance(run_error, dict):
-        code = _code(run_error.get("code"))
-        error_type = _type(run_error.get("error_type"))
-    if result is not None:
-        if not code:
-            code = _code(result.get("error_code"))
-        if not error_type:
-            error_type = _type(result.get("error_type"))
-        nested = result.get("error")
-        if isinstance(nested, dict):
-            if not code:
-                code = _code(nested.get("code"))
-            if not error_type:
-                error_type = _type(nested.get("error_type"))
-    if durable is not None and (not code or not error_type):
-        jcode, jet = _turn_end_error_fields(durable)
-        if not code:
-            code = _code(jcode)
-        if not error_type:
-            error_type = _type(jet)
-    return code, error_type
-
-
-def _positive_duration_ms(*candidates: object) -> int | None:
-    """First positive int among candidates; None if none (never invent 0)."""
-    for raw in candidates:
-        if raw is None:
-            continue
-        try:
-            n = int(raw)
-        except (TypeError, ValueError):
-            continue
-        if n > 0:
-            return n
-    return None
-
-
-def _local_metrics_duration_ms(
-    runs: dict | None,
-    duration_ms: int | None = None,
-) -> int:
-    """Wall-clock for turn_metrics: first-class field, then runs; else 0."""
-    return (
-        _positive_duration_ms(
-            duration_ms,
-            runs.get("duration_ms") if isinstance(runs, dict) else None,
-        )
-        or 0
     )
 
 
@@ -507,6 +195,396 @@ async def _record_local_turn_metrics(
             turn_id=turn_id,
             error=str(e),
         )
+
+
+async def resolve_turn_identity(
+    session: Any,
+    cmd: LocalTurnFinalizeCommand,
+    plan: LocalFinalizePlan,
+) -> TurnIdentity:
+    """Phase A: resolve user/assistant rows and claim the harvest user row."""
+    msg_repo = MessageRepository(session)
+    # Non-UUID keys (legacy sidecar ``resume-{turn_id}``) miss before
+    # the PG UUID bind so assistant-pairing can run. Do not wait for
+    # asyncpg: it wraps as ``DBAPIError``, not ``DataError``.
+    existing_user = (
+        await msg_repo.get_by_id(cmd.user_message_id, conversation_id=cmd.conversation_id)
+        if is_uuid_id(cmd.user_message_id)
+        else None
+    )
+    if existing_user is not None and getattr(existing_user, "role", None) != "user":
+        existing_user = None
+    existing_assistant = (
+        await msg_repo.get_by_id(cmd.message_id, conversation_id=cmd.conversation_id)
+        if cmd.message_id
+        else None
+    )
+    turn_user = existing_user
+    if turn_user is None and existing_assistant is not None and cmd.message_id:
+        turn_user = await msg_repo.user_message_for_assistant(
+            conversation_id=cmd.conversation_id,
+            assistant_message_id=cmd.message_id,
+        )
+        if turn_user is not None:
+            logger.info(
+                "chat.local_turn_reuse_paired_user",
+                conversation_id=cmd.conversation_id,
+                message_id=cmd.message_id,
+                user_message_id=turn_user.id,
+            )
+    user_msg_id = turn_user.id if turn_user is not None else cmd.user_message_id
+    if turn_user is None:
+        # No real user intent → do not insert a visible recovery/empty user row
+        # (ffafc42b). Still settle assistant/journal below when should_settle.
+        # Covers umid≈message_id dirty samples when content is synthetic.
+        if plan.synthetic_user:
+            logger.info(
+                "chat.local_turn_skip_synthetic_user",
+                conversation_id=cmd.conversation_id,
+                message_id=cmd.message_id,
+                user_message_id=cmd.user_message_id,
+                dirty_umid_collision=plan.dirty_umid_collision,
+            )
+        else:
+            try:
+                user_usage: dict[str, Any] = {}
+                if plan.origin:
+                    user_usage["origin"] = plan.origin
+                if plan.execution_id:
+                    user_usage["execution_id"] = plan.execution_id
+                if plan.harvest_kind:
+                    user_usage["harvest_kind"] = plan.harvest_kind
+                user_msg = await msg_repo.create(
+                    conversation_id=cmd.conversation_id,
+                    role="user",
+                    content=cmd.user_message,
+                    message_id=(
+                        cmd.user_message_id if is_uuid_id(cmd.user_message_id) else None
+                    ),
+                    metadata=user_usage or None,
+                    attachments=plan.stored_atts,
+                    agent_mentions=plan.stored_mentions or None,
+                )
+                user_msg_id = user_msg.id
+            except IntegrityError as exc:
+                if plan.origin == "execution_harvest" and is_execution_harvest_conflict(exc):
+                    from agentcore.runtime.leases.repo import TurnLeaseRepository
+
+                    await session.rollback()
+                    claimed = None
+                    following = None
+                    in_flight = False
+                    repo = MessageRepository(session)
+                    if plan.execution_id:
+                        claimed = await repo.get_execution_harvest_user(
+                            conversation_id=cmd.conversation_id,
+                            execution_id=plan.execution_id,
+                        )
+                    fresh_after = datetime.now(UTC) - timedelta(
+                        seconds=settings.turn_lease_ttl_seconds
+                    )
+                    in_flight = await TurnLeaseRepository(session).exists_fresh_for_conversation(
+                        cmd.conversation_id, after=fresh_after
+                    )
+                    if claimed is not None:
+                        following = await repo.get_first_assistant_after(
+                            conversation_id=cmd.conversation_id,
+                            after=claimed.created_at,
+                            after_id=claimed.id,
+                        )
+                    if claimed is not None:
+                        user_msg_id = claimed.id
+                    following_status = (
+                        following.usage.get("status")
+                        if following is not None and isinstance(following.usage, dict)
+                        else None
+                    )
+                    settled = following_status in {
+                        MESSAGE_STATUS_COMPLETE,
+                        MESSAGE_STATUS_FAILED,
+                        MESSAGE_STATUS_INCOMPLETE,
+                    }
+                    if settled or in_flight:
+                        logger.info(
+                            "chat.local_turn_harvest_idempotent",
+                            conversation_id=cmd.conversation_id,
+                            message_id=cmd.message_id,
+                            execution_id=plan.execution_id,
+                            settled=settled,
+                            in_flight=in_flight,
+                        )
+                        return TurnIdentity(
+                            user_msg_id=user_msg_id,
+                            existing_assistant=existing_assistant,
+                            harvest_noop=True,
+                        )
+                    logger.info(
+                        "chat.local_turn_harvest_claim_continue",
+                        conversation_id=cmd.conversation_id,
+                        message_id=cmd.message_id,
+                        execution_id=plan.execution_id,
+                    )
+                else:
+                    logger.info(
+                        "chat.local_turn_idempotent_race",
+                        conversation_id=cmd.conversation_id,
+                        message_id=cmd.message_id,
+                    )
+                    user_msg_id = cmd.user_message_id
+    return TurnIdentity(user_msg_id=user_msg_id, existing_assistant=existing_assistant)
+
+
+async def write_turn_core(
+    session: Any,
+    cmd: LocalTurnFinalizeCommand,
+    plan: LocalFinalizePlan,
+    identity: TurnIdentity,
+) -> TurnCoreResult:
+    """Phase B: upsert assistant + journal + metrics in one session."""
+    existing = await MessageRepository(session).get_by_id(
+        cmd.message_id, conversation_id=cmd.conversation_id
+    )
+    existing_usage = (existing.usage if existing else None) or {}
+    merged_usage = merge_usage_status(existing_usage, plan.usage_metadata)
+    content = merge_content(
+        existing.content if existing else None,
+        plan.content_to_write,
+        plan.terminal_status,
+    )
+    assistant_msg = await MessageRepository(session).upsert_assistant(
+        conversation_id=cmd.conversation_id,
+        message_id=cmd.message_id,
+        content=content,
+        reasoning_content=cmd.assistant_reasoning,
+        citations=cmd.citations,
+        evidence_ledger=cmd.evidence_ledger,
+        trace_id=cmd.trace_id,
+        metadata=merged_usage,
+        merge=True,
+    )
+    durable = build_durable_journal(cmd, plan)
+    if durable is not None:
+        # Outbox already merge-appended complete / error / cancel.
+        # Writeback records that merged prefix (pause / resume still
+        # need live-band replace so a reused ``turn_id`` overwrites
+        # hang-frame occupancy; higher seqs stay).
+        await persist_turn_journal(
+            session,
+            message_id=assistant_msg.id,
+            conversation_id=cmd.conversation_id,
+            trace_id=cmd.trace_id,
+            entries=durable,
+            replace=True,
+        )
+    prior_usage = (
+        (getattr(identity.existing_assistant, "usage", None) or {})
+        if identity.existing_assistant is not None
+        else {}
+    )
+    prior_paused = bool(prior_usage.get("paused"))
+    await _record_local_turn_metrics(
+        session,
+        turn_id=assistant_msg.id,
+        conversation_id=cmd.conversation_id,
+        user_id=cmd.user_id,
+        trace_id=cmd.trace_id,
+        kind="resume" if prior_paused else "turn",
+        status=_local_metrics_status(
+            is_paused=plan.is_paused,
+            terminal_status=plan.terminal_status,
+            local_outcome=plan.local_outcome,
+        ),
+        finish_reason=plan.finish_value,
+        error=_local_metrics_error(plan.run_error),
+        rounds=cmd.rounds,
+        duration_ms=_local_metrics_duration_ms(
+            cmd.runs if isinstance(cmd.runs, dict) else None,
+            cmd.duration_ms,
+        ),
+        durable=durable,
+        input_tokens=cmd.input_tokens,
+        output_tokens=cmd.output_tokens,
+        prompt_tokens=cmd.prompt_tokens,
+        run_error=plan.run_error,
+    )
+    needs_title = False
+    existing_title = None
+    if not plan.skip_derived:
+        conv = await ConversationRepository(session).get_by_id_unscoped(cmd.conversation_id)
+        needs_title = bool(conv and not conv.title)
+        existing_title = conv.title if conv else None
+    return TurnCoreResult(
+        assistant_message_id=assistant_msg.id,
+        durable=durable,
+        needs_title=needs_title,
+        existing_title=existing_title,
+    )
+
+
+async def post_commit_effects(
+    store: CloudStore,
+    cmd: LocalTurnFinalizeCommand,
+    plan: LocalFinalizePlan,
+    identity: TurnIdentity,
+    core: TurnCoreResult,
+    *,
+    should_settle: bool,
+    noop: bool,
+) -> LocalTurnFinalizeResult:
+    """Phase C: best-effort side effects after the core write commits."""
+    if should_settle:
+        # 时序不变量: local terminal/pause snapshot landed → drop segments.
+        with contextlib.suppress(Exception):
+            await store.clear_stream_segments(turn_id=cmd.message_id)
+        if not plan.is_paused and core.assistant_message_id:
+            from agentcore.runtime.interaction_orphan import (
+                orphan_hot_pending_after_terminal_persist,
+            )
+
+            await orphan_hot_pending_after_terminal_persist(
+                turn_id=core.assistant_message_id,
+                conversation_id=cmd.conversation_id,
+                trace_id=cmd.trace_id,
+            )
+    if plan.skip_derived:
+        if plan.is_paused and core.assistant_message_id:
+            await _project_pause_message_cost(
+                message_id=core.assistant_message_id,
+                conversation_id=cmd.conversation_id,
+                trace_id=cmd.trace_id,
+            )
+        # Mirror cloud: ERROR/CANCELLED still arm compaction; PAUSED does not.
+        if not plan.is_paused:
+            await schedule_compaction_if_due(cmd.conversation_id, cmd.input_tokens)
+        _log_local_turn_recorded(
+            conversation_id=cmd.conversation_id,
+            message_id=cmd.message_id,
+            finish_reason=plan.finish_value,
+            chars=len(plan.content_to_write or ""),
+            rounds=cmd.rounds,
+            durable=core.durable,
+        )
+        return LocalTurnFinalizeResult(
+            user_message_id=identity.user_msg_id,
+            assistant_message_id=core.assistant_message_id,
+            title=None,
+            noop=noop,
+        )
+    needs_title = core.needs_title
+    existing_title = core.existing_title
+    if not should_settle:
+        async with async_session_factory() as session:
+            conv = await ConversationRepository(session).get_by_id_unscoped(cmd.conversation_id)
+            needs_title = bool(conv and not conv.title)
+            existing_title = conv.title if conv else None
+    # Synthetic / empty um has no real user intent — never mint title from it.
+    # Harvest user text is real-looking but system-authored; skip title from it.
+    if plan.synthetic_user or plan.origin == "execution_harvest":
+        needs_title = False
+    # Parallel auto-title (desktop REST) may already be minting — skip write-back
+    # mint to avoid a second LLM call; ``update_title_if_empty`` is the write guard.
+    if needs_title:
+        from agentcore.conversation.common import _title_inflight
+
+        if cmd.conversation_id in _title_inflight:
+            needs_title = False
+    title: str | None = existing_title
+    # 本地收尾同样不因 motion_card 登记推进卡。
+    if needs_title:
+        from agentcore.llm.background_failure import classify_background_llm_failure
+
+        async def _title_runner(credentials: LLMCredentials) -> TitleResult:
+            model = resolve_user_model(credentials)
+            provider = build_provider(credentials, purpose="platform_internal")
+            try:
+                # Align with cloud early mint: first user message only.
+                return await mint_title(
+                    provider=provider,
+                    conversation_id=cmd.conversation_id,
+                    user_message=cmd.user_message,
+                    assistant_reply="",
+                    model=model,
+                )
+            finally:
+                await provider.close()
+
+        try:
+            bg = await run_background_llm(
+                cmd.user_id,
+                purpose="title",
+                runner=_title_runner,
+                conversation_id=cmd.conversation_id,
+            )
+            if isinstance(bg, BackgroundLlmResult) and bg.value is not None:
+                minted = bg.value
+                if minted.degraded_reason or not minted.title.strip():
+                    log_title_degraded(
+                        conversation_id=cmd.conversation_id,
+                        reason=minted.degraded_reason or "empty_model_title",
+                        title_chars=len(minted.title),
+                        persisted=False,
+                    )
+                else:
+                    async with async_session_factory() as session:
+                        updated = await ConversationRepository(session).update_title_if_empty(
+                            cmd.conversation_id, minted.title
+                        )
+                        if updated is not None:
+                            title = updated.title
+                        else:
+                            conv = await ConversationRepository(session).get_by_id_unscoped(
+                                cmd.conversation_id
+                            )
+                            title = conv.title if conv else existing_title
+            elif isinstance(bg, BackgroundLlmSkip):
+                skipped = fallback_title(cmd.user_message)
+                log_title_degraded(
+                    conversation_id=cmd.conversation_id,
+                    reason=f"gate_{bg.reason.value}",
+                    title_chars=len(skipped),
+                    persisted=False,
+                )
+        except Exception as e:
+            reason = classify_background_llm_failure(e)
+            logger.warning(
+                "chat.local_derived_provider_unavailable",
+                conversation_id=cmd.conversation_id,
+                error=str(e),
+                reason=reason,
+            )
+    from agentcore.conversation.auto_delivery import relay_safely
+
+    if identity.user_msg_id and not plan.synthetic_user:
+        await relay_safely(
+            cmd.conversation_id,
+            identity.user_msg_id,
+            "task",
+            session_factory=async_session_factory,
+            user_id=cmd.user_id,
+        )
+    if plan.finish_value == FinishReason.END_TURN.value and core.assistant_message_id:
+        await relay_safely(
+            cmd.conversation_id,
+            core.assistant_message_id,
+            "conclusion",
+            session_factory=async_session_factory,
+            user_id=cmd.user_id,
+        )
+    await schedule_compaction_if_due(cmd.conversation_id, cmd.input_tokens)
+    _log_local_turn_recorded(
+        conversation_id=cmd.conversation_id,
+        message_id=cmd.message_id,
+        finish_reason=plan.finish_value,
+        chars=len(cmd.assistant_content or ""),
+        rounds=cmd.rounds,
+        durable=core.durable,
+    )
+    return LocalTurnFinalizeResult(
+        user_message_id=identity.user_msg_id,
+        assistant_message_id=core.assistant_message_id,
+        title=title,
+        noop=noop,
+    )
 
 
 class CloudStore:
@@ -1237,599 +1315,35 @@ class CloudStore:
             trace_id=trace_id,
         )
 
-    async def _finalize_local(
-        self,
-        *,
-        conversation_id: str,
-        user_id: str,
-        user_message: str,
-        assistant_content: str,
-        assistant_reasoning: str | None = None,
-        citations: list[dict] | None = None,
-        evidence_ledger: list[dict] | None = None,
-        runs: dict | None = None,
-        journal: list[dict] | None = None,
-        user_message_id: str,
-        message_id: str | None = None,
-        input_tokens: int = 0,
-        output_tokens: int = 0,
-        reasoning_tokens: int = 0,
-        cache_hit_tokens: int = 0,
-        cache_miss_tokens: int = 0,
-        rounds: int = 0,
-        duration_ms: int | None = None,
-        generation_ms: int | None = None,
-        ttft_ms: int | None = None,
-        prompt_tokens: int = 0,
-        error_code: str | None = None,
-        collab: dict | None = None,
-        outcome: str | None = None,
-        trace_id: str,
-        finish_reason: str | None = None,
-        llm_credentials: LLMCredentials | None = None,
-        origin: str | None = None,
-        execution_id: str | None = None,
-        harvest_kind: str | None = None,
-        agent_mentions: list[dict] | None = None,
-        attachments: list[dict] | None = None,
-    ) -> dict[str, Any]:
-        """Local write-back via finalize(mode=local): content + status + journal."""
-        origin = (origin or "").strip() or None
-        execution_id = (execution_id or "").strip() or None
-        harvest_kind = (harvest_kind or "").strip() or None
-        from agentcore.core.mentions import to_stored_agent_mentions
-        from agentcore.workspace.attachments import to_stored_metadata
-
-        stored_mentions = to_stored_agent_mentions(agent_mentions)
-        stored_atts = to_stored_metadata(attachments) if attachments else None
-        finish_value = finish_reason
-        is_paused = finish_value == FinishReason.PAUSED.value
-        is_incomplete = finish_value in _INCOMPLETE_FINISH
-        skip_derived = finish_value in _SKIP_DERIVED_FINISH
-
-        synthetic_user = _is_synthetic_local_user_message(user_message)
-        # Observability for the ffafc42b dirty sample (umid keyed as assistant id).
-        dirty_umid_collision = bool(
-            message_id and user_message_id and user_message_id == message_id
-        )
-
+    async def _finalize_local(self, **kwargs: Any) -> dict[str, Any]:
+        """Local write-back via finalize(mode=local): identity → core → post-commit."""
+        cmd = LocalTurnFinalizeCommand(**kwargs)
+        plan = build_local_finalize_plan(cmd)
         async with async_session_factory() as session:
-            msg_repo = MessageRepository(session)
-            # Non-UUID keys (legacy sidecar ``resume-{turn_id}``) miss before
-            # the PG UUID bind so assistant-pairing can run. Do not wait for
-            # asyncpg: it wraps as ``DBAPIError``, not ``DataError``.
-            existing_user = (
-                await msg_repo.get_by_id(
-                    user_message_id, conversation_id=conversation_id
-                )
-                if is_uuid_id(user_message_id)
-                else None
-            )
-            if existing_user is not None and getattr(existing_user, "role", None) != "user":
-                existing_user = None
-            existing_assistant = (
-                await msg_repo.get_by_id(message_id, conversation_id=conversation_id)
-                if message_id
-                else None
-            )
-            turn_user = existing_user
-            if turn_user is None and existing_assistant is not None and message_id:
-                turn_user = await msg_repo.user_message_for_assistant(
-                    conversation_id=conversation_id,
-                    assistant_message_id=message_id,
-                )
-                if turn_user is not None:
-                    logger.info(
-                        "chat.local_turn_reuse_paired_user",
-                        conversation_id=conversation_id,
-                        message_id=message_id,
-                        user_message_id=turn_user.id,
-                    )
-
-            user_msg_id = turn_user.id if turn_user is not None else user_message_id
-            if turn_user is None:
-                # No real user intent → do not insert a visible recovery/empty user row
-                # (ffafc42b). Still settle assistant/journal below when should_settle.
-                # Covers umid≈message_id dirty samples when content is synthetic.
-                if synthetic_user:
-                    logger.info(
-                        "chat.local_turn_skip_synthetic_user",
-                        conversation_id=conversation_id,
-                        message_id=message_id,
-                        user_message_id=user_message_id,
-                        dirty_umid_collision=dirty_umid_collision,
-                    )
-                else:
-                    try:
-                        user_usage: dict[str, Any] = {}
-                        if origin:
-                            user_usage["origin"] = origin
-                        if execution_id:
-                            user_usage["execution_id"] = execution_id
-                        if harvest_kind:
-                            user_usage["harvest_kind"] = harvest_kind
-                        user_msg = await msg_repo.create(
-                            conversation_id=conversation_id,
-                            role="user",
-                            content=user_message,
-                            message_id=(
-                                user_message_id
-                                if is_uuid_id(user_message_id)
-                                else None
-                            ),
-                            metadata=user_usage or None,
-                            attachments=stored_atts,
-                            agent_mentions=stored_mentions or None,
-                        )
-                        user_msg_id = user_msg.id
-                    except IntegrityError as exc:
-                        if origin == "execution_harvest" and is_execution_harvest_conflict(exc):
-                            from agentcore.runtime.leases.repo import TurnLeaseRepository
-
-                            await session.rollback()
-                            claimed = None
-                            following = None
-                            in_flight = False
-                            repo = MessageRepository(session)
-                            if execution_id:
-                                claimed = await repo.get_execution_harvest_user(
-                                    conversation_id=conversation_id,
-                                    execution_id=execution_id,
-                                )
-                            fresh_after = datetime.now(UTC) - timedelta(
-                                seconds=settings.turn_lease_ttl_seconds
-                            )
-                            in_flight = await TurnLeaseRepository(
-                                session
-                            ).exists_fresh_for_conversation(
-                                conversation_id, after=fresh_after
-                            )
-                            if claimed is not None:
-                                following = await repo.get_first_assistant_after(
-                                    conversation_id=conversation_id,
-                                    after=claimed.created_at,
-                                    after_id=claimed.id,
-                                )
-                            if claimed is not None:
-                                user_msg_id = claimed.id
-                            following_status = (
-                                following.usage.get("status")
-                                if following is not None and isinstance(following.usage, dict)
-                                else None
-                            )
-                            settled = following_status in {
-                                MESSAGE_STATUS_COMPLETE,
-                                MESSAGE_STATUS_FAILED,
-                                MESSAGE_STATUS_INCOMPLETE,
-                            }
-                            if settled or in_flight:
-                                logger.info(
-                                    "chat.local_turn_harvest_idempotent",
-                                    conversation_id=conversation_id,
-                                    message_id=message_id,
-                                    execution_id=execution_id,
-                                    settled=settled,
-                                    in_flight=in_flight,
-                                )
-                                return {
-                                    "user_message_id": user_msg_id,
-                                    "assistant_message_id": None,
-                                    "title": None,
-                                    "noop": True,
-                                }
-                            logger.info(
-                                "chat.local_turn_harvest_claim_continue",
-                                conversation_id=conversation_id,
-                                message_id=message_id,
-                                execution_id=execution_id,
-                            )
-                        else:
-                            logger.info(
-                                "chat.local_turn_idempotent_race",
-                                conversation_id=conversation_id,
-                                message_id=message_id,
-                            )
-                            user_msg_id = user_message_id
-
-        assistant_message_id: str | None = None
-        raw_local_outcome = (
-            coerce_produced_outcome(runs.get("outcome"))
-            if finish_value == FinishReason.ERROR.value and isinstance(runs, dict)
-            else None
-        )
-        terminal_status = project_message_status(
-            finish_value,
-            lane="local_writeback",
-            outcome=raw_local_outcome,
-            has_reply=bool((assistant_content or "").strip()),
-        )
-
-        content_to_write = (
-            _incomplete_body(assistant_content) if is_incomplete else assistant_content
-        )
-        if is_incomplete and not content_to_write:
-            filled = _compose_hardkill_harvest_empty_close(
-                user_message=user_message,
-                origin=origin,
-                harvest_kind=harvest_kind,
-            )
-            if filled:
-                content_to_write = filled
-
-        wall_ms = _positive_duration_ms(
-            duration_ms,
-            runs.get("duration_ms") if isinstance(runs, dict) else None,
-        )
-        gen_ms = _positive_duration_ms(
-            generation_ms,
-            runs.get("generation_ms") if isinstance(runs, dict) else None,
-        )
-        ttft = _positive_duration_ms(
-            ttft_ms,
-            runs.get("ttft_ms") if isinstance(runs, dict) else None,
-        )
-        local_outcome = coerce_produced_outcome(outcome)
-        if local_outcome is None and isinstance(runs, dict):
-            local_outcome = coerce_produced_outcome(runs.get("outcome"))
-        settle: dict[str, Any] = {
-            "input_tokens": input_tokens,
-            "output_tokens": output_tokens,
-            "reasoning_tokens": reasoning_tokens,
-            "cache_hit_tokens": cache_hit_tokens,
-            "cache_miss_tokens": cache_miss_tokens,
-            "rounds": rounds,
-            "prompt_tokens": prompt_tokens,
-        }
-        if finish_value is not None:
-            settle["finish_reason"] = finish_value
-        elif is_incomplete:
-            settle["finish_reason"] = FinishReason.CANCELLED.value
-        if error_code:
-            settle["error_code"] = error_code
-        if collab:
-            settle["collab"] = collab
-        if local_outcome is not None:
-            settle["outcome"] = local_outcome
-        if wall_ms is not None:
-            settle["duration_ms"] = wall_ms
-        if gen_ms is not None:
-            settle["generation_ms"] = gen_ms
-        if ttft is not None:
-            settle["ttft_ms"] = ttft
-        extra: dict[str, Any] = {"paused": bool(is_paused)}
-        if not is_paused and is_incomplete:
-            extra["incomplete"] = True
-        run_error = runs.get("error") if isinstance(runs, dict) else None
-        runs_for_journal = runs
-        if terminal_status == MESSAGE_STATUS_FAILED:
-            run_error = _ensure_structured_run_error(
-                existing=run_error if isinstance(run_error, dict) else None,
-                error_code=(
-                    run_error.get("code") if isinstance(run_error, dict) else None
-                ),
-                error_message=(
-                    run_error.get("message") if isinstance(run_error, dict) else None
-                ),
-            )
-            extra["error_code"] = run_error["code"]
-            extra["error"] = run_error
-            # Ensure journal projection carries structured error even when the
-            # client omitted ``runs.error`` on an ERROR finish.
-            if isinstance(runs, dict):
-                runs_for_journal = {**runs, "error": run_error}
-            else:
-                runs_for_journal = {
-                    "finish_reason": finish_value,
-                    "error": run_error,
-                }
-        elif isinstance(run_error, dict):
-            err_code = run_error.get("code")
-            if err_code:
-                extra["error_code"] = err_code
-            if err_code or run_error.get("message"):
-                extra["error"] = run_error
-        usage_metadata = _usage_metadata(
-            settle, status=terminal_status, extra=extra
-        )
-
-        # Settle whenever the turn has a terminal/pause surface — including empty
-        # ERROR (soft-fail / first-turn crash) and empty bubble with process state
-        # (runs/journal — aligns with cloud live: process projection must land).
-        # Also settle when message_id already has a running/paused assistant row
-        # (empty final must not noop — that leaves a ghost in-flight bubble).
-        # True no-op (no orphan row): empty body AND no process state AND not
-        # paused/incomplete/failed AND no open assistant row. Desktop deletes
-        # outbox only on assistant id or noop.
-        has_process_state = bool(
-            (isinstance(runs, dict) and bool(runs))
-            or (isinstance(journal, list) and len(journal) > 0)
-        )
-        existing_usage = (
-            (getattr(existing_assistant, "usage", None) or {})
-            if existing_assistant is not None
-            else {}
-        )
-        prior_paused = bool(existing_usage.get("paused"))
-        has_open_assistant = bool(
-            existing_assistant is not None
-            and (
-                existing_usage.get("status") == MESSAGE_STATUS_RUNNING
-                or bool(existing_usage.get("paused"))
-            )
-        )
-        should_settle = bool(
-            message_id
-            and (
-                content_to_write
-                or is_paused
-                or is_incomplete
-                or terminal_status == MESSAGE_STATUS_FAILED
-                or has_process_state
-                or has_open_assistant
-            )
-        )
-        # Intentional skip — client may delete outbox; never a silent "200 + null id".
-        noop = bool(message_id) and not should_settle
-        durable: list[dict[str, Any]] | None = None
-        needs_title = False
-        existing_title: str | None = None
+            identity = await resolve_turn_identity(session, cmd, plan)
+        if identity.harvest_noop:
+            return LocalTurnFinalizeResult(
+                user_message_id=identity.user_msg_id,
+                assistant_message_id=None,
+                title=None,
+                noop=True,
+            ).to_dict()
+        should_settle = should_settle_turn(cmd, plan, identity.existing_assistant)
+        noop = bool(cmd.message_id) and not should_settle
+        core = TurnCoreResult()
         if should_settle:
             async with async_session_factory() as session:
-                # D7: idempotent merge upsert (no early-return when rows already exist).
-                existing = await MessageRepository(session).get_by_id(
-                    message_id, conversation_id=conversation_id
-                )
-                existing_usage = (existing.usage if existing else None) or {}
-                merged_usage = merge_usage_status(existing_usage, usage_metadata)
-                content = pick_merged_content(
-                    existing.content if existing else None,
-                    content_to_write,
-                    incoming_status=terminal_status,
-                )
-                if terminal_status == MESSAGE_STATUS_FAILED:
-                    content = visible_failed_assistant_content(content=content)
-                assistant_msg = await MessageRepository(session).upsert_assistant(
-                    conversation_id=conversation_id,
-                    message_id=message_id,
-                    content=content,
-                    reasoning_content=assistant_reasoning,
-                    citations=citations,
-                    evidence_ledger=evidence_ledger,
-                    trace_id=trace_id,
-                    metadata=merged_usage,
-                    merge=True,
-                )
-                assistant_message_id = assistant_msg.id
-                # Pause must snapshot journal too: sidecar has no ``save_paused_turn``
-                # → PG path, and GET messages projects ``team_batch`` only from
-                # ``turn_journal``. Same choke point as complete/cancel
-                # (``persist_turn_journal`` → ``obs.turn_spans``). Cloud live pause
-                # still skips this in ``_finalize_cloud`` because ``save_paused_turn``
-                # already wrote the table. Title / compaction stay skipped below.
-                # Progressive journal is the sole fact source when present
-                # (execution-only facts like late run_completed). Else project
-                # display ``runs``; crash salvage may pass journal alone.
-                if isinstance(journal, list) and journal:
-                    durable = journal
-                elif runs_for_journal is not None:
-                    durable = journal_entries_from_display_runs(runs_for_journal)
-                else:
-                    durable = None
-                # Same口径 as cloud live: FAILED must land structured error on
-                # turn_end even when progressive journal omitted / sparsed it.
-                if (
-                    terminal_status == MESSAGE_STATUS_FAILED
-                    and run_error is not None
-                ):
-                    durable = _merge_run_error_into_journal_entries(
-                        durable,
-                        run_error,
-                        finish_reason=finish_value,
-                    )
-                if is_incomplete:
-                    # User stop → turn_end(cancelled); found-dead → interrupted.
-                    durable = ensure_turn_end(
-                        durable,
-                        finish_value or FinishReason.CANCELLED.value,
-                    )
-                if durable is not None:
-                    # Outbox already merge-appended complete / error / cancel.
-                    # Writeback records that merged prefix (pause / resume still
-                    # need live-band replace so a reused ``turn_id`` overwrites
-                    # hang-frame occupancy; higher seqs stay).
-                    await persist_turn_journal(
-                        session,
-                        message_id=assistant_msg.id,
-                        conversation_id=conversation_id,
-                        trace_id=trace_id,
-                        entries=durable,
-                        replace=True,
-                    )
-                await _record_local_turn_metrics(
-                    session,
-                    turn_id=assistant_msg.id,
-                    conversation_id=conversation_id,
-                    user_id=user_id,
-                    trace_id=trace_id,
-                    kind="resume" if prior_paused else "turn",
-                    status=_local_metrics_status(
-                        is_paused=is_paused,
-                        terminal_status=terminal_status,
-                        local_outcome=local_outcome,
-                    ),
-                    finish_reason=finish_value,
-                    error=_local_metrics_error(run_error),
-                    rounds=rounds,
-                    duration_ms=_local_metrics_duration_ms(
-                        runs if isinstance(runs, dict) else None,
-                        duration_ms,
-                    ),
-                    durable=durable,
-                    input_tokens=input_tokens,
-                    output_tokens=output_tokens,
-                    prompt_tokens=prompt_tokens,
-                    run_error=run_error,
-                )
-                if not skip_derived:
-                    conv = await ConversationRepository(session).get_by_id_unscoped(
-                        conversation_id
-                    )
-                    needs_title = bool(conv and not conv.title)
-                    existing_title = conv.title if conv else None
-            # 时序不变量: local terminal/pause snapshot landed → drop segments.
-            with contextlib.suppress(Exception):
-                await self.clear_stream_segments(turn_id=message_id)
-            if not is_paused and assistant_message_id:
-                from agentcore.runtime.interaction_orphan import (
-                    orphan_hot_pending_after_terminal_persist,
-                )
-
-                await orphan_hot_pending_after_terminal_persist(
-                    turn_id=assistant_message_id,
-                    conversation_id=conversation_id,
-                    trace_id=trace_id,
-                )
-
-        if skip_derived:
-            if is_paused and assistant_message_id:
-                await _project_pause_message_cost(
-                    message_id=assistant_message_id,
-                    conversation_id=conversation_id,
-                    trace_id=trace_id,
-                )
-            # Mirror cloud: ERROR/CANCELLED still arm compaction; PAUSED does not.
-            if not is_paused:
-                await schedule_compaction_if_due(conversation_id, input_tokens)
-            _log_local_turn_recorded(
-                conversation_id=conversation_id,
-                message_id=message_id,
-                finish_reason=finish_value,
-                chars=len(content_to_write or ""),
-                rounds=rounds,
-                durable=durable,
-            )
-            return {
-                "user_message_id": user_msg_id,
-                "assistant_message_id": assistant_message_id,
-                "title": None,
-                "noop": noop,
-            }
-
-        if not should_settle:
-            async with async_session_factory() as session:
-                conv = await ConversationRepository(session).get_by_id_unscoped(
-                    conversation_id
-                )
-                needs_title = bool(conv and not conv.title)
-                existing_title = conv.title if conv else None
-
-        # Synthetic / empty um has no real user intent — never mint title from it.
-        # Harvest user text is real-looking but system-authored; skip title from it.
-        if synthetic_user or origin == "execution_harvest":
-            needs_title = False
-
-        # Parallel auto-title (desktop REST) may already be minting — skip write-back
-        # mint to avoid a second LLM call; ``update_title_if_empty`` is the write guard.
-        if needs_title:
-            from agentcore.conversation.common import _title_inflight
-
-            if conversation_id in _title_inflight:
-                needs_title = False
-
-        title: str | None = existing_title
-        # 本地收尾同样不因 motion_card 登记推进卡。
-
-        if needs_title:
-            from agentcore.llm.background_failure import classify_background_llm_failure
-
-            async def _title_runner(credentials: LLMCredentials) -> TitleResult:
-                model = resolve_user_model(credentials)
-                provider = build_provider(credentials, purpose="platform_internal")
-                try:
-                    # Align with cloud early mint: first user message only.
-                    return await mint_title(
-                        provider=provider,
-                        conversation_id=conversation_id,
-                        user_message=user_message,
-                        assistant_reply="",
-                        model=model,
-                    )
-                finally:
-                    await provider.close()
-
-            try:
-                bg = await run_background_llm(
-                    user_id,
-                    purpose="title",
-                    runner=_title_runner,
-                    conversation_id=conversation_id,
-                )
-                if isinstance(bg, BackgroundLlmResult) and bg.value is not None:
-                    minted = bg.value
-                    if minted.degraded_reason or not minted.title.strip():
-                        log_title_degraded(
-                            conversation_id=conversation_id,
-                            reason=minted.degraded_reason or "empty_model_title",
-                            title_chars=len(minted.title),
-                            persisted=False,
-                        )
-                    else:
-                        async with async_session_factory() as session:
-                            updated = await ConversationRepository(
-                                session
-                            ).update_title_if_empty(conversation_id, minted.title)
-                            if updated is not None:
-                                title = updated.title
-                            else:
-                                conv = await ConversationRepository(
-                                    session
-                                ).get_by_id_unscoped(conversation_id)
-                                title = conv.title if conv else existing_title
-                elif isinstance(bg, BackgroundLlmSkip):
-                    skipped = fallback_title(user_message)
-                    log_title_degraded(
-                        conversation_id=conversation_id,
-                        reason=f"gate_{bg.reason.value}",
-                        title_chars=len(skipped),
-                        persisted=False,
-                    )
-            except Exception as e:
-                reason = classify_background_llm_failure(e)
-                logger.warning(
-                    "chat.local_derived_provider_unavailable",
-                    conversation_id=conversation_id,
-                    error=str(e),
-                    reason=reason,
-                )
-
-        from agentcore.conversation.auto_delivery import relay_safely
-
-        if user_msg_id and not synthetic_user:
-            await relay_safely(
-                conversation_id, user_msg_id, "task",
-                session_factory=async_session_factory, user_id=user_id,
-            )
-        if finish_value == FinishReason.END_TURN.value and assistant_message_id:
-            await relay_safely(
-                conversation_id, assistant_message_id, "conclusion",
-                session_factory=async_session_factory, user_id=user_id,
-            )
-        await schedule_compaction_if_due(conversation_id, input_tokens)
-
-        _log_local_turn_recorded(
-            conversation_id=conversation_id,
-            message_id=message_id,
-            finish_reason=finish_value,
-            chars=len(assistant_content or ""),
-            rounds=rounds,
-            durable=durable,
+                core = await write_turn_core(session, cmd, plan, identity)
+        result = await post_commit_effects(
+            self,
+            cmd,
+            plan,
+            identity,
+            core,
+            should_settle=should_settle,
+            noop=noop,
         )
-        return {
-            "user_message_id": user_msg_id,
-            "assistant_message_id": assistant_message_id,
-            "title": title,
-            "noop": noop,
-        }
+        return result.to_dict()
 
 
 _cloud_store: CloudStore | None = None
