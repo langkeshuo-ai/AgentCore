@@ -1409,18 +1409,30 @@ def scan_events() -> set[str]:
         except SyntaxError as e:
             raise SystemExit(f"无法解析 {path}（日志事件会被静默漏登记）：{e}") from e
         for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            func = node.func
-            if not isinstance(func, ast.Attribute) or func.attr not in LEVELS:
-                continue
-            if not node.args:
-                continue
-            arg0 = node.args[0]
-            if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
-                name = arg0.value
-                if NAME_RE.fullmatch(name):
-                    events.add(name)
+            if isinstance(node, ast.Call):
+                func = node.func
+                if not isinstance(func, ast.Attribute) or func.attr not in LEVELS:
+                    continue
+                if not node.args:
+                    continue
+                arg0 = node.args[0]
+                if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
+                    name = arg0.value
+                    if NAME_RE.fullmatch(name):
+                        events.add(name)
+            elif isinstance(node, ast.Tuple) and len(node.elts) >= 2:
+                # Deferred logs: (level, event, fields) returned by error mapping
+                # and emitted later by the provider.
+                level, name = node.elts[0], node.elts[1]
+                if (
+                    isinstance(level, ast.Constant)
+                    and isinstance(level.value, str)
+                    and level.value in LEVELS
+                    and isinstance(name, ast.Constant)
+                    and isinstance(name.value, str)
+                    and NAME_RE.fullmatch(name.value)
+                ):
+                    events.add(name.value)
     return events
 
 

@@ -1721,6 +1721,7 @@ EVENTS: list[EventSpec] = [
     EventSpec(name='llm.retry_patience_ignored'),
     EventSpec(name='llm.router.close_failed'),
     EventSpec(name='llm.stream_aborted'),
+    EventSpec(name='llm.stream_close_failed'),
     EventSpec(name='llm.stream_partial_disconnect'),
     EventSpec(
         name='llm.stream_stalled',
