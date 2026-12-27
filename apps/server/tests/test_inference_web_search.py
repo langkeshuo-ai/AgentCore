@@ -11,7 +11,6 @@ from fastapi import Header
 from httpx import ASGITransport
 from starlette.requests import Request
 
-from agentcore.api.routes import inference
 from agentcore.api.routes.inference import web_search as web_search_mod
 from agentcore.api.routes.inference.token import inference_user
 from agentcore.api.routes.inference.web_search import (
@@ -130,12 +129,12 @@ async def test_inference_web_search_backend_error_is_clean_502(monkeypatch):
 
 async def test_inference_web_search_rejects_missing_token():
     with pytest.raises(AuthenticationError):
-        await inference.inference_user(authorization=None, user_repo=_FakeUserRepo(None))
+        await inference_user(authorization=None, user_repo=_FakeUserRepo(None))
 
 
 async def test_inference_web_search_rejects_access_token():
     with pytest.raises(AuthenticationError):
-        await inference.inference_user(
+        await inference_user(
             authorization=f"Bearer {create_access_token('u1', audience='product')}",
             user_repo=_FakeUserRepo(SimpleNamespace(user_id="u1", status="active")),
         )
