@@ -1156,8 +1156,9 @@ class RecordTurnRequest(BaseModel):
 
 class RecordTurnResponse(BaseModel):
     """The persisted ids for a recorded local turn (the desktop reconciles its
-    optimistic user/assistant bubbles against these; ``title`` is set only when this
-    turn minted the conversation's first title).
+    optimistic user/assistant bubbles against these; ``title`` is the conversation's
+    existing title at finalize time, or ``None`` when the first title is minted
+    asynchronously in the background).
 
     ``noop=True`` means the server intentionally skipped an assistant row (empty
     body + no process state). Desktop may delete the outbox only when

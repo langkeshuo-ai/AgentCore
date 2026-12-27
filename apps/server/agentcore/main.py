@@ -521,6 +521,11 @@ async def lifespan(app: FastAPI):
             from agentcore.conversation.compaction import shutdown_compaction
 
             await shutdown_compaction()
+            # Let background local title mints finish before the LLM pool closes.
+            from agentcore.conversation.store.cloud import drain_local_title_tasks
+
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(drain_local_title_tasks(), timeout=2.0)
             # Release the shared SearXNG keep-alive pool.
             await aclose_search_backend()
             from agentcore.llm.http_pool import aclose_llm_http_pool
