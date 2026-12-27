@@ -386,16 +386,14 @@ class FulfillerHub:
         """
         limit = RECENT_PRESENCE_SECONDS if within is None else within
         now = time.monotonic()
-        if limit <= 0:
-            # within=0.0 asks "is a departure still in front of us?" — no
-            # departure is, so only live sessions count. A stamp taken on the
-            # same 15 ms monotonic tick as this read gives age 0.0, which
-            # (age <= limit) would wrongly accept; pin zero to False here.
-            return False
         if device_id is not None:
             live = self._by_device.get((user_id, device_id))
             if live is not None and live.can_fulfil:
                 return True
+            # within=0.0 asks "is a departure still in front of us?" — no
+            # departure is, so only live sessions count. A stamp taken on the
+            # same 15 ms monotonic tick as this read gives age 0.0, which
+            # (age <= limit) would wrongly accept; pin zero to False here.
             seen = self._last_seen.get((user_id, device_id))
             return seen is not None and limit > 0 and (now - seen) <= limit
         if any(s.can_fulfil for s in self._by_user.get(user_id, ())):
