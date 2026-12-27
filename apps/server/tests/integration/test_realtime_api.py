@@ -126,15 +126,10 @@ async def test_non_member_not_in_fanout(client, new_client):
 
 
 async def test_rest_online_and_presence_to_co_member(
-    client, new_client, session_factory, monkeypatch
+    client, new_client, session_factory
 ):
     """REST peer.online tracks hub; presence fans to users sharing a chat."""
-    import agentcore.messaging.presence as presence_mod
     from agentcore.messaging.presence import broadcast_presence, presence_event
-
-    # Presence opens a short-lived session via async_session_factory; point it at
-    # the per-test schema (get_db override alone does not cover that path).
-    monkeypatch.setattr(presence_mod, "async_session_factory", session_factory)
 
     await register_and_login(client, "pr_alice")
     alice_id = await _user_id(client)
