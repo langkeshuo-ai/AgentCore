@@ -184,6 +184,7 @@ async def _resolve_inference_credentials(
     from agentcore.llm.catalog import validate_model_choice
     from agentcore.llm.resolve import (
         ModelConfig,
+        ModelSelection,
         platform_llm_credentials,
         resolve_account_default_model,
         resolve_account_worker_selection,
