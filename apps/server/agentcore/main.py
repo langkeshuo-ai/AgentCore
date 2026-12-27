@@ -266,7 +266,7 @@ async def lifespan(app: FastAPI):
     setup_logging()
     _validate_production_security()
     # These services belong to the running API, not security/launcher preflight.
-    from agentcore.api.routes import magpie, system
+    from agentcore.api.routes import system
     from agentcore.auth.retention import refresh_token_retention_loop
     from agentcore.db.migration_check import check_migrations, check_schema_gaps
     from agentcore.runtime.audit_retention import audit_retention_loop
@@ -526,7 +526,9 @@ async def lifespan(app: FastAPI):
             from agentcore.llm.http_pool import aclose_llm_http_pool
 
             await aclose_llm_http_pool()
-            await magpie.magpie_connection.close()
+            from agentcore.llm.magpie import magpie_connection
+
+            await magpie_connection.close()
             if settings.demo_tape_record_enabled:
                 from agentcore.demo_tape.recorder import uninstall_recorder
 

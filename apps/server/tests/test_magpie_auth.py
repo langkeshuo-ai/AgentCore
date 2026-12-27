@@ -13,6 +13,7 @@ from agentcore.api.dependencies import AuthUser, get_user_repo
 from agentcore.api.routes import magpie
 from agentcore.config import settings
 from agentcore.core.errors import AgentCoreError
+from agentcore.llm import magpie as magpie_llm
 from agentcore.middleware.csrf import CsrfMiddleware
 from agentcore.security.csrf import sign_csrf_token
 from agentcore.security.tokens import create_access_token
@@ -29,7 +30,7 @@ def app(monkeypatch):
     api.dependency_overrides[get_user_repo] = lambda: SimpleNamespace(get_by_id=AsyncMock(return_value=user))
     status = {"backend": "magpie", "state": "unavailable", "version": None,
               "model_count": 0, "network_policy": "magpie_managed", "message": "dependency unavailable"}
-    monkeypatch.setattr(magpie, "magpie_connection", SimpleNamespace(status=AsyncMock(return_value=status)))
+    monkeypatch.setattr(magpie_llm, "magpie_connection", SimpleNamespace(status=AsyncMock(return_value=status)))
 
     @api.exception_handler(AgentCoreError)
     async def error_handler(_request, error):
@@ -46,7 +47,7 @@ async def test_missing_and_invalid_product_tokens_are_still_401(app):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:18474") as client:
         assert (await client.get("/v1/users/me/magpie")).status_code == 401
         assert (await client.get("/v1/users/me/magpie", headers={"Authorization": "Bearer invalid"})).status_code == 401
-        magpie.magpie_connection.status.assert_not_awaited()
+        magpie_llm.magpie_connection.status.assert_not_awaited()
 
 
 async def test_admin_audience_cannot_access_product_gateway_status(app):
@@ -54,7 +55,7 @@ async def test_admin_audience_cannot_access_product_gateway_status(app):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:18474") as client:
         response = await client.get("/v1/users/me/magpie", headers={"Authorization": f"Bearer {token}"})
         assert response.status_code == 403
-        magpie.magpie_connection.status.assert_not_awaited()
+        magpie_llm.magpie_connection.status.assert_not_awaited()
 
 
 async def test_gateway_outage_is_200_dependency_state_not_logout(app):
