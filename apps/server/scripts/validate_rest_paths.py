@@ -73,6 +73,11 @@ ALLOWLIST: frozenset[str] = frozenset(
         # `wsPath` / `wsBase` helpers — OpenAPI only has sub-routes under
         # `/v1/workspaces/{ws_id}/…`, not the bare workspace id URL.
         "/v1/workspaces/{param}",
+        # Local Magpie gateway catalog endpoint, not an AgentCore server route.
+        "/v1/models",
+        # Sidecar account base URL prefix; server routes live under
+        # `/v1/account/…` (e.g. `/v1/account/token`).
+        "/v1/account",
     }
 )
 
