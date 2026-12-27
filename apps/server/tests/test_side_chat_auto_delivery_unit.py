@@ -201,7 +201,7 @@ class Harness:
             def __init__(self, _session):
                 pass
 
-            async def get_by_id(self, message_id, *, conversation_id):
+            async def get_by_id(self, message_id, *, conversation_id, **_kw):
                 row = h.messages.get(str(message_id))
                 return row if row and row.conversation_id == conversation_id else None
 
@@ -212,6 +212,15 @@ class Harness:
                     kwargs["conversation_id"], kwargs["role"], kwargs["content"],
                     message_id=kwargs.get("message_id"), usage=kwargs.get("metadata"),
                 )
+
+            async def insert_user_if_absent(self, **kwargs):
+                if kwargs.get("message_id") in h.messages:
+                    return None
+                row = h.add_message(
+                    kwargs["conversation_id"], "user", kwargs["content"],
+                    message_id=kwargs.get("message_id"), usage=kwargs.get("metadata"),
+                )
+                return row.id
 
             async def upsert_assistant(self, **kwargs):
                 return h.add_message(

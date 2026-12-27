@@ -25,6 +25,7 @@ Covered:
   failure codes land on ``error_code`` / ``error_type`` (journal when runs.error is a sentence).
 """
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID
@@ -49,6 +50,13 @@ from agentcore.runtime.runs.types import RunPhase
 pytestmark = pytest.mark.anyio
 
 _TRACE = "0123456789abcdef0123456789abcdef"
+
+
+@pytest.fixture(autouse=True)
+async def _drain_local_title_tasks(monkeypatch):
+    """No background title mint may outlive its test (or its monkeypatches)."""
+    yield
+    await cloud_mod.drain_local_title_tasks()
 
 
 def _completed_final(run_id: str) -> dict:
@@ -149,28 +157,31 @@ def _patch_persistence(
     *,
     existing_title: str | None = None,
     existing_ids: set[str] | None = None,
+    assistant_ids: set[str] | None = None,
+    existing_after_insert_ids: set[str] | None = None,
     existing_usage: dict[str, dict] | None = None,
     existing_content: dict[str, str] | None = None,
     paired_user_by_assistant: dict[str, str] | None = None,
     raise_on_invalid_uuid: bool = False,
-    user_create_error: BaseException | None = None,
+    user_insert_conflict: bool = False,
     harvest_claimed: SimpleNamespace | None = None,
     harvest_following: SimpleNamespace | None = None,
     harvest_in_flight: bool = False,
 ):
     """Fake CloudStore DB collaborators, recording calls into ``events``."""
     seeded = existing_ids or set()
+    assistant_seeded = assistant_ids or set()
+    seeded_after_insert = existing_after_insert_ids or set()
     usage_by_id = existing_usage or {}
     content_by_id = existing_content or {}
     paired_user_by_assistant: dict[str, str] = paired_user_by_assistant or {}
+    insert_attempted = False
 
     class _FakeMsgRepo:
         def __init__(self, _session):
             pass
 
         async def create(self, **kw):
-            if user_create_error is not None:
-                raise user_create_error
             role = kw.get("role")
             events.append(("msg", role, kw.get("conversation_id")))
             events.append(("msg_id", role, kw.get("message_id")))
@@ -180,6 +191,19 @@ def _patch_persistence(
             events.append(("attachments", role, kw.get("attachments")))
             return SimpleNamespace(id=f"{role}-id")
 
+        async def insert_user_if_absent(self, **kw):
+            nonlocal insert_attempted
+            insert_attempted = True
+            if user_insert_conflict:
+                return None
+            events.append(("msg", "user", kw.get("conversation_id")))
+            events.append(("msg_id", "user", kw.get("message_id")))
+            events.append(("trace", "user", kw.get("trace_id")))
+            events.append(("user_usage", "user", kw.get("metadata")))
+            events.append(("mentions", "user", kw.get("agent_mentions")))
+            events.append(("attachments", "user", kw.get("attachments")))
+            return "user-id"
+
         async def upsert_assistant(self, **kw):
             events.append(("upsert", "assistant", kw.get("conversation_id")))
             events.append(("msg_id", "assistant", kw.get("message_id")))
@@ -188,18 +212,21 @@ def _patch_persistence(
             events.append(("content", "assistant", kw.get("content")))
             return SimpleNamespace(id="assistant-id")
 
-        async def get_by_id(self, message_id, *, conversation_id):
+        async def get_by_id(self, message_id, *, conversation_id, **_kw):
             events.append(("get_by_id", message_id))
             if raise_on_invalid_uuid:
                 try:
                     UUID(str(message_id))
                 except ValueError:
                     raise _pg_uuid_bind_error(str(message_id)) from None
-            if message_id in seeded:
+            if message_id in seeded or (
+                insert_attempted and message_id in seeded_after_insert
+            ):
                 role = (
                     "assistant"
                     if (
                         str(message_id).startswith("m")
+                        or message_id in assistant_seeded
                         or message_id in paired_user_by_assistant
                     )
                     else "user"
@@ -213,10 +240,14 @@ def _patch_persistence(
                 )
             return None
 
-        async def get_execution_harvest_user(self, *, conversation_id, execution_id):
+        async def get_execution_harvest_user(
+            self, *, conversation_id, execution_id, **_kw
+        ):
             return harvest_claimed
 
-        async def get_first_assistant_after(self, *, conversation_id, after, after_id):
+        async def get_first_assistant_after(
+            self, *, conversation_id, after, after_id, **_kw
+        ):
             return harvest_following
 
         async def user_message_for_assistant(self, *, conversation_id, assistant_message_id):
@@ -356,13 +387,15 @@ async def test_record_local_turn_persists_messages_and_journal(monkeypatch):
     assert ("msg", "user", "c1") in events
     assert ("upsert", "assistant", "c1") in events
     assert ("journal", "assistant-id") in events
+    # Title mint is fire-and-forget: finalize returns the pre-existing title.
+    assert result["title"] is None
+    await cloud_mod.drain_local_title_tasks()
     assert ("title", "c1", "本地回合标题") in events
     # Fallback mint uses user message only (align cloud early path).
     assert ("title_mint", "", "列出本地文件") in events
     assert not any(e[0] == "title_unscoped" for e in events)
     assert result["user_message_id"] == "user-id"
     assert result["assistant_message_id"] == "assistant-id"
-    assert result["title"] == "本地回合标题"
     usage = next(e for e in events if e[0] == "usage")
     assert usage[2]["status"] == "complete"
     assert ("orphan_hot", "assistant-id", "c1") in events
@@ -644,9 +677,57 @@ async def test_record_local_turn_skips_title_write_when_mint_degrades(monkeypatc
         trace_id=_TRACE,
     )
 
+    await cloud_mod.drain_local_title_tasks()
     assert ("title_mint", "", "列出本地文件") in events
     assert not any(e[0] == "title" for e in events)
     assert result["title"] is None
+
+
+async def test_record_local_turn_title_mint_runs_in_background(monkeypatch):
+    """Title mint must not block finalize; task is tracked, deduped and drained."""
+    import agentcore.conversation.common as common
+
+    events: list = []
+    _patch_persistence(monkeypatch, events, existing_title=None)
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    from agentcore.memory.conversation_title import TitleResult
+
+    async def _slow_title(**kw):
+        started.set()
+        await release.wait()
+        events.append(
+            ("title_mint", kw.get("assistant_reply"), kw.get("user_message"))
+        )
+        return TitleResult(title="后台标题")
+
+    monkeypatch.setattr(cloud_mod, "mint_title", _slow_title)
+
+    try:
+        result = await record_local_turn(
+            conversation_id="c-bg-title",
+            user_id="u1",
+            user_message="后台生成标题",
+            assistant_content="ok",
+            runs={"events": [], "finish_reason": "end_turn"},
+            user_message_id=_USER_MSG_ID,
+            message_id="m-bg-title",
+            trace_id=_TRACE,
+        )
+        assert result["title"] is None
+        assert "c-bg-title" in common._title_inflight
+        await started.wait()
+        assert cloud_mod._local_title_tasks
+        assert not any(e[0] == "title" for e in events)
+        release.set()
+        await cloud_mod.drain_local_title_tasks()
+        assert ("title", "c-bg-title", "后台标题") in events
+        assert "c-bg-title" not in common._title_inflight
+        assert not cloud_mod._local_title_tasks
+    finally:
+        release.set()
+        await cloud_mod.drain_local_title_tasks()
 
 
 async def test_record_local_turn_empty_reply_skips_assistant_and_journal(monkeypatch):
@@ -934,6 +1015,33 @@ async def test_record_local_turn_retry_is_idempotent_merge(monkeypatch):
     assert result["user_message_id"] == _PINNED_USER_ID
     assert result["assistant_message_id"] == "assistant-id"
     assert result["title"] == "已有标题"
+
+
+async def test_record_local_turn_reuses_user_row_after_insert_race(monkeypatch):
+    """Lost ON CONFLICT insert resolves the concurrently inserted user row."""
+    events: list = []
+    _patch_persistence(
+        monkeypatch,
+        events,
+        existing_title="已有标题",
+        existing_after_insert_ids={_USER_MSG_ID},
+        user_insert_conflict=True,
+    )
+
+    result = await record_local_turn(
+        conversation_id="c1",
+        user_id="u1",
+        user_message="hi",
+        assistant_content="ok",
+        runs={"events": [], "finish_reason": "end_turn"},
+        user_message_id=_USER_MSG_ID,
+        message_id="m-race",
+        trace_id=_TRACE,
+    )
+
+    assert result["user_message_id"] == _USER_MSG_ID
+    assert ("upsert", "assistant", "c1") in events
+    assert result["assistant_message_id"] == "assistant-id"
 
 
 async def test_record_local_turn_paused_skips_title_and_consolidation(monkeypatch):
@@ -1297,6 +1405,7 @@ async def test_record_local_turn_resume_after_pause_updates_assistant(monkeypatc
     assert not any(e[0] == "msg" for e in events)
     assert ("upsert", "assistant", "c1") in events
     assert ("journal", "assistant-id") in events
+    await cloud_mod.drain_local_title_tasks()
     assert ("title", "c1", "本地回合标题") in events
     assert consolidation == []
     assert result["assistant_message_id"] == "assistant-id"
@@ -1672,18 +1781,12 @@ async def test_record_local_turn_strips_harvest_origin_for_title_skip(monkeypatc
 
 async def test_record_local_turn_skips_settled_harvest_execution(monkeypatch):
     """Claim + settled assistant → do not write a second closing draft."""
-    from sqlalchemy.exc import IntegrityError
-
-    from agentcore.db.models.conversations import UQ_MESSAGES_EXECUTION_HARVEST
-
     events: list = []
     _patch_persistence(
         monkeypatch,
         events,
         existing_title="已有标题",
-        user_create_error=IntegrityError(
-            "INSERT", {}, Exception(UQ_MESSAGES_EXECUTION_HARVEST)
-        ),
+        user_insert_conflict=True,
         harvest_claimed=SimpleNamespace(
             id="user-harvest-existing",
             created_at="t0",
@@ -1714,18 +1817,12 @@ async def test_record_local_turn_skips_settled_harvest_execution(monkeypatch):
 
 async def test_record_local_turn_harvest_conflict_still_writes_assistant(monkeypatch):
     """Crash after the harvest user row still persists the closing assistant."""
-    from sqlalchemy.exc import IntegrityError
-
-    from agentcore.db.models.conversations import UQ_MESSAGES_EXECUTION_HARVEST
-
     events: list = []
     _patch_persistence(
         monkeypatch,
         events,
         existing_title="已有标题",
-        user_create_error=IntegrityError(
-            "INSERT", {}, Exception(UQ_MESSAGES_EXECUTION_HARVEST)
-        ),
+        user_insert_conflict=True,
         harvest_claimed=SimpleNamespace(
             id="user-harvest-existing",
             created_at="t0",
@@ -1753,15 +1850,16 @@ async def test_record_local_turn_harvest_conflict_still_writes_assistant(monkeyp
 
 
 async def test_record_local_turn_harvest_pk_race_still_settles(monkeypatch):
-    """Same user_message_id retry is not a harvest-execution conflict."""
-    from sqlalchemy.exc import IntegrityError
-
+    """A pinned-id collision with a non-user row is not a harvest claim."""
+    collision_id = "4bb278a6-5557-4c70-a01e-0b77305b7aca"
     events: list = []
     _patch_persistence(
         monkeypatch,
         events,
         existing_title="已有标题",
-        user_create_error=IntegrityError("INSERT", {}, Exception("messages_pkey")),
+        existing_ids={collision_id},
+        assistant_ids={collision_id},
+        user_insert_conflict=True,
     )
 
     result = await record_local_turn(
@@ -1769,8 +1867,8 @@ async def test_record_local_turn_harvest_pk_race_still_settles(monkeypatch):
         user_id="u1",
         user_message="【系统收口】后台团队任务已全部完成。",
         assistant_content="终稿。",
-        user_message_id="user-harvest-pk",
-        message_id="m-harvest-pk",
+        user_message_id=collision_id,
+        message_id=collision_id,
         input_tokens=1,
         output_tokens=2,
         rounds=1,
@@ -1782,6 +1880,42 @@ async def test_record_local_turn_harvest_pk_race_still_settles(monkeypatch):
 
     assert result["assistant_message_id"] == "assistant-id"
     assert any(e[0] == "upsert" for e in events)
+
+
+async def test_record_local_turn_skips_harvest_while_lease_in_flight(monkeypatch):
+    """Lost harvest claim + fresh turn lease → do not write a second closing draft."""
+    events: list = []
+    _patch_persistence(
+        monkeypatch,
+        events,
+        existing_title="已有标题",
+        user_insert_conflict=True,
+        harvest_claimed=SimpleNamespace(
+            id="user-harvest-existing",
+            created_at="t0",
+        ),
+        harvest_in_flight=True,
+    )
+
+    result = await record_local_turn(
+        conversation_id="c-harvest-inflight",
+        user_id="u1",
+        user_message="【系统收口】后台团队任务已全部完成。",
+        assistant_content="第二份终稿不应落库。",
+        user_message_id="user-harvest-inflight",
+        message_id="m-harvest-inflight",
+        input_tokens=1,
+        output_tokens=2,
+        rounds=1,
+        trace_id=_TRACE,
+        origin="execution_harvest",
+        execution_id="exec-1",
+        harvest_kind="success",
+    )
+
+    assert result["noop"] is True
+    assert result["assistant_message_id"] is None
+    assert not any(e[0] == "upsert" for e in events)
 
 
 async def test_record_local_turn_hardkill_harvest_empty_cancelled_gets_honesty(

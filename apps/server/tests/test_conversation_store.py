@@ -1172,6 +1172,9 @@ async def test_finalize_local_settles_empty_error_with_error_code(monkeypatch):
         async def create(self, **kw):
             return SimpleNamespace(id=kw["message_id"])
 
+        async def insert_user_if_absent(self, **kw):
+            return kw.get("message_id") or "user-id"
+
         async def upsert_assistant(self, **kw):
             upserted.update(kw)
             return SimpleNamespace(id=kw["message_id"])
@@ -1262,6 +1265,9 @@ async def test_finalize_local_synthesizes_error_when_missing(monkeypatch):
         async def create(self, **kw):
             return SimpleNamespace(id=kw["message_id"])
 
+        async def insert_user_if_absent(self, **kw):
+            return kw.get("message_id") or "user-id"
+
         async def upsert_assistant(self, **kw):
             upserted.update(kw)
             return SimpleNamespace(id=kw["message_id"])
@@ -1347,6 +1353,9 @@ async def test_finalize_local_merges_error_into_incomplete_progressive_journal(
 
         async def create(self, **kw):
             return SimpleNamespace(id=kw["message_id"])
+
+        async def insert_user_if_absent(self, **kw):
+            return kw.get("message_id") or "user-id"
 
         async def upsert_assistant(self, **kw):
             upserted.update(kw)
@@ -1451,6 +1460,9 @@ async def test_finalize_local_keeps_existing_partial_on_empty_error(monkeypatch)
 
         async def create(self, **kw):
             return SimpleNamespace(id=kw["message_id"])
+
+        async def insert_user_if_absent(self, **kw):
+            return kw.get("message_id") or "user-id"
 
         async def upsert_assistant(self, **kw):
             upserted.update(kw)
@@ -1600,6 +1612,9 @@ async def test_finalize_local_fills_journal_via_persist(monkeypatch):
         async def create(self, **kw):
             return SimpleNamespace(id=kw["message_id"])
 
+        async def insert_user_if_absent(self, **kw):
+            return kw.get("message_id") or "user-id"
+
         async def upsert_assistant(self, **kw):
             return SimpleNamespace(id=kw["message_id"])
 
@@ -1681,6 +1696,9 @@ async def test_finalize_local_persists_raw_journal_when_runs_missing(monkeypatch
         async def create(self, **kw):
             return SimpleNamespace(id=kw["message_id"])
 
+        async def insert_user_if_absent(self, **kw):
+            return kw.get("message_id") or "user-id"
+
         async def upsert_assistant(self, **kw):
             upserted.update(kw)
             return SimpleNamespace(id=kw["message_id"])
@@ -1753,6 +1771,9 @@ async def test_finalize_local_end_turn_does_not_emit_stage_card(monkeypatch):
 
         async def create(self, **kw):
             return SimpleNamespace(id=kw["message_id"])
+
+        async def insert_user_if_absent(self, **kw):
+            return kw.get("message_id") or "user-id"
 
         async def upsert_assistant(self, **kw):
             return SimpleNamespace(id=kw["message_id"])
@@ -1832,6 +1853,9 @@ async def test_finalize_local_skips_stage_when_not_end_turn(monkeypatch):
 
         async def create(self, **kw):
             return SimpleNamespace(id=kw["message_id"])
+
+        async def insert_user_if_absent(self, **kw):
+            return kw.get("message_id") or "user-id"
 
         async def upsert_assistant(self, **kw):
             return SimpleNamespace(id=kw["message_id"])

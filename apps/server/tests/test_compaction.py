@@ -1386,6 +1386,9 @@ async def test_finalize_cloud_and_local_call_if_due(monkeypatch):
         async def create(self, **kw):
             return SimpleNamespace(id=kw["message_id"])
 
+        async def insert_user_if_absent(self, **kw):
+            return kw.get("message_id") or "user-id"
+
         async def upsert_assistant(self, **kw):
             return SimpleNamespace(id=kw["message_id"])
 

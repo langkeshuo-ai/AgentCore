@@ -75,6 +75,51 @@ class MessageRepository:
         await self._session.refresh(msg)
         return msg
 
+    async def insert_user_if_absent(
+        self,
+        *,
+        conversation_id: str,
+        content: str,
+        metadata: dict | None = None,
+        attachments: list | None = None,
+        agent_mentions: list | None = None,
+        message_id: str | None = None,
+        trace_id: str | None = None,
+    ) -> str | None:
+        """Insert a user row unless a unique constraint already claims it.
+
+        ``INSERT ... ON CONFLICT DO NOTHING RETURNING id``: returns the new row
+        id when this call inserted, or ``None`` when the pinned id or the
+        execution-harvest partial unique index already exists. Callers resolve
+        the existing claimant themselves (no ``IntegrityError`` control flow).
+        """
+        pinned_id = message_id if is_uuid_id(message_id) else None
+        row_id = pinned_id or new_id()
+        values: dict = {
+            "id": row_id,
+            "conversation_id": conversation_id,
+            "role": "user",
+            "content": strip_nul(content),
+            "usage": strip_nul(metadata),
+            "trace_id": trace_id,
+        }
+        if attachments is not None:
+            values["attachments"] = strip_nul(attachments)
+        if agent_mentions is not None:
+            values["agent_mentions"] = strip_nul(agent_mentions)
+        result = await self._session.execute(
+            pg_insert(Message)
+            .values(**values)
+            .on_conflict_do_nothing()
+            .returning(Message.id)
+        )
+        inserted = result.scalar_one_or_none()
+        if inserted is None:
+            return None
+        await self._touch_activity(conversation_id)
+        await self._session.commit()
+        return inserted
+
     async def create_assistant_placeholder(
         self,
         *,
@@ -129,9 +174,10 @@ class MessageRepository:
         *,
         conversation_id: str,
         execution_id: str,
+        for_update: bool = False,
     ) -> Message | None:
         """The synthetic 系统收口 user row for this execution, if the claim exists."""
-        result = await self._session.execute(
+        stmt = (
             select(Message)
             .where(
                 Message.conversation_id == conversation_id,
@@ -141,6 +187,9 @@ class MessageRepository:
             )
             .limit(1)
         )
+        if for_update:
+            stmt = stmt.with_for_update()
+        result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
     async def get_first_assistant_after(
@@ -149,9 +198,10 @@ class MessageRepository:
         conversation_id: str,
         after: datetime,
         after_id: str,
+        for_update: bool = False,
     ) -> Message | None:
         """Earliest assistant row strictly after ``(after, after_id)``."""
-        result = await self._session.execute(
+        stmt = (
             select(Message)
             .where(
                 Message.conversation_id == conversation_id,
@@ -164,6 +214,9 @@ class MessageRepository:
             .order_by(Message.created_at.asc(), Message.id.asc())
             .limit(1)
         )
+        if for_update:
+            stmt = stmt.with_for_update()
+        result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
     async def upsert_assistant(
@@ -843,13 +896,20 @@ class MessageRepository:
         )
         return result.scalar_one_or_none()
 
-    async def get_by_id(self, message_id: str, *, conversation_id: str) -> Message | None:
-        result = await self._session.execute(
-            select(Message).where(
-                Message.id == message_id,
-                Message.conversation_id == conversation_id,
-            )
+    async def get_by_id(
+        self,
+        message_id: str,
+        *,
+        conversation_id: str,
+        for_update: bool = False,
+    ) -> Message | None:
+        stmt = select(Message).where(
+            Message.id == message_id,
+            Message.conversation_id == conversation_id,
         )
+        if for_update:
+            stmt = stmt.with_for_update()
+        result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
     async def update_content(

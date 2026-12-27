@@ -107,10 +107,18 @@ class LocalTurnFinalizeResult:
 
 @dataclass(frozen=True)
 class TurnIdentity:
-    """Phase A result: resolved user row + existing assistant row."""
+    """Phase A result: resolved user row + existing assistant row.
+
+    ``claimed_harvest`` is True when this call inserted the execution-harvest
+    user row (won the durable claim); ``settled`` is True when a lost claim's
+    following assistant is already terminal; ``harvest_noop`` is True when a
+    lost claim must skip settlement (settled or a fresh lease is in flight).
+    """
 
     user_msg_id: str
     existing_assistant: Any | None
+    claimed_harvest: bool = False
+    settled: bool = False
     harvest_noop: bool = False
 
 
@@ -131,6 +139,7 @@ class LocalFinalizePlan:
     origin: str | None
     execution_id: str | None
     harvest_kind: str | None
+    user_usage: dict[str, Any]
     stored_mentions: list[dict[str, Any]] | None
     stored_atts: list[dict[str, Any]] | None
     finish_value: str | None
@@ -461,6 +470,13 @@ def build_local_finalize_plan(cmd: LocalTurnFinalizeCommand) -> LocalFinalizePla
     origin = (cmd.origin or "").strip() or None
     execution_id = (cmd.execution_id or "").strip() or None
     harvest_kind = (cmd.harvest_kind or "").strip() or None
+    user_usage: dict[str, Any] = {}
+    if origin:
+        user_usage["origin"] = origin
+    if execution_id:
+        user_usage["execution_id"] = execution_id
+    if harvest_kind:
+        user_usage["harvest_kind"] = harvest_kind
     stored_mentions = to_stored_agent_mentions(cmd.agent_mentions)
     stored_atts = to_stored_metadata(cmd.attachments) if cmd.attachments else None
     finish_value = cmd.finish_reason
@@ -571,6 +587,7 @@ def build_local_finalize_plan(cmd: LocalTurnFinalizeCommand) -> LocalFinalizePla
         origin=origin,
         execution_id=execution_id,
         harvest_kind=harvest_kind,
+        user_usage=user_usage,
         stored_mentions=stored_mentions,
         stored_atts=stored_atts,
         finish_value=finish_value,
