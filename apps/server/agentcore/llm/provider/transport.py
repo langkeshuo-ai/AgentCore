@@ -12,6 +12,35 @@ from agentcore.llm.http_pool import peek_llm_http_client
 from agentcore.llm.opencode_headers import opencode_client_headers, opencode_session_headers
 
 
+def resolve_display_name(name: str, display_name: str | None) -> str:
+    """User-facing label for error copy; never fall back to credential sources."""
+    shown = (display_name or "").strip()
+    if shown:
+        return shown
+    if name == "platform":
+        return "平台"
+    if name == "user":
+        return "服务商"
+    return name
+
+
+def validate_extra_headers(
+    extra_headers: dict[str, str] | None,
+) -> dict[str, str] | None:
+    headers = dict(extra_headers) if extra_headers else None
+    if headers:
+        for _hk, hv in headers.items():
+            try:
+                str(hv).encode("ascii")
+            except UnicodeEncodeError as e:
+                from agentcore.core.errors import ValidationError
+
+                raise ValidationError(
+                    "自定义请求头含有非 ASCII 字符，无法发送。请检查服务商额外 Header。"
+                ) from e
+    return headers
+
+
 class HttpTransport:
     """Stateless transport helpers shared by unary, stream, probe and discovery."""
 
