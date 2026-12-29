@@ -19,7 +19,9 @@ const existingFile = join(desktopDir, "package.json");
 const missingBundled = join(desktopDir, "no-such-python.exe");
 const fakeServerDir = mkdtempSync(join(tmpdir(), "stdlib-fetch-"));
 
-function candidates(bundledPy: string) {
+type CandidateCommand = [string, ...string[]];
+
+function candidates(bundledPy: string): CandidateCommand[] {
   return stdlibPythonCandidates({
     bundledPy,
     serverDir: fakeServerDir,
@@ -27,7 +29,7 @@ function candidates(bundledPy: string) {
     script: "fetch_ripgrep.py",
     scriptArgs: ["--install-desktop"],
     pythonVersion: "3.13",
-  });
+  }) as CandidateCommand[];
 }
 
 describe("stdlib fetch interpreter candidates", () => {
