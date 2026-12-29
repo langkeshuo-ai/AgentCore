@@ -8,10 +8,10 @@
  *
  * 也可直接：`python apps/server/scripts/fetch_ripgrep.py --install-desktop`
  */
-import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { PYTHON_VERSION, runStdlibScript } from "./stdlib-python.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktopDir = resolve(here, "..");
@@ -19,28 +19,31 @@ const serverDir = resolve(desktopDir, "..", "server");
 const fetchScript = join(serverDir, "scripts", "fetch_ripgrep.py");
 const isWin = process.platform === "win32";
 
-function runPython(args) {
-  const venvPy = isWin
-    ? join(serverDir, ".venv", "Scripts", "python.exe")
-    : join(serverDir, ".venv", "bin", "python");
-  if (existsSync(venvPy)) {
-    console.log(`$ ${venvPy} ${args.join(" ")}`);
-    execFileSync(venvPy, args, { cwd: serverDir, stdio: "inherit" });
-  } else {
-    console.log(`$ uv run python ${args.join(" ")}`);
-    execFileSync("uv", ["run", "python", ...args], {
-      cwd: serverDir,
-      stdio: "inherit",
-    });
-  }
+// fetch_ripgrep.py 是 stdlib-only，解释器选取统一走 scripts/stdlib-python.mjs。
+function runPython(scriptArgs) {
+  runStdlibScript({
+    bundledPy: join(
+      desktopDir,
+      "resources",
+      "sidecar",
+      "python",
+      isWin ? "python.exe" : join("bin", "python3"),
+    ),
+    serverDir,
+    isWin,
+    script: fetchScript,
+    scriptArgs,
+    pythonVersion: PYTHON_VERSION,
+    cwd: serverDir,
+  });
 }
 
 function main() {
   if (!existsSync(fetchScript)) {
     throw new Error(`missing ${fetchScript}`);
   }
-  runPython([fetchScript, "--install-desktop"]);
-  runPython([fetchScript, "--install-server"]);
+  runPython(["--install-desktop"]);
+  runPython(["--install-server"]);
 }
 
 main();

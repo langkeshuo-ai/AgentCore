@@ -28,6 +28,9 @@
  * <内置解释器>` 解析 wheel，使 ABI 与最终运行的解释器完全一致。
  *
  * 用法：`pnpm bundle:sidecar`（或 `node scripts/bundle-sidecar.mjs`）。需 PATH 上有 `uv`。
+ * 增量收尾：bundle 与 electron-vite 产物都还新鲜时，可直接
+ * `pnpm --filter agentcore-desktop exec electron-builder --config electron-builder.config.mjs --win`
+ * 只跑打包，省去重打 sidecar 的十来分钟；新建仓库目录请放在短路径下（见 assertBuildPathWithinLimits）。
  */
 import { execFileSync } from "node:child_process";
 import {
@@ -44,9 +47,7 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-
-/** 内置 CPython 版本（对齐 dev server `.venv`；改这里即整体换版）。 */
-const PYTHON_VERSION = "3.13";
+import { PYTHON_VERSION, runStdlibScript } from "./stdlib-python.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktopDir = resolve(here, "..");
@@ -169,14 +170,51 @@ function capture(cmd, args) {
   return execFileSync(cmd, args, { encoding: "utf-8" }).trim();
 }
 
+/**
+ * 长路径 fail-fast：makensis 是老二进制，打不开超过约 260 字符（MAX_PATH）的 include
+ * 路径。app-builder-lib 的 NSIS 模板经 pnpm store 是最长的关键路径——熬完整轮构建
+ * 才在最后一步报 `could not open file`，故开工前量真实路径（测不到则按 desktopDir
+ * 长度估算模板后缀），超限立刻退出并告知移到短路径。
+ */
+function assertBuildPathWithinLimits() {
+  let probe = "";
+  // pnpm store 可能在 desktop 的 node_modules\.pnpm，也可能在工作区根（junction 指向根 store）。
+  for (const pnpmDir of [
+    join(desktopDir, "node_modules", ".pnpm"),
+    join(desktopDir, "..", "..", "node_modules", ".pnpm"),
+  ]) {
+    try {
+      const hit = readdirSync(pnpmDir).find((n) => n.startsWith("app-builder-lib@"));
+      if (hit) {
+        probe = join(
+          pnpmDir, hit, "node_modules", "app-builder-lib", "templates", "nsis",
+          "include", "allowOnlyOneInstallerInstance.nsh",
+        );
+        break;
+      }
+    } catch {
+      // 该位置没有 store，看下一个
+    }
+  }
+  const longest = probe ? probe.length : desktopDir.length + 170;
+  if (longest > 250) {
+    throw new Error(
+      `构建路径过长（最长关键路径约 ${longest} 字符，上限约 260）：${probe || desktopDir}\n` +
+        "请把仓库移到短路径（如 C:\\wb\\<项目名>）后再构建。",
+    );
+  }
+}
+
 function main() {
+  assertBuildPathWithinLimits();
   if (!existsSync(serverDir)) {
     throw new Error(`未找到服务端目录: ${serverDir}`);
   }
 
-  // 1. 清理上次产物（确保可重复构建）。
+  // 1. 清理上次产物（确保可重复构建）。Windows 上刚构建的 python.exe 可能被杀毒/
+  //    索引瞬时占用，给 rmSync 内置重试留出窗口，避免 EPERM 直接打死第一步。
   console.log(`清理 ${outDir}`);
-  rmSync(outDir, { recursive: true, force: true });
+  rmSync(outDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
   mkdirSync(outDir, { recursive: true });
 
   // 2. 确保 uv 已拉到目标版本的独立 CPython。
@@ -300,6 +338,20 @@ function main() {
   console.log(`\n✅ 内置 Python 运行时就绪: ${outDir}`);
 }
 
+/** stdlib-only fetch 脚本统一入口：解释器选取逻辑见 scripts/stdlib-python.mjs。 */
+function runStdlibFetchScript(fetchScript) {
+  runStdlibScript({
+    bundledPy: bundledPythonExe(),
+    serverDir,
+    isWin,
+    script: fetchScript,
+    scriptArgs: ["--install-desktop"],
+    pythonVersion: PYTHON_VERSION,
+    cwd: serverDir,
+    run,
+  });
+}
+
 /** 下载当前平台 rg 到 resources/rg/（与 electron-builder extraResources 对齐）。 */
 function fetchDesktopRipgrep() {
   const fetchScript = join(serverDir, "scripts", "fetch_ripgrep.py");
@@ -307,17 +359,7 @@ function fetchDesktopRipgrep() {
     throw new Error(`缺少 ripgrep 获取脚本: ${fetchScript}`);
   }
   console.log("获取内嵌 ripgrep → resources/rg/");
-  // Prefer server venv python; fall back to uv run.
-  const venvPy = isWin
-    ? join(serverDir, ".venv", "Scripts", "python.exe")
-    : join(serverDir, ".venv", "bin", "python");
-  if (existsSync(venvPy)) {
-    run(venvPy, [fetchScript, "--install-desktop"], { cwd: serverDir });
-  } else {
-    run("uv", ["run", "python", fetchScript, "--install-desktop"], {
-      cwd: serverDir,
-    });
-  }
+  runStdlibFetchScript(fetchScript);
   const rgName = isWin ? "rg.exe" : "rg";
   const rgPath = join(desktopDir, "resources", "rg", rgName);
   if (!existsSync(rgPath)) {
@@ -331,16 +373,7 @@ function fetchDesktop7zip() {
     throw new Error(`缺少 7-Zip 获取脚本: ${fetchScript}`);
   }
   console.log("获取内嵌 7-Zip → resources/7z/");
-  const venvPy = isWin
-    ? join(serverDir, ".venv", "Scripts", "python.exe")
-    : join(serverDir, ".venv", "bin", "python");
-  if (existsSync(venvPy)) {
-    run(venvPy, [fetchScript, "--install-desktop"], { cwd: serverDir });
-  } else {
-    run("uv", ["run", "python", fetchScript, "--install-desktop"], {
-      cwd: serverDir,
-    });
-  }
+  runStdlibFetchScript(fetchScript);
   const sevenName = isWin ? "7z.exe" : "7zz";
   const sevenPath = join(desktopDir, "resources", "7z", sevenName);
   if (!existsSync(sevenPath)) {

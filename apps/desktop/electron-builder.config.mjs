@@ -66,7 +66,12 @@ const config = {
   ],
 
   // node-pty 原生 .node / conpty DLL 不可进 asar（运行时 dlopen 失败）；解包到 app.asar.unpacked。
-  asarUnpack: ["**/node_modules/node-pty/**"],
+  // @embedded-postgres 的 pg 二进制（initdb/pg_ctl/postgres.exe）同样必须落在真实路径上
+  // 才能 spawn——显式声明，不依赖 electron-builder 对 .exe 依赖的自动解包启发式。
+  asarUnpack: [
+    "**/node_modules/node-pty/**",
+    "**/node_modules/@embedded-postgres/**",
+  ],
   // embedded-postgres resolves binaries relative to import.meta.url, then uses spawn.
   // Only the opt-in local build is unarchived: pg bin/lib/share stay on real paths.
   ...(localBuild ? { asar: false } : {}),
