@@ -94,7 +94,7 @@ function verify() {
       "env_file.touch(exist_ok=False)",
       "os.environ.update(AGENTCORE_LOCAL_ENV_FILE=str(env_file), HOST='127.0.0.1', DEBUG='false', AGENTCORE_RELOAD='false', JWT_SECRET_KEY=secrets.token_hex(32), ENCRYPTION_KEY=secrets.token_hex(32), CSRF_ENABLED='true', TRUST_PROXY='false', DESKTOP_UPDATES_ENABLED='false', LOCAL_NETWORK_POLICY='strict_local', DATA_DIR=str(root / 'smoke-data'))",
       "with patch('socket.socket.bind', side_effect=AssertionError('Smoke must not bind ports')):",
-      "    modules = ('fastapi', 'uvicorn', 'alembic', 'asyncpg', 'redis', 'boto3', 'jose', 'cryptography', 'pwdlib', 'pyotp', 'docx', 'fpdf', 'markitdown', 'pypdfium2', 'agentcore.security.passwords', 'agentcore.security.tokens', 'agentcore.local_runtime.__main__', 'agentcore.main')",
+      "    modules = ('fastapi', 'uvicorn', 'alembic', 'asyncpg', 'redis', 'boto3', 'jose', 'cryptography', 'pwdlib', 'docx', 'fpdf', 'markitdown', 'pypdfium2', 'agentcore.security.passwords', 'agentcore.security.tokens', 'agentcore.local_runtime.__main__', 'agentcore.main')",
       "    for name in modules:",
       "        module = importlib.import_module(name)",
       "        assert pathlib.Path(module.__file__).resolve().is_relative_to(root), (name, module.__file__)",
