@@ -393,4 +393,13 @@ describe("ConversationTabBar", { timeout: 15000 }, () => {
       screen.getAllByRole("button", { name: /删除对话/ }).length,
     ).toBeGreaterThan(0);
   });
+
+  it("keeps the title-bar tab strip interactive (no-drag)", () => {
+    const store = useConversationTabsStore.getState();
+    store.openConversation("c1", "第一场");
+    renderBar();
+    expect(screen.getByTestId("conversation-tab-bar").className).toContain(
+      "[-webkit-app-region:no-drag]",
+    );
+  });
 });

@@ -542,8 +542,8 @@ export function ConversationTabBar({
     <div
       className={
         embedded
-          ? "flex h-10 min-w-0 flex-1 items-stretch"
-          : "flex h-9 shrink-0 items-stretch border-b border-border bg-background"
+          ? "flex h-10 min-w-0 flex-1 items-stretch [-webkit-app-region:no-drag]"
+          : "flex h-9 shrink-0 items-stretch border-b border-border bg-background [-webkit-app-region:no-drag]"
       }
       data-testid="conversation-tab-bar"
     >
